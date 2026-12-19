@@ -1,9 +1,15 @@
-"""Keep-awake: agents ask for time, hq holds the Mac awake until the latest request expires.
+"""Keep-awake, timed wakes and lid mode.
 
-One holder process (`hq awake-holder`, started on demand, detached) runs `caffeinate -i` for as
-long as any lease is live and checks the leases and the battery every 30 seconds. Each lease is at
-most 60 minutes and can be renewed. Under 20% on battery, requests are refused and the holder drops
-every lease. Nothing runs when nobody holds a lease.
+- `hq awake 30m "<why>"` holds the Mac awake now (60 minutes at most; ask again to extend).
+- `hq awake 30m "<why>" --at 14:30` wakes the Mac at 14:30 (pmset), holds it awake for 30 minutes
+  and rings the agent that asked: an agent's own timers stop counting while the Mac sleeps.
+- Lid mode is Sam's switch alone. While it is on and some agent holds the Mac awake, closing the lid
+  does not stop the work (pmset disablesleep). With the lid closed and lid mode off, a timed wake
+  does not fire: it is skipped and logged. With nothing held, the Mac sleeps as normal either way.
+- Under 20% on battery, requests are refused, every lease is dropped and lid mode stops applying.
+
+One holder process (`hq awake-holder`, started on demand, detached) runs while anything is held or
+scheduled, and exits when nothing is. It turns disablesleep back off whenever it is not needed.
 """
 from __future__ import annotations
 
@@ -16,13 +22,15 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 
-from . import core
+from . import core, mac
 from .core import HQError
 
 MAX_SECONDS = 3600
 BATTERY_FLOOR = 20
-CHECK_EVERY = 30
+TICK = 5                    # seconds; short, because sleep pauses the holder's own clock
+LATE = 600                  # a timed wake found more than 10 minutes late was missed (the Mac slept through)
 
 
 def _path(name: str):
@@ -39,15 +47,18 @@ def _locked():
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def _load() -> dict[str, dict]:
+def _load() -> dict:
     try:
-        return json.loads(_path("awake.json").read_text())
+        data = json.loads(_path("awake.json").read_text())
     except (OSError, ValueError):
-        return {}
+        data = {}
+    return {"leases": data.get("leases", {}), "wakes": data.get("wakes", []),
+            "lid": data.get("lid", {"on": False}), "applied": data.get("applied", False),
+            "problem": data.get("problem")}
 
 
-def _save(leases: dict[str, dict]) -> None:
-    _path("awake.json").write_text(json.dumps(leases, indent=1))
+def _save(data: dict) -> None:
+    _path("awake.json").write_text(json.dumps(data, indent=1))
 
 
 def battery() -> tuple[bool, int | None]:
@@ -75,6 +86,31 @@ def _live(leases: dict[str, dict], at: float) -> dict[str, dict]:
     return {a: l for a, l in leases.items() if l["until"] > at}
 
 
+def parse_at(value: str, at: float | None = None) -> float:
+    """'14:30' (today, or tomorrow once past), '+2h', or '2026-12-20 07:00', local time."""
+    at = core.now() if at is None else at
+    value = value.strip()
+    if value.startswith("+"):
+        return at + core.parse_duration(value[1:])
+    base = datetime.fromtimestamp(at)
+    for fmt in ("%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M"):
+        try:
+            parsed = datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+        if fmt == "%H:%M":
+            parsed = base.replace(hour=parsed.hour, minute=parsed.minute, second=0, microsecond=0)
+            if parsed.timestamp() <= at:
+                parsed += timedelta(days=1)
+        if parsed.timestamp() <= at:
+            raise HQError(f"{value} is in the past.")
+        return parsed.timestamp()
+    raise HQError(f"not a time: {value!r}. Use 14:30, +2h, or 2026-12-20 07:00.")
+
+
+# ----- Requests -----------------------------------------------------------------
+
+
 def request(address: str, seconds: float, reason: str) -> dict:
     if not reason.strip():
         raise HQError("say why: hq awake 30m \"waiting on the voice worker deploy\"")
@@ -84,37 +120,156 @@ def request(address: str, seconds: float, reason: str) -> dict:
     seconds = min(seconds, MAX_SECONDS)
     at = core.now()
     with _locked():
-        leases = _live(_load(), at)
-        leases[address] = {"until": at + seconds, "reason": reason.strip(), "since": at}
-        _save(leases)
+        data = _load()
+        data["leases"] = _live(data["leases"], at)
+        data["leases"][address] = {"until": at + seconds, "reason": reason.strip(), "since": at}
+        _save(data)
     core.append({"kind": "awake", "from": address, "minutes": round(seconds / 60), "reason": reason.strip(),
                  "until": core.iso(at + seconds)})
+    _apply()
+    _ensure_holder()
+    return status()
+
+
+def schedule(address: str, when: float, seconds: float, reason: str, session: str | None,
+             harness_name: str | None, cwd: str | None) -> dict:
+    """Wake the Mac at `when`, hold it awake for `seconds`, and ring the requester's session."""
+    if not reason.strip():
+        raise HQError("say why: hq awake 30m \"check the deploy\" --at 14:30")
+    mac.schedule_wake(when)
+    wake = {"address": address, "at": when, "seconds": min(seconds, MAX_SECONDS), "reason": reason.strip(),
+            "session": session, "harness": harness_name, "cwd": cwd}
+    with _locked():
+        data = _load()
+        data["wakes"].append(wake)
+        _save(data)
+    core.append({"kind": "awake.scheduled", "from": address, "at": core.iso(when),
+                 "minutes": round(wake["seconds"] / 60), "reason": wake["reason"]})
     _ensure_holder()
     return status()
 
 
 def release(address: str, why: str = "released") -> bool:
+    """Drop the address's lease and its pending timed wakes."""
     with _locked():
-        leases = _load()
-        held = leases.pop(address, None)
-        _save(leases)
-        nobody_left = not _live(leases, core.now())
-    if held is not None:
+        data = _load()
+        held = data["leases"].pop(address, None)
+        dropped = [w for w in data["wakes"] if w["address"] == address]
+        data["wakes"] = [w for w in data["wakes"] if w["address"] != address]
+        _save(data)
+    for w in dropped:
+        try:
+            mac.cancel_wake(w["at"])
+        except HQError:
+            pass        # an uncancelled wake only wakes the Mac; the holder no longer acts on it
+    if held is not None or dropped:
         core.append({"kind": "awake.released", "from": address, "why": why})
-    if nobody_left:
-        _stop_holder()
-    return held is not None
+    _apply()
+    return held is not None or bool(dropped)
+
+
+def set_lid(on: bool, by: str) -> dict:
+    """Lid mode. Turning it on is Sam's alone; the CLI and the cockpit check that, not this."""
+    with _locked():
+        data = _load()
+        data["lid"] = {"on": on, "by": by, "ts": core.iso(core.now())}
+        _save(data)
+    core.append({"kind": "lid", "from": by, "on": on})
+    _apply()
+    if on:
+        _ensure_holder()
+    return status()
 
 
 def status() -> dict:
+    _reconcile()
     at = core.now()
-    leases = _live(_load(), at)
-    if not leases:
-        return {"awake": False, "leases": []}
-    until = max(l["until"] for l in leases.values())
-    return {"awake": True, "until": core.iso(until), "holder_running": _holder_alive(),
-            "leases": [{"address": a, "until": core.iso(l["until"]), "reason": l["reason"]}
-                       for a, l in sorted(leases.items(), key=lambda kv: -kv[1]["until"])]}
+    data = _load()
+    leases = _live(data["leases"], at)
+    out = {"awake": bool(leases), "lid_mode": bool(data["lid"].get("on")),
+           "lid_holding": bool(data["applied"]), "problem": data.get("problem"),
+           "holder_running": _holder_alive(),
+           "leases": [{"address": a, "until": core.iso(l["until"]), "reason": l["reason"]}
+                      for a, l in sorted(leases.items(), key=lambda kv: -kv[1]["until"])],
+           "wakes": [{"address": w["address"], "at": core.iso(w["at"]), "minutes": round(w["seconds"] / 60),
+                      "reason": w["reason"]} for w in sorted(data["wakes"], key=lambda w: w["at"])]}
+    if leases:
+        out["until"] = core.iso(max(l["until"] for l in leases.values()))
+    return out
+
+
+# ----- Applying lid mode ----------------------------------------------------------
+
+
+def _apply() -> None:
+    """Make pmset disablesleep match: on only while lid mode is on, something is held, and the
+    battery is above the floor. Only ever turns off what hq turned on."""
+    with _locked():
+        data = _load()
+        want = bool(data["lid"].get("on") and _live(data["leases"], core.now()) and not _too_low())
+        if want == data["applied"]:
+            return
+        try:
+            mac.set_sleep_disabled(want)
+            data["applied"], data["problem"] = want, None
+        except HQError as exc:
+            data["problem"] = str(exc)
+        _save(data)
+
+
+def _reconcile() -> None:
+    """If hq left disablesleep on and no holder is running to manage it, turn it off."""
+    data = _load()
+    if data["applied"] and not _holder_alive():
+        _apply()
+
+
+def tick() -> bool:
+    """One holder pass. Returns False once nothing is held or scheduled."""
+    at = core.now()
+    low = _too_low()
+    due, dropped = [], []
+    with _locked():
+        data = _load()
+        data["leases"] = _live(data["leases"], at)
+        if low:
+            dropped, data["leases"] = list(data["leases"]), {}
+        due = [w for w in data["wakes"] if w["at"] <= at]
+        data["wakes"] = [w for w in data["wakes"] if w["at"] > at]
+        _save(data)
+    for a in dropped:
+        core.append({"kind": "awake.released", "from": a, "why": f"battery floor: {low}"})
+    for w in due:
+        _fire(w, at, low, bool(data["lid"].get("on")))
+    _apply()
+    data = _load()
+    return bool(_live(data["leases"], core.now()) or data["wakes"])
+
+
+def _fire(w: dict, at: float, low: str | None, lid_on: bool) -> None:
+    address = w["address"]
+    if at - w["at"] > LATE:
+        core.append({"kind": "awake.missed", "from": address, "reason": w["reason"],
+                     "why": f"the Mac slept through {core.iso(w['at'])}"})
+        return
+    if mac.lid_closed() and not lid_on:
+        core.append({"kind": "awake.skipped", "from": address, "reason": w["reason"],
+                     "why": "lid closed and lid mode off"})
+        return
+    if low:
+        core.append({"kind": "awake.skipped", "from": address, "reason": w["reason"], "why": low})
+        return
+    with _locked():
+        data = _load()
+        data["leases"][address] = {"until": at + w["seconds"], "reason": w["reason"], "since": at}
+        _save(data)
+    core.append({"kind": "awake", "from": address, "minutes": round(w["seconds"] / 60),
+                 "reason": w["reason"], "until": core.iso(at + w["seconds"]), "scheduled": True})
+    if w.get("session"):
+        from . import doorbell      # imported here: doorbell reads state, which reads this module
+        doorbell.ring_session(w.get("harness") or "claude", w["session"], w.get("cwd"),
+                              f"hq: it is {datetime.fromtimestamp(at):%H:%M}, the wake you set: {w['reason']}. "
+                              f"The Mac is held awake for {core.fmt_duration(w['seconds'])}.")
 
 
 # ----- The holder -------------------------------------------------------------
@@ -129,13 +284,6 @@ def _holder_alive() -> bool:
         return False
 
 
-def _stop_holder() -> None:
-    try:
-        os.kill(int(_path("awake-holder.pid").read_text()), signal.SIGTERM)
-    except (OSError, ValueError):
-        pass
-
-
 def _ensure_holder() -> None:
     if os.environ.get("HQ_NO_HOLDER") or _holder_alive():
         return
@@ -147,24 +295,27 @@ def _ensure_holder() -> None:
 
 def run_holder() -> None:
     _path("awake-holder.pid").write_text(str(os.getpid()))
-    caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    caffeinate = None
     try:
-        while True:
-            low = _too_low()
-            with _locked():
-                leases = _live(_load(), core.now())
-                if low:
-                    dropped, leases = list(leases), {}
-                _save(leases)
-            if low:
-                for a in dropped:
-                    core.append({"kind": "awake.released", "from": a, "why": f"battery floor: {low}"})
-            if not leases:
-                return
-            if caffeinate.poll() is not None:
+        while tick():
+            held = _live(_load()["leases"], core.now())
+            if held and (caffeinate is None or caffeinate.poll() is not None):
                 caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-            time.sleep(CHECK_EVERY)
+            elif not held and caffeinate is not None:
+                caffeinate.terminate()
+                caffeinate = None
+            time.sleep(TICK)
     finally:
-        caffeinate.terminate()
+        if caffeinate is not None:
+            caffeinate.terminate()
         _path("awake-holder.pid").unlink(missing_ok=True)
+        with _locked():
+            data = _load()
+            if data["applied"]:
+                try:
+                    mac.set_sleep_disabled(False)
+                    data["applied"] = False
+                except HQError as exc:
+                    data["problem"] = str(exc)
+                _save(data)

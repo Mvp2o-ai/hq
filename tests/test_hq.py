@@ -18,7 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from hq import cli, core, harness  # noqa: E402
+from hq import awake, cli, core, harness, mac  # noqa: E402
+from hq.core import HQError  # noqa: E402
 from hq.harness import Session  # noqa: E402
 
 IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "HQ_SESSION_ID", "HQ_NO_RING",
@@ -58,6 +59,35 @@ class FakeHarness:
         return True
 
 
+class FakeMac:
+    """Stands in for pmset and ioreg."""
+
+    def __init__(self):
+        self.lid = False
+        self.disabled = False
+        self.scheduled: list[float] = []
+        self.cancelled: list[float] = []
+        self.granted = True
+
+    def _need_grant(self):
+        if not self.granted:
+            raise HQError(mac.GRANT_HINT)
+
+    def lid_closed(self):
+        return self.lid
+
+    def set_sleep_disabled(self, on):
+        self._need_grant()
+        self.disabled = on
+
+    def schedule_wake(self, ts):
+        self._need_grant()
+        self.scheduled.append(ts)
+
+    def cancel_wake(self, ts):
+        self.cancelled.append(ts)
+
+
 class HQTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -71,8 +101,17 @@ class HQTest(unittest.TestCase):
         self.saved_adapters = dict(harness.ADAPTERS)
         harness.ADAPTERS.clear()
         harness.ADAPTERS["claude"] = self.fake
+        self.mac = FakeMac()
+        self.saved_mac = {}
+        for name in ("lid_closed", "set_sleep_disabled", "schedule_wake", "cancel_wake"):
+            self.saved_mac[name] = getattr(mac, name)
+            setattr(mac, name, getattr(self.mac, name))
+        self.saved_terminal = cli.typed_at_a_terminal
 
     def tearDown(self):
+        for name, fn in self.saved_mac.items():
+            setattr(mac, name, fn)
+        cli.typed_at_a_terminal = self.saved_terminal
         harness.ADAPTERS.clear()
         harness.ADAPTERS.update(self.saved_adapters)
         for k, v in self.saved.items():
@@ -516,6 +555,122 @@ class WaitAndAwake(HQTest):
     def test_durations_need_a_unit(self):
         with self.agent("hub", "a"):
             self.assertIn("not a duration", self.hq("awake", "30", "deploy", code=1))
+
+
+class TimedWakesAndLidMode(HQTest):
+    """Sam: agents set a time to wake; lid mode is his toggle; lid closed + toggle off = no wake."""
+
+    NOW = 1_800_000_000.0
+
+    def at(self, offset):
+        os.environ["HQ_NOW"] = str(self.NOW + offset)
+
+    def schedule(self, session="sched-s"):
+        self.at(0)
+        with self.agent("hub", session):
+            self.hq("bind", "deploy")
+            return self.hq("awake", "30m", "check the deploy", "--at", "+2h")
+
+    def test_wake_is_scheduled_with_the_mac(self):
+        self.assertIn("this session is rung then", self.schedule())
+        self.assertEqual(self.mac.scheduled, [self.NOW + 7200])
+        self.assertEqual(self.as_json("awake", "--status")["wakes"][0]["reason"], "check the deploy")
+
+    def test_due_wake_with_the_lid_open_holds_the_mac_and_rings_the_agent(self):
+        self.schedule()
+        self.fake.live["sched-s"] = "idle"
+        self.at(7200 + 3)
+        self.assertTrue(awake.tick())
+        status = self.as_json("awake", "--status")
+        self.assertEqual(status["leases"][0]["address"], "hub/deploy")
+        self.assertEqual(status["wakes"], [])
+        self.assertEqual(self.fake.rung[0][0], "sched-s")
+        self.assertIn("check the deploy", self.fake.rung[0][1])
+
+    def test_lid_closed_and_lid_mode_off_the_wake_does_not_fire(self):
+        self.schedule()
+        self.mac.lid = True
+        self.at(7200 + 3)
+        self.assertFalse(awake.tick())
+        self.assertFalse(self.as_json("awake", "--status")["awake"])
+        self.assertEqual(self.fake.rung + self.fake.resumed, [])
+        skipped = [e for e in core.events() if e["kind"] == "awake.skipped"]
+        self.assertEqual(skipped[0]["why"], "lid closed and lid mode off")
+
+    def test_lid_closed_with_lid_mode_on_the_work_keeps_going(self):
+        self.schedule()
+        cli.typed_at_a_terminal = lambda: True
+        self.hq("lid", "on")
+        self.assertFalse(self.mac.disabled, "nothing held yet: the Mac may still sleep")
+        self.mac.lid = True
+        self.at(7200 + 3)
+        awake.tick()
+        self.assertTrue(self.mac.disabled)
+        self.assertTrue(self.as_json("awake", "--status")["lid_holding"])
+
+    def test_lid_mode_holds_only_while_something_is_held(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.hq("lid", "on")
+        with self.agent("hub", "a"):
+            self.hq("bind", "x")
+            self.hq("awake", "30m", "long build")
+            self.assertTrue(self.mac.disabled)
+            self.hq("awake", "--release")
+        self.assertFalse(self.mac.disabled)
+
+    def test_turning_lid_mode_off_releases_the_lid_at_once(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.hq("lid", "on")
+        with self.agent("hub", "a"):
+            self.hq("awake", "30m", "long build")
+            self.assertTrue(self.mac.disabled)
+            cli.typed_at_a_terminal = lambda: False
+            self.hq("lid", "off")              # anyone, agents included, may turn it off
+        self.assertFalse(self.mac.disabled)
+
+    def test_an_agent_cannot_turn_lid_mode_on(self):
+        cli.typed_at_a_terminal = lambda: False
+        with self.agent("hub", "a"):
+            self.assertIn("lid mode is Sam's switch", self.hq("lid", "on", code=1))
+        self.assertFalse(self.as_json("awake", "--status")["lid_mode"])
+
+    def test_battery_floor_drops_the_hold_and_the_lid(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.hq("lid", "on")
+        with self.agent("hub", "a"):
+            self.hq("awake", "30m", "long build")
+        os.environ["HQ_BATTERY"] = "battery:12"
+        self.assertFalse(awake.tick())
+        self.assertFalse(self.mac.disabled)
+        self.assertFalse(self.as_json("awake", "--status")["awake"])
+
+    def test_a_wake_the_mac_slept_through_is_reported_missed(self):
+        self.schedule()
+        self.at(7200 + 3600)
+        awake.tick()
+        self.assertFalse(self.as_json("awake", "--status")["awake"])
+        self.assertTrue(any(e["kind"] == "awake.missed" for e in core.events()))
+
+    def test_release_cancels_pending_wakes(self):
+        self.schedule()
+        with self.agent("hub", "sched-s"):
+            self.hq("awake", "--release")
+        self.assertEqual(self.mac.cancelled, [self.NOW + 7200])
+        self.assertEqual(self.as_json("awake", "--status")["wakes"], [])
+
+    def test_without_the_admin_grant_the_agent_is_told_how_to_get_it(self):
+        self.mac.granted = False
+        self.at(0)
+        with self.agent("hub", "a"):
+            self.assertIn("hq admin-grant", self.hq("awake", "30m", "x", "--at", "+1h", code=1))
+
+    def test_times_parse_as_local_clock_times(self):
+        self.at(0)
+        when = awake.parse_at("+90m")
+        self.assertEqual(when, self.NOW + 5400)
+        self.assertGreater(awake.parse_at("07:00"), self.NOW)
+        with self.assertRaises(HQError):
+            awake.parse_at("tomorrowish")
 
 
 if __name__ == "__main__":

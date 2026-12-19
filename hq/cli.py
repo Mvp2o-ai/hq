@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import address as addr
-from . import awake, bus, core, harness, state, verbs
+from . import awake, bus, core, harness, mac, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -241,9 +241,9 @@ def cmd_orchs(args):
         print("\nFinished:")
         for f in data["finished"]:
             print(f"  {f['title']}  [{f['id']}]  ended {f['ended']}: {f['summary']}")
-    if data["awake"]["awake"]:
-        print(f"\nMac awake until {data['awake']['until']}: "
-              + "; ".join(f"{l['address']}: {l['reason']}" for l in data["awake"]["leases"]))
+    a = data["awake"]
+    if a["awake"] or a["wakes"] or a["lid_mode"] or a.get("problem"):
+        print("\n" + fmt_awake(a))
     for err in data["errors"]:
         print(f"\n(could not list sessions: {err})")
 
@@ -331,23 +331,60 @@ def cmd_wait(args):
     sys.exit(2)
 
 
+def fmt_awake(s: dict) -> str:
+    lines = [f"Mac awake until {s['until']}" if s["awake"] else "Mac not held awake."]
+    lines += [f"  {l['address']}: {l['reason']} (until {l['until']})" for l in s["leases"]]
+    lines += [f"  wake at {w['at']} for {w['minutes']}m: {w['address']}: {w['reason']}" for w in s["wakes"]]
+    lid = "on" + (" (holding: the lid can close)" if s["lid_holding"] else "") if s["lid_mode"] else "off"
+    lines.append(f"Lid mode {lid}.")
+    if s.get("problem"):
+        lines.append(f"Problem: {s['problem']}")
+    return "\n".join(lines)
+
+
 def cmd_awake(args):
     if args.status or (args.duration is None and not args.release):
         s = awake.status()
-        out(args, s, "Mac not held awake." if not s["awake"] else
-            f"Mac awake until {s['until']}\n" + "\n".join(f"  {l['address']}: {l['reason']} (until {l['until']})"
-                                                         for l in s["leases"]))
+        out(args, s, fmt_awake(s))
         return
     me = addr.whoami()
     if args.release:
-        print("released" if awake.release(me.address) else f"{me.address} held no keep-awake request")
+        print("released" if awake.release(me.address) else f"{me.address} held nothing")
         return
     if not args.reason:
         raise HQError("say why: hq awake 30m \"waiting on the voice worker deploy\"")
     seconds = parse_duration(args.duration)
-    s = awake.request(me.address, seconds, args.reason)
     capped = " (capped at 60m; ask again to extend)" if seconds > awake.MAX_SECONDS else ""
+    if args.at:
+        when = awake.parse_at(args.at)
+        awake.schedule(me.address, when, seconds, args.reason, me.session, me.harness, me.cwd)
+        print(f"the Mac wakes at {core.iso(when)} and stays awake {fmt_duration(min(seconds, awake.MAX_SECONDS))}"
+              f"{capped}; this session is rung then. With the lid closed it fires only in lid mode.")
+        return
+    s = awake.request(me.address, seconds, args.reason)
     print(f"Mac held awake until {s['until']}{capped}")
+
+
+def typed_at_a_terminal() -> bool:
+    """A person typing in a terminal. Agents run commands with no terminal attached."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def cmd_lid(args):
+    if args.mode == "on" and not typed_at_a_terminal():
+        raise HQError("lid mode is Sam's switch: turn it on from the cockpit or by typing `hq lid on` in "
+                      "a terminal yourself. Agents may turn it off.")
+    s = awake.set_lid(args.mode == "on", addr.HUMAN if args.mode == "on" else addr.whoami().address)
+    print(fmt_awake(s).splitlines()[-1] if not s.get("problem") else fmt_awake(s))
+
+
+def cmd_admin_grant(args):
+    if args.show:
+        print(mac.grant_text(), end="")
+        return
+    print(f"Installing {mac.SUDOERS}, which lets hq run only these:\n{mac.grant_text()}")
+    mac.install_grant()
+    print("done: hq can now schedule wakes and apply lid mode.")
 
 
 def cmd_awake_holder(args):
@@ -464,11 +501,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max", help="default: your orchestration's max wait, else 1h")
     sp.add_argument("--interval", default="5", help="seconds between checks")
     sp = cmd(sub, "awake", cmd_awake, "hold the Mac awake: hq awake 30m \"<reason>\" (max 60m; ask again "
-             "to extend); --release; --status", True)
+             "to extend); --at 14:30 to wake the Mac then; --release; --status", True)
     sp.add_argument("duration", nargs="?")
     sp.add_argument("reason", nargs="?")
-    sp.add_argument("--release", action="store_true")
+    sp.add_argument("--at", help="wake the Mac then instead of now: 14:30, +2h, or 2026-12-20 07:00")
+    sp.add_argument("--release", action="store_true", help="drop your hold and your timed wakes")
     sp.add_argument("--status", action="store_true")
+    sp = cmd(sub, "lid", cmd_lid, "lid mode: while on and some agent holds the Mac awake, closing the lid "
+             "does not stop the work. On is Sam's alone (typed in a terminal); anyone may turn it off")
+    sp.add_argument("mode", choices=["on", "off"])
+    sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq run pmset for timed wakes and lid mode "
+             "(asks for your password; --show prints the grant)")
+    sp.add_argument("--show", action="store_true")
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
     return p

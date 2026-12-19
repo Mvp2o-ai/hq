@@ -24,6 +24,26 @@ def _targets(snap: state.Snapshot, to: str, sender: str):
             yield o, o.members[to]
 
 
+def _deliver(adapter_name: str, session: str, cwd: str | None, prompt: str,
+             live: harness.Session | None) -> str | None:
+    """Resume a session that is gone, ring an idle one. Returns how, or None when left alone."""
+    adapter = harness.adapter(adapter_name)
+    if live is None:
+        adapter.resume(session, prompt, cwd)
+        return "resumed"
+    return "rang" if adapter.ring(live, prompt) else None
+
+
+def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) -> str | None:
+    """Deliver a prompt to one session, outside any orchestration (a timed wake)."""
+    sessions, _ = harness.all_sessions()
+    live = next((s for s in sessions if s.session == session), None)
+    try:
+        return _deliver(adapter_name, session, cwd, prompt, live)
+    except HQError:
+        return None
+
+
 def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
     """Resume members whose session is gone, and ring idle ones; leave working ones alone."""
     notes = []
@@ -34,22 +54,16 @@ def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
         if not m.session:
             notes.append(f"{m.address} has no session to resume")
             continue
-        text = prompt.format(address=m.address)
         live = snap.session(m.session)
         try:
-            adapter = harness.adapter(m.harness or "claude")
-            if live is None:
-                adapter.resume(m.session, text, m.cwd)
-                how = "resumed"
-            elif adapter.ring(live, text):
-                how = "rang"
-            else:
-                if member_state == "paused":
-                    notes.append(f"{m.address} is paused in an open {live.kind} session; "
-                                 "it reads the mail on its next turn")
-                continue
+            how = _deliver(m.harness or "claude", m.session, m.cwd, prompt.format(address=m.address), live)
         except HQError as exc:
             notes.append(f"could not wake {m.address}: {exc}")
+            continue
+        if how is None:
+            if member_state == "paused":
+                notes.append(f"{m.address} is paused in an open {live.kind} session; "
+                             "it reads the mail on its next turn")
             continue
         core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session})
         notes.append(f"woke {m.address} ({how} session {m.session[:8]})")
