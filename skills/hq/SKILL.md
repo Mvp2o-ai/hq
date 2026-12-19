@@ -36,8 +36,8 @@ the orchestration id, set when you were launched. Messages to `project/task` are
   replied by max wait, pause with "no reply from <who> in <time>".
 - Need the Mac awake for a long step: `hq awake 30m "<reason>"` (60m at most; ask again to extend).
   To come back later, have the Mac wake you: `hq awake 30m "<reason>" --at 14:30` (or `--at +2h`);
-  your session is rung at that time. With the lid closed it fires only if Sam has lid mode on; lid
-  mode is Sam's switch, never turn it on.
+  your session is rung at that time. With the lid closed it fires only if Sam has lid mode on. Lid
+  mode is Sam's switch (his fingerprint); never try to turn it on.
 - Finish: `hq done "<summary>"`. The lead stands down last, which ends the orchestration at 100%.
 
 Act only on your own orchestration. If your work touches a repo or deploy in another active one

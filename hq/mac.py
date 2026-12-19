@@ -1,7 +1,10 @@
 """The Mac's own power controls. Everything hq does to sleep goes through here.
 
-Reading needs nothing. Changing sleep needs root for pmset, through a one-time sudoers grant that
-covers exactly these pmset calls (`hq admin-grant`, which Sam runs once with his password).
+Reading needs nothing. Changing sleep needs root for pmset:
+- The safe directions (lid mode off, scheduling or cancelling a wake) go through a one-time sudoers
+  grant that covers exactly those calls (`hq admin-grant`, which Sam runs once with his password).
+- Lid mode on is never granted: each time, macOS's admin dialog asks Sam for his fingerprint or
+  password. No agent can turn it on.
 """
 from __future__ import annotations
 
@@ -50,8 +53,30 @@ def sleep_disabled() -> bool:
     return bool(match and match.group(1) == "1")
 
 
-def set_sleep_disabled(on: bool) -> None:
-    _sudo_pmset(["-a", "disablesleep", "1" if on else "0"])
+def can_turn_lid_mode_off() -> bool:
+    """Whether the grant lets hq turn lid mode off without asking (checked before it is turned on)."""
+    try:
+        return subprocess.run(["sudo", "-n", "-l", PMSET, "-a", "disablesleep", "0"],
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def set_sleep_disabled(on: bool, reason: str = "") -> None:
+    if not on:
+        _sudo_pmset(["-a", "disablesleep", "0"])
+        return
+    prompt = ("hq wants to turn on lid mode: work keeps going with the lid closed. "
+              + (reason + " " if reason else "") + "Touch ID or your password allows it.")
+    script = (f'do shell script "{PMSET} -a disablesleep 1" with administrator privileges '
+              f'with prompt "{prompt.replace(chr(34), chr(39))}"')
+    try:
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise HQError(f"lid mode not turned on: {exc}") from exc
+    if done.returncode != 0:
+        why = "you cancelled" if "-128" in done.stderr else done.stderr.strip()
+        raise HQError(f"lid mode not turned on: {why}.")
 
 
 def _when(ts: float) -> str:
@@ -68,9 +93,11 @@ def cancel_wake(ts: float) -> None:
 
 def grant_text(user: str | None = None) -> str:
     user = user or getpass.getuser()
-    allowed = ", ".join([f"{PMSET} -a disablesleep 0", f"{PMSET} -a disablesleep 1",
-                         f"{PMSET} schedule wake *", f"{PMSET} schedule cancel wake *"])
-    return f"# hq: keep-awake, timed wakes and lid mode (hq admin-grant)\n{user} ALL=(root) NOPASSWD: {allowed}\n"
+    # Lid mode ON is deliberately absent: it always takes Sam's fingerprint or password.
+    allowed = ", ".join([f"{PMSET} -a disablesleep 0", f"{PMSET} schedule wake *",
+                         f"{PMSET} schedule cancel wake *"])
+    return (f"# hq: timed wakes, and turning lid mode off (hq admin-grant). Turning it on is not granted.\n"
+            f"{user} ALL=(root) NOPASSWD: {allowed}\n")
 
 
 def install_grant() -> None:

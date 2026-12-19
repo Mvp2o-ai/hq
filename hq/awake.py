@@ -3,13 +3,15 @@
 - `hq awake 30m "<why>"` holds the Mac awake now (60 minutes at most; ask again to extend).
 - `hq awake 30m "<why>" --at 14:30` wakes the Mac at 14:30 (pmset), holds it awake for 30 minutes
   and rings the agent that asked: an agent's own timers stop counting while the Mac sleeps.
-- Lid mode is Sam's switch alone. While it is on and some agent holds the Mac awake, closing the lid
-  does not stop the work (pmset disablesleep). With the lid closed and lid mode off, a timed wake
-  does not fire: it is skipped and logged. With nothing held, the Mac sleeps as normal either way.
-- Under 20% on battery, requests are refused, every lease is dropped and lid mode stops applying.
+- Lid mode is Sam's switch alone: turning it on takes his fingerprint or password every time (the
+  macOS admin dialog), so no agent can. While it is on, closing the lid does not stop the work (pmset
+  disablesleep). hq only ever turns it off: when Sam does, at the battery floor, or once no agent has
+  held the Mac awake for 10 minutes, so it never keeps an idle Mac running. With the lid closed and
+  lid mode off, a timed wake does not fire: it is skipped and logged.
+- Under 20% on battery, requests are refused, every lease is dropped and lid mode turns off.
 
-One holder process (`hq awake-holder`, started on demand, detached) runs while anything is held or
-scheduled, and exits when nothing is. It turns disablesleep back off whenever it is not needed.
+One holder process (`hq awake-holder`, started on demand, detached) runs while anything is held,
+scheduled or in lid mode, and exits when nothing is. On exit it turns lid mode off.
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ MAX_SECONDS = 3600
 BATTERY_FLOOR = 20
 TICK = 5                    # seconds; short, because sleep pauses the holder's own clock
 LATE = 600                  # a timed wake found more than 10 minutes late was missed (the Mac slept through)
+LID_IDLE = 600              # lid mode turns itself off after 10 minutes with nothing held
 
 
 def _path(name: str):
@@ -54,7 +57,7 @@ def _load() -> dict:
         data = {}
     return {"leases": data.get("leases", {}), "wakes": data.get("wakes", []),
             "lid": data.get("lid", {"on": False}), "applied": data.get("applied", False),
-            "problem": data.get("problem")}
+            "last_held": data.get("last_held", 0.0), "problem": data.get("problem")}
 
 
 def _save(data: dict) -> None:
@@ -123,10 +126,10 @@ def request(address: str, seconds: float, reason: str) -> dict:
         data = _load()
         data["leases"] = _live(data["leases"], at)
         data["leases"][address] = {"until": at + seconds, "reason": reason.strip(), "since": at}
+        data["last_held"] = at
         _save(data)
     core.append({"kind": "awake", "from": address, "minutes": round(seconds / 60), "reason": reason.strip(),
                  "until": core.iso(at + seconds)})
-    _apply()
     _ensure_holder()
     return status()
 
@@ -164,21 +167,45 @@ def release(address: str, why: str = "released") -> bool:
             pass        # an uncancelled wake only wakes the Mac; the holder no longer acts on it
     if held is not None or dropped:
         core.append({"kind": "awake.released", "from": address, "why": why})
-    _apply()
     return held is not None or bool(dropped)
 
 
 def set_lid(on: bool, by: str) -> dict:
-    """Lid mode. Turning it on is Sam's alone; the CLI and the cockpit check that, not this."""
+    """Lid mode. On asks Sam through the macOS admin dialog (fingerprint or password) every time;
+    if he cancels, lid mode stays off. Off needs nothing from him."""
+    if on:
+        low = _too_low()
+        if low:
+            raise HQError(f"refused: {low}. Plug the Mac in first.")
+        if not mac.can_turn_lid_mode_off():
+            raise HQError("not turned on: hq could not turn it off again by itself. " + mac.GRANT_HINT)
+        mac.set_sleep_disabled(True)
+        with _locked():
+            data = _load()
+            data.update(lid={"on": True, "by": by, "ts": core.iso(core.now())}, applied=True,
+                        last_held=core.now(), problem=None)
+            _save(data)
+        core.append({"kind": "lid", "from": by, "on": True})
+        _ensure_holder()
+    else:
+        _lid_off(by, "turned off")
+    return status()
+
+
+def _lid_off(by: str, why: str) -> None:
     with _locked():
         data = _load()
-        data["lid"] = {"on": on, "by": by, "ts": core.iso(core.now())}
+        was_on = data["lid"].get("on") or data["applied"]
+        data["lid"] = {"on": False, "by": by, "ts": core.iso(core.now()), "why": why}
+        if data["applied"]:
+            try:
+                mac.set_sleep_disabled(False)
+                data["applied"], data["problem"] = False, None
+            except HQError as exc:
+                data["problem"] = f"lid mode could not be turned off: {exc}"
         _save(data)
-    core.append({"kind": "lid", "from": by, "on": on})
-    _apply()
-    if on:
-        _ensure_holder()
-    return status()
+    if was_on:
+        core.append({"kind": "lid", "from": by, "on": False, "why": why})
 
 
 def status() -> dict:
@@ -186,8 +213,9 @@ def status() -> dict:
     at = core.now()
     data = _load()
     leases = _live(data["leases"], at)
-    out = {"awake": bool(leases), "lid_mode": bool(data["lid"].get("on")),
-           "lid_holding": bool(data["applied"]), "problem": data.get("problem"),
+    out = {"awake": bool(leases), "lid_mode": bool(data["applied"]),
+           "lid_off_why": None if data["applied"] else data["lid"].get("why"),
+           "problem": data.get("problem"),
            "holder_running": _holder_alive(),
            "leases": [{"address": a, "until": core.iso(l["until"]), "reason": l["reason"]}
                       for a, l in sorted(leases.items(), key=lambda kv: -kv[1]["until"])],
@@ -198,34 +226,17 @@ def status() -> dict:
     return out
 
 
-# ----- Applying lid mode ----------------------------------------------------------
-
-
-def _apply() -> None:
-    """Make pmset disablesleep match: on only while lid mode is on, something is held, and the
-    battery is above the floor. Only ever turns off what hq turned on."""
-    with _locked():
-        data = _load()
-        want = bool(data["lid"].get("on") and _live(data["leases"], core.now()) and not _too_low())
-        if want == data["applied"]:
-            return
-        try:
-            mac.set_sleep_disabled(want)
-            data["applied"], data["problem"] = want, None
-        except HQError as exc:
-            data["problem"] = str(exc)
-        _save(data)
+# ----- Lid mode housekeeping ---------------------------------------------------------
 
 
 def _reconcile() -> None:
-    """If hq left disablesleep on and no holder is running to manage it, turn it off."""
-    data = _load()
-    if data["applied"] and not _holder_alive():
-        _apply()
+    """If hq left lid mode on and no holder is running to watch it, turn it off."""
+    if _load()["applied"] and not _holder_alive() and not os.environ.get("HQ_NO_HOLDER"):
+        _lid_off("hq", "its holder had stopped")
 
 
 def tick() -> bool:
-    """One holder pass. Returns False once nothing is held or scheduled."""
+    """One holder pass. Returns False once nothing is held, scheduled or in lid mode."""
     at = core.now()
     low = _too_low()
     due, dropped = [], []
@@ -234,16 +245,23 @@ def tick() -> bool:
         data["leases"] = _live(data["leases"], at)
         if low:
             dropped, data["leases"] = list(data["leases"]), {}
+        if data["leases"]:
+            data["last_held"] = at
         due = [w for w in data["wakes"] if w["at"] <= at]
         data["wakes"] = [w for w in data["wakes"] if w["at"] > at]
         _save(data)
     for a in dropped:
         core.append({"kind": "awake.released", "from": a, "why": f"battery floor: {low}"})
     for w in due:
-        _fire(w, at, low, bool(data["lid"].get("on")))
-    _apply()
+        _fire(w, at, low, bool(data["applied"]))
     data = _load()
-    return bool(_live(data["leases"], core.now()) or data["wakes"])
+    if data["applied"]:
+        if low:
+            _lid_off("hq", f"battery floor: {low}")
+        elif not _live(data["leases"], core.now()) and at - data["last_held"] >= LID_IDLE:
+            _lid_off("hq", f"no agent held the Mac awake for {LID_IDLE // 60} minutes")
+    data = _load()
+    return bool(_live(data["leases"], core.now()) or data["wakes"] or data["applied"])
 
 
 def _fire(w: dict, at: float, low: str | None, lid_on: bool) -> None:
@@ -262,6 +280,7 @@ def _fire(w: dict, at: float, low: str | None, lid_on: bool) -> None:
     with _locked():
         data = _load()
         data["leases"][address] = {"until": at + w["seconds"], "reason": w["reason"], "since": at}
+        data["last_held"] = at
         _save(data)
     core.append({"kind": "awake", "from": address, "minutes": round(w["seconds"] / 60),
                  "reason": w["reason"], "until": core.iso(at + w["seconds"]), "scheduled": True})
@@ -310,12 +329,4 @@ def run_holder() -> None:
         if caffeinate is not None:
             caffeinate.terminate()
         _path("awake-holder.pid").unlink(missing_ok=True)
-        with _locked():
-            data = _load()
-            if data["applied"]:
-                try:
-                    mac.set_sleep_disabled(False)
-                    data["applied"] = False
-                except HQError as exc:
-                    data["problem"] = str(exc)
-                _save(data)
+        _lid_off("hq", "its holder stopped")

@@ -335,8 +335,8 @@ def fmt_awake(s: dict) -> str:
     lines = [f"Mac awake until {s['until']}" if s["awake"] else "Mac not held awake."]
     lines += [f"  {l['address']}: {l['reason']} (until {l['until']})" for l in s["leases"]]
     lines += [f"  wake at {w['at']} for {w['minutes']}m: {w['address']}: {w['reason']}" for w in s["wakes"]]
-    lid = "on" + (" (holding: the lid can close)" if s["lid_holding"] else "") if s["lid_mode"] else "off"
-    lines.append(f"Lid mode {lid}.")
+    lines.append("Lid mode on: the lid can close." if s["lid_mode"] else
+                 "Lid mode off" + (f" ({s['lid_off_why']})." if s.get("lid_off_why") else "."))
     if s.get("problem"):
         lines.append(f"Problem: {s['problem']}")
     return "\n".join(lines)
@@ -372,8 +372,9 @@ def typed_at_a_terminal() -> bool:
 
 def cmd_lid(args):
     if args.mode == "on" and not typed_at_a_terminal():
-        raise HQError("lid mode is Sam's switch: turn it on from the cockpit or by typing `hq lid on` in "
-                      "a terminal yourself. Agents may turn it off.")
+        # The fingerprint dialog is the lock; this only keeps agents from raising it on Sam's screen.
+        raise HQError("lid mode is Sam's switch: he turns it on from the cockpit or by typing `hq lid on` "
+                      "in a terminal, with his fingerprint. Agents may turn it off.")
     s = awake.set_lid(args.mode == "on", addr.HUMAN if args.mode == "on" else addr.whoami().address)
     print(fmt_awake(s).splitlines()[-1] if not s.get("problem") else fmt_awake(s))
 
@@ -384,7 +385,7 @@ def cmd_admin_grant(args):
         return
     print(f"Installing {mac.SUDOERS}, which lets hq run only these:\n{mac.grant_text()}")
     mac.install_grant()
-    print("done: hq can now schedule wakes and apply lid mode.")
+    print("done: hq can now schedule wakes and turn lid mode off. Turning it on always asks you.")
 
 
 def cmd_awake_holder(args):
@@ -507,11 +508,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--at", help="wake the Mac then instead of now: 14:30, +2h, or 2026-12-20 07:00")
     sp.add_argument("--release", action="store_true", help="drop your hold and your timed wakes")
     sp.add_argument("--status", action="store_true")
-    sp = cmd(sub, "lid", cmd_lid, "lid mode: while on and some agent holds the Mac awake, closing the lid "
-             "does not stop the work. On is Sam's alone (typed in a terminal); anyone may turn it off")
+    sp = cmd(sub, "lid", cmd_lid, "lid mode: while on, closing the lid does not stop the work. On takes "
+             "Sam's fingerprint each time; anyone may turn it off; it turns itself off after 10 minutes "
+             "with no agent holding the Mac awake")
     sp.add_argument("mode", choices=["on", "off"])
-    sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq run pmset for timed wakes and lid mode "
-             "(asks for your password; --show prints the grant)")
+    sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq schedule wakes and turn lid mode off "
+             "(asks for your password; --show prints the grant). Turning lid mode on is never granted")
     sp.add_argument("--show", action="store_true")
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)

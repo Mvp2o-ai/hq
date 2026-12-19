@@ -68,6 +68,8 @@ class FakeMac:
         self.scheduled: list[float] = []
         self.cancelled: list[float] = []
         self.granted = True
+        self.fingerprint = True
+        self.asked = 0
 
     def _need_grant(self):
         if not self.granted:
@@ -76,8 +78,16 @@ class FakeMac:
     def lid_closed(self):
         return self.lid
 
-    def set_sleep_disabled(self, on):
-        self._need_grant()
+    def can_turn_lid_mode_off(self):
+        return self.granted
+
+    def set_sleep_disabled(self, on, reason=""):
+        if on:
+            self.asked += 1                  # the macOS admin dialog: Sam's fingerprint
+            if not self.fingerprint:
+                raise HQError("lid mode not turned on: you cancelled.")
+        else:
+            self._need_grant()
         self.disabled = on
 
     def schedule_wake(self, ts):
@@ -103,7 +113,8 @@ class HQTest(unittest.TestCase):
         harness.ADAPTERS["claude"] = self.fake
         self.mac = FakeMac()
         self.saved_mac = {}
-        for name in ("lid_closed", "set_sleep_disabled", "schedule_wake", "cancel_wake"):
+        for name in ("lid_closed", "can_turn_lid_mode_off", "set_sleep_disabled", "schedule_wake",
+                     "cancel_wake"):
             self.saved_mac[name] = getattr(mac, name)
             setattr(mac, name, getattr(self.mac, name))
         self.saved_terminal = cli.typed_at_a_terminal
@@ -601,37 +612,60 @@ class TimedWakesAndLidMode(HQTest):
         self.schedule()
         cli.typed_at_a_terminal = lambda: True
         self.hq("lid", "on")
-        self.assertFalse(self.mac.disabled, "nothing held yet: the Mac may still sleep")
+        self.assertTrue(self.mac.disabled)
         self.mac.lid = True
         self.at(7200 + 3)
         awake.tick()
-        self.assertTrue(self.mac.disabled)
-        self.assertTrue(self.as_json("awake", "--status")["lid_holding"])
+        status = self.as_json("awake", "--status")
+        self.assertTrue(status["lid_mode"])
+        self.assertEqual(status["leases"][0]["reason"], "check the deploy")
 
-    def test_lid_mode_holds_only_while_something_is_held(self):
+    def test_lid_mode_on_takes_kens_fingerprint_every_time(self):
         cli.typed_at_a_terminal = lambda: True
         self.hq("lid", "on")
-        with self.agent("hub", "a"):
-            self.hq("bind", "x")
-            self.hq("awake", "30m", "long build")
-            self.assertTrue(self.mac.disabled)
-            self.hq("awake", "--release")
+        self.hq("lid", "off")
+        self.hq("lid", "on")
+        self.assertEqual(self.mac.asked, 2)
+
+    def test_cancelling_the_fingerprint_leaves_lid_mode_off(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.mac.fingerprint = False
+        self.assertIn("you cancelled", self.hq("lid", "on", code=1))
         self.assertFalse(self.mac.disabled)
+        self.assertFalse(self.as_json("awake", "--status")["lid_mode"])
+
+    def test_lid_mode_turns_itself_off_after_ten_idle_minutes(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.at(0)
+        self.hq("lid", "on")
+        with self.agent("hub", "a"):
+            self.hq("awake", "30m", "long build")
+        self.at(25 * 60)
+        self.assertTrue(awake.tick())
+        self.assertTrue(self.mac.disabled, "held 25 minutes ago is within the hold itself")
+        self.at(30 * 60 + 5)
+        awake.tick()
+        self.assertTrue(self.mac.disabled, "the hold just ended: the 10 minutes start now")
+        self.at(40 * 60 + 10)
+        self.assertFalse(awake.tick())
+        self.assertFalse(self.mac.disabled)
+        self.assertIn("10 minutes", self.as_json("awake", "--status")["lid_off_why"])
 
     def test_turning_lid_mode_off_releases_the_lid_at_once(self):
         cli.typed_at_a_terminal = lambda: True
         self.hq("lid", "on")
         with self.agent("hub", "a"):
             self.hq("awake", "30m", "long build")
-            self.assertTrue(self.mac.disabled)
             cli.typed_at_a_terminal = lambda: False
             self.hq("lid", "off")              # anyone, agents included, may turn it off
         self.assertFalse(self.mac.disabled)
+        self.assertTrue(self.as_json("awake", "--status")["awake"], "the hold itself stays")
 
     def test_an_agent_cannot_turn_lid_mode_on(self):
         cli.typed_at_a_terminal = lambda: False
         with self.agent("hub", "a"):
             self.assertIn("lid mode is Sam's switch", self.hq("lid", "on", code=1))
+        self.assertEqual(self.mac.asked, 0, "no dialog is raised on Sam's screen for an agent")
         self.assertFalse(self.as_json("awake", "--status")["lid_mode"])
 
     def test_battery_floor_drops_the_hold_and_the_lid(self):
@@ -643,6 +677,17 @@ class TimedWakesAndLidMode(HQTest):
         self.assertFalse(awake.tick())
         self.assertFalse(self.mac.disabled)
         self.assertFalse(self.as_json("awake", "--status")["awake"])
+
+    def test_lid_mode_is_not_turned_on_until_hq_can_turn_it_off(self):
+        cli.typed_at_a_terminal = lambda: True
+        self.mac.granted = False
+        self.assertIn("hq admin-grant", self.hq("lid", "on", code=1))
+        self.assertEqual(self.mac.asked, 0)
+
+    def test_the_grant_never_includes_turning_lid_mode_on(self):
+        grant = mac.grant_text("sam")
+        self.assertIn("disablesleep 0", grant)
+        self.assertNotIn("disablesleep 1", grant)
 
     def test_a_wake_the_mac_slept_through_is_reported_missed(self):
         self.schedule()
