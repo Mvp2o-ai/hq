@@ -1,0 +1,4 @@
+#!/bin/sh
+# hq: run from anywhere. Resolves this script's real location so a symlink on PATH works.
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m hq "$@"

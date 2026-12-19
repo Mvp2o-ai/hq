@@ -1,0 +1,104 @@
+"""What an agent reports about its own work: progress, status, questions, pause, done, wake."""
+from __future__ import annotations
+
+from . import address as addr
+from . import awake, bus, core, doorbell, state
+from . import orch as orch_mod
+from .core import HQError
+
+
+def progress(pct: int, note: str) -> orch_mod.Orch:
+    if not 0 <= pct <= 100:
+        raise HQError("progress is a percent from 0 to 100.")
+    me = addr.whoami()
+    o = orch_mod.require(me)
+    core.append({"kind": "progress", "orch": o.id, "from": me.address, "pct": pct, "note": note})
+    return orch_mod.get(o.id)
+
+
+def status(note: str) -> None:
+    me = addr.whoami()
+    o = orch_mod.require(me)
+    core.append({"kind": "status", "orch": o.id, "from": me.address, "note": note})
+
+
+def ask(question: str, blocking: bool, choices: list[str], to: str | None) -> tuple[dict, list[str]]:
+    if not question.strip():
+        raise HQError("ask what? hq ask \"<question>\"")
+    me = addr.whoami()
+    to = addr.validate(to or addr.HUMAN)
+    o = orch_mod.of(me)
+    written = core.append({"kind": "ask", "from": me.address, "to": to, "orch": o.id if o else None,
+                           "question": question.strip(), "choices": choices, "blocking": blocking})
+    notes = [] if to == addr.HUMAN else doorbell.ring(to, me.address, written["seq"])
+    return written, notes
+
+
+def answer(ask_id: int, text: str) -> tuple[dict, list[str]]:
+    """Answer an open question. A question to the human is answered as the human, whoever types it."""
+    events = core.events()
+    question = bus.find(ask_id, events)
+    if question.get("kind") != "ask":
+        raise HQError(f"{ask_id} is not a question. `hq asks` lists the open ones.")
+    if ask_id not in {a["seq"] for a in state.open_asks(events)}:
+        raise HQError(f"question {ask_id} is already answered.")
+    me = addr.whoami()
+    to = question.get("to", addr.HUMAN)
+    if to != addr.HUMAN and to != me.address:
+        raise HQError(f"question {ask_id} was for {to}, and you are {me.address}.")
+    sender = addr.HUMAN if to == addr.HUMAN else me.address
+    record = {"kind": "message", "from": sender, "to": question["from"],
+              "title": f"Answer: {question['question'][:60]}", "body": text, "answers": ask_id}
+    if question.get("orch"):
+        record["orch"] = question["orch"]
+    written = core.append(record)
+    core.append({"kind": "ask.closed", "from": sender, "ref": ask_id})
+    return written, doorbell.ring(question["from"], sender, written["seq"])
+
+
+def pause(reason: str, on: str | None) -> orch_mod.Orch:
+    if not reason.strip():
+        raise HQError("say why: hq pause \"waiting on Sam's answer to question 412\"")
+    me = addr.whoami()
+    o = orch_mod.require(me)
+    core.append({"kind": "pause", "orch": o.id, "from": me.address, "reason": reason.strip(),
+                 "on": addr.validate(on) if on else None})
+    awake.release(me.address, "paused")
+    return o
+
+
+def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
+    """Stand down. The lead's done ends the orchestration at 100%, once every member is done."""
+    me = addr.whoami()
+    o = orch_mod.require(me)
+    ending = me.address == o.lead
+    if ending:
+        open_members = [m.address for m in o.members.values() if m.address != me.address and not m.done]
+        if open_members and not force:
+            raise HQError(f"still working: {', '.join(open_members)}. The lead stands down last; "
+                          "pass --force to end the orchestration anyway.")
+    core.append({"kind": "done", "orch": o.id, "from": me.address, "summary": summary})
+    awake.release(me.address, "done")
+    if ending:
+        core.append({"kind": "progress", "orch": o.id, "from": me.address, "pct": 100, "note": summary})
+        core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
+    return orch_mod.get(o.id), ending
+
+
+def wake(target: str) -> list[str]:
+    """Resume every stopped or paused member of an orchestration, or one member by address."""
+    me = addr.whoami()
+    snap = state.snapshot()
+    if target in snap.orchs:
+        o = snap.orchs[target]
+        pairs = [(o, m) for m in o.members.values()]
+    else:
+        pairs = [(o, o.members[target]) for o in snap.orchs.values() if o.active and target in o.members]
+        if not pairs:
+            raise HQError(f"{target!r} is neither an orchestration id nor a member of an active one.")
+    if not pairs[0][0].active:
+        raise HQError(f"{target} has ended.")
+    notes = doorbell.wake(snap, pairs, me.address,
+                          f"hq: {me.address} woke you as {{address}}. Run `hq msg read`, "
+                          "then carry on with your part.")
+    return notes or ["nobody to wake: every member is running or stood down"]

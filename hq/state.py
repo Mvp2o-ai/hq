@@ -1,0 +1,110 @@
+"""The one state function: the log joined with the live session list.
+
+The cockpit, `hq orchs` in a terminal and any agent read this, so they cannot disagree.
+Member states match the cockpit: working, blocked (needs you), idle, paused, done (stood down),
+stopped, unknown (the harness could not be asked).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from . import awake, core, harness
+from . import orch as orchs_mod
+from .address import HUMAN
+
+LABELS = {"working": "Working", "blocked": "Needs you", "idle": "Idle", "paused": "Paused",
+          "done": "Stood down", "stopped": "Stopped", "unknown": "Unknown"}
+
+
+@dataclass
+class Snapshot:
+    events: list[dict]
+    orchs: dict[str, orchs_mod.Orch]
+    sessions: list[harness.Session]
+    errors: dict[str, str]     # harness -> why its sessions could not be listed
+    asks: list[dict]
+
+    def session(self, session_id: str | None) -> harness.Session | None:
+        return next((s for s in self.sessions if s.session == session_id), None) if session_id else None
+
+
+def open_asks(events: list[dict]) -> list[dict]:
+    closed = {e["ref"] for e in events if e.get("kind") == "ask.closed"}
+    return [e for e in events if e.get("kind") == "ask" and e["seq"] not in closed]
+
+
+def snapshot(events: list[dict] | None = None) -> Snapshot:
+    events = core.events() if events is None else events
+    sessions, errors = harness.all_sessions()
+    return Snapshot(events, orchs_mod.fold(events), sessions, errors, open_asks(events))
+
+
+def member_state(snap: Snapshot, m: orchs_mod.Member) -> str:
+    if m.done:
+        return "done"
+    if m.paused:
+        return "paused"
+    if any(a["from"] == m.address and a.get("blocking") for a in snap.asks):
+        return "blocked"
+    live = snap.session(m.session)
+    if live:
+        return live.state
+    return "unknown" if (m.harness or "claude") in snap.errors else "stopped"
+
+
+def health(snap: Snapshot, o: orchs_mod.Orch) -> str:
+    if not o.active:
+        return "finished"
+    states = [member_state(snap, m) for m in o.members.values()]
+    if "blocked" in states or any(a.get("orch") == o.id and a.get("blocking") for a in snap.asks):
+        return "needs you"
+    still_on = [s for s in states if s != "done"]
+    if still_on and all(s == "paused" for s in still_on):
+        return "paused"
+    if "stopped" in still_on:
+        return "stalled"
+    return "active"
+
+
+def orch_json(snap: Snapshot, o: orchs_mod.Orch, at: float) -> dict:
+    return {
+        "id": o.id, "title": o.title, "description": o.description, "accent": o.accent,
+        "lead": o.lead, "max_wait": o.max_wait, "health": health(snap, o),
+        "progress": o.progress, "note": o.progress_note,
+        "history": [{"ts": core.iso(t), "pct": p} for t, p in o.history],
+        "quiet_seconds": max(0, int(at - o.last_ts)), "started": core.iso(o.started),
+        "ended": ({**o.ended, "ts": core.iso(o.ended["ts"])} if o.ended else None),
+        "members": [{
+            "address": m.address, "project": m.project, "role": m.role, "harness": m.harness,
+            "session": m.session, "cwd": m.cwd, "state": member_state(snap, m),
+            "status": m.status, "progress": m.progress,
+            "paused": ({**m.paused, "ts": core.iso(m.paused["ts"])} if m.paused else None),
+            "done": ({**m.done, "ts": core.iso(m.done["ts"])} if m.done else None),
+            "quiet_seconds": max(0, int(at - m.last_ts)) if m.last_ts else None,
+        } for m in o.members.values()],
+        "asks": [ask_json(a) for a in snap.asks if a.get("orch") == o.id],
+    }
+
+
+def ask_json(a: dict) -> dict:
+    return {"id": a["seq"], "from": a["from"], "to": a.get("to", HUMAN), "orch": a.get("orch"),
+            "question": a["question"], "choices": a.get("choices") or [],
+            "blocking": bool(a.get("blocking")), "ts": a["ts"]}
+
+
+def state(include_finished: bool = False) -> dict:
+    snap = snapshot()
+    at = core.now()
+    members = {m.session for o in snap.orchs.values() if o.active for m in o.members.values()}
+    return {
+        "at": core.iso(at),
+        "orchestrations": [orch_json(snap, o, at) for o in
+                           sorted((o for o in snap.orchs.values() if o.active), key=lambda o: -o.started)],
+        "finished": [{"id": o.id, "title": o.title, "accent": o.accent, "ended": core.iso(o.ended["ts"]),
+                      "summary": o.ended.get("summary"), "members": list(o.members)}
+                     for o in snap.orchs.values() if include_finished and not o.active],
+        "sessions": [s.to_json() for s in snap.sessions if s.session not in members],
+        "asks": [ask_json(a) for a in snap.asks],
+        "awake": awake.status(),
+        "errors": [f"{h}: {e}" for h, e in snap.errors.items()],
+    }

@@ -1,0 +1,487 @@
+"""hq: local agent HQ. The message bus, orchestrations, questions and keep-awake for every agent
+on this Mac, and the state the CLI Cockpit shows.
+
+Your address is project/task. In an orchestration the task is the orchestration id.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import address as addr
+from . import awake, bus, core, harness, state, verbs
+from . import orch as orch_mod
+from .core import HQError, fmt_duration, parse_duration
+
+
+def out(args, data, text: str) -> None:
+    print(json.dumps(data, indent=1, ensure_ascii=False) if getattr(args, "json", False) else text)
+
+
+def notes_text(notes: list[str]) -> str:
+    return "".join(f"\n  {n}" for n in notes)
+
+
+def body_from(args) -> str:
+    given = [x for x in (args.body_arg, args.body, args.file) if x is not None]
+    if len(given) > 1:
+        raise HQError("give the body one way: argument, --body, --file, or stdin.")
+    if args.file is not None:
+        try:
+            return Path(args.file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise HQError(f"cannot read --file: {exc}") from exc
+    if given:
+        return given[0]
+    return "" if sys.stdin.isatty() else sys.stdin.read()
+
+
+# ----- Identity -----------------------------------------------------------------
+
+
+def cmd_whoami(args):
+    me = addr.whoami()
+    out(args, me.__dict__, f"{me.address}  ({me.source}{', session ' + me.session[:8] if me.session else ''})")
+
+
+def cmd_bind(args):
+    me = addr.bind(args.task)
+    print(f"bound: {me.address} (by {me.source})")
+
+
+def cmd_unbind(args):
+    print(f"unbound: you are {addr.unbind().address}")
+
+
+# ----- Bus ----------------------------------------------------------------------
+
+
+def cmd_msg_send(args):
+    rec, notes = bus.send(args.to, args.title, body_from(args), reply_to=args.reply_to, task=args.task)
+    print(f"sent {rec['seq']} → {rec['to']}: {rec['title']}{notes_text(notes)}")
+
+
+def cmd_msg_reply(args):
+    rec, notes = bus.reply(args.seq, args.title, body_from(args))
+    print(f"sent {rec['seq']} → {rec['to']} (reply to {args.seq}): {rec['title']}{notes_text(notes)}")
+
+
+def _print_messages(records: list[dict]) -> None:
+    print(("\n\n" + "=" * 60 + "\n\n").join(bus.fmt_full(e) for e in records))
+
+
+def cmd_msg_read(args):
+    me = addr.whoami()
+    events = core.events()
+    if args.seqs:
+        records = [bus.find(s, events) for s in sorted(set(args.seqs))]
+    else:
+        records = bus.unread(me, events)
+    if not records:
+        print(f"No unread messages for {me.address}.")
+        return
+    if args.json:
+        print(json.dumps(records, indent=1, ensure_ascii=False))
+    else:
+        _print_messages(records)
+    bus.mark_read(me, [e["seq"] for e in records], events)
+
+
+def cmd_msg_peek(args):
+    events = core.events()
+    _print_messages([bus.find(s, events) for s in sorted(set(args.seqs))])
+
+
+def cmd_msg_inbox(args):
+    me = addr.whoami()
+    events = core.events()
+    if args.all:
+        claims, groups = bus.context(events)
+        shown = events[-args.last:] if args.last else events
+        if args.json:
+            print(json.dumps(shown, indent=1, ensure_ascii=False))
+            return
+        for e in shown:
+            mark = "*" if bus.deliverable(e, me, claims, groups) and not bus.is_read(me.address, e["seq"]) else " "
+            print(bus.fmt_line(e, mark))
+        print(f"\n(* = unread for {me.address}; log: {core.log_path()})")
+        return
+    mail = bus.unread(me, events)
+    if args.json:
+        print(json.dumps(mail, indent=1, ensure_ascii=False))
+        return
+    print(f"# Inbox for {me.address}")
+    if not mail:
+        print("No unread messages.")
+        return
+    for e in mail:
+        print(bus.fmt_line(e))
+    print(f"\n{len(mail)} unread. Read them with: hq msg read")
+
+
+def cmd_msg_claim(args):
+    original, me = bus.claim(args.seq)
+    print(f"claimed {args.seq}; you are now {me.address}\n")
+    print(bus.fmt_full(original))
+    bus.mark_read(me, [args.seq], core.events())
+
+
+# ----- Orchestrations -----------------------------------------------------------
+
+
+def _member_spec(spec: str) -> dict:
+    """project=SESSION[:role[:task]]"""
+    project, sep, rest = spec.partition("=")
+    if not sep or not rest:
+        raise HQError(f"--member {spec!r}: use project=SESSION_ID[:role[:task]].")
+    session, _, more = rest.partition(":")
+    role, _, task = more.partition(":")
+    return {"project": project, "session": session, "role": role or None, "task": task or None}
+
+
+def cmd_orch_start(args):
+    o = orch_mod.start(args.title, args.description, parse_duration(args.max_wait))
+    out(args, {"id": o.id, "lead": o.lead},
+        f"started {o.id}: {o.title}\nyou are {o.lead} (lead). Add members with `hq orch add <project> "
+        f"--cwd DIR --brief-file F --launch`.")
+
+
+def _kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
+    return (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
+            f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
+            f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
+            f"replies with `hq wait` in the background. Act only on this orchestration.")
+
+
+def cmd_orch_add(args):
+    if args.launch and not args.cwd:
+        raise HQError("--launch needs --cwd: the folder the agent starts in.")
+    o, m = orch_mod.add(args.project, args.role, args.orch, args.harness, args.session, args.cwd, args.task)
+    lines = [f"added {m.address} ({m.role}) to {o.id}"]
+    if args.brief is not None or args.brief_file is not None:
+        brief = Path(args.brief_file).read_text(encoding="utf-8") if args.brief_file else args.brief
+        rec, _ = bus.send(m.address, f"Brief: {o.title}", brief)
+        lines.append(f"brief sent as {rec['seq']}")
+    if args.launch:
+        adapter = harness.adapter(args.harness)
+        env = {"HQ_ADDRESS": m.address}
+        if os.environ.get("HQ_HOME"):
+            env["HQ_HOME"] = str(core.home())     # members share the lead's hq home
+        task = addr.split(m.address)[1]
+        name = f"{o.title} · {m.project}" + (f" · {task.removeprefix(o.id + '.')}" if task != o.id else "")
+        session = adapter.launch(os.path.realpath(args.cwd), name, env, _kickoff(o, m))
+        orch_mod.set_session(o, m.address, session, args.harness)
+        lines.append(f"launched {args.harness} session {session}")
+    print("\n".join(lines))
+
+
+def cmd_orch_adopt(args):
+    members = [_member_spec(s) for s in args.member]
+    sessions, _ = harness.all_sessions()
+    by_id = {s.session: s for s in sessions}
+    for m in members:
+        live = by_id.get(m["session"]) or next((s for s in sessions if s.handle == m["session"]), None)
+        if live:
+            m["session"], m["cwd"], m["harness"] = live.session, live.cwd, live.harness
+    o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
+    out(args, {"id": o.id, "members": list(o.members)},
+        f"adopted {o.id}: {o.title}\n" + "\n".join(f"  {m.address} ({m.role}) session {m.session}"
+                                                    for m in o.members.values()))
+
+
+def cmd_orch_end(args):
+    o = orch_mod.end(args.summary, args.orch)
+    print(f"ended {o.id}: {o.title}")
+
+
+def cmd_orch_show(args):
+    me = addr.whoami()
+    oid = args.orch or (orch_mod.require(me).id)
+    snap = state.snapshot()
+    if oid not in snap.orchs:
+        raise HQError(f"no orchestration {oid!r}.")
+    data = state.orch_json(snap, snap.orchs[oid], core.now())
+    if args.json:
+        print(json.dumps(data, indent=1, ensure_ascii=False))
+        return
+    print(fmt_orch(data))
+    print("\nTimeline:")
+    for e in snap.events:
+        if e.get("orch") == oid:
+            print(bus.fmt_line(e))
+
+
+def fmt_orch(o: dict) -> str:
+    quiet = fmt_duration(o["quiet_seconds"])
+    lines = [f"{o['title']}  [{o['id']}]  {o['health'].upper()}  {o['progress']}%  · quiet {quiet}",
+             f"  {o['description']}"]
+    if o["note"]:
+        lines.append(f"  note: {o['note']}")
+    for m in o["members"]:
+        extra = (m["paused"] or {}).get("reason") or (m["done"] or {}).get("summary") or m["status"] or ""
+        lines.append(f"  - {m['address']:<40} {state.LABELS.get(m['state'], m['state']):<11} {m['role']:<8} {extra}")
+    for a in o["asks"]:
+        lines.append(f"  ? [{a['id']}] {a['from']}{' (blocking)' if a['blocking'] else ''}: {a['question']}"
+                     + (f"  choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
+    return "\n".join(lines)
+
+
+def cmd_orchs(args):
+    data = state.state(include_finished=args.all)
+    if args.json:
+        print(json.dumps(data, indent=1, ensure_ascii=False))
+        return
+    if not data["orchestrations"]:
+        print("No active orchestrations.")
+    print("\n\n".join(fmt_orch(o) for o in data["orchestrations"]))
+    if args.all and data["finished"]:
+        print("\nFinished:")
+        for f in data["finished"]:
+            print(f"  {f['title']}  [{f['id']}]  ended {f['ended']}: {f['summary']}")
+    if data["awake"]["awake"]:
+        print(f"\nMac awake until {data['awake']['until']}: "
+              + "; ".join(f"{l['address']}: {l['reason']}" for l in data["awake"]["leases"]))
+    for err in data["errors"]:
+        print(f"\n(could not list sessions: {err})")
+
+
+def cmd_state(args):
+    print(json.dumps(state.state(include_finished=True), indent=1, ensure_ascii=False))
+
+
+def cmd_sessions(args):
+    sessions, errors = harness.all_sessions()
+    if args.json:
+        print(json.dumps([s.to_json() for s in sessions], indent=1, ensure_ascii=False))
+        return
+    for s in sessions:
+        print(f"{s.session}  {s.harness:<7} {state.LABELS.get(s.state, s.state):<10} {s.kind:<11} {s.name}  ({s.cwd})")
+    for h, e in errors.items():
+        print(f"(could not list {h} sessions: {e})")
+
+
+# ----- Agent verbs ---------------------------------------------------------------
+
+
+def cmd_progress(args):
+    o = verbs.progress(args.pct, args.note)
+    print(f"{o.id}: {o.progress}%")
+
+
+def cmd_status(args):
+    verbs.status(args.note)
+    print("status set")
+
+
+def cmd_ask(args):
+    rec, notes = verbs.ask(args.question, args.blocking, args.choice or [], args.to)
+    print(f"asked {rec['seq']} → {rec['to']}{' (blocking)' if args.blocking else ''}. "
+          f"The answer arrives as a message: wait with `hq wait`.{notes_text(notes)}")
+
+
+def cmd_asks(args):
+    asks = [a for a in state.state()["asks"] if not args.blocking or a["blocking"]]
+    if args.json:
+        print(json.dumps(asks, indent=1, ensure_ascii=False))
+        return
+    if not asks:
+        print("No open questions." if not args.blocking else "Nothing is blocked on you.")
+    for a in asks:
+        print(f"[{a['id']}] {a['from']} → {a['to']}{' BLOCKING' if a['blocking'] else ''}"
+              f"{' in ' + a['orch'] if a['orch'] else ''} ({a['ts']})\n    {a['question']}"
+              + (f"\n    choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
+
+
+def cmd_answer(args):
+    rec, notes = verbs.answer(args.ask, args.text)
+    print(f"answered {args.ask} as {rec['from']} → {rec['to']} (message {rec['seq']}){notes_text(notes)}")
+
+
+def cmd_pause(args):
+    o = verbs.pause(args.reason, args.on)
+    me = addr.whoami()
+    print(f"paused in {o.id}. End your turn now: mail to {me.address} resumes this session, "
+          "and so does `hq wake`.")
+
+
+def cmd_done(args):
+    o, ended = verbs.done(args.summary, args.force)
+    print(f"{o.id} finished at 100%." if ended else f"stood down from {o.id}.")
+
+
+def cmd_wake(args):
+    print("\n".join(verbs.wake(args.target)))
+
+
+def cmd_wait(args):
+    me = addr.whoami()
+    o = orch_mod.of(me)
+    max_seconds = parse_duration(args.max) if args.max else (o.max_wait if o else 3600.0)
+    mail = bus.wait(max_seconds, float(args.interval))
+    if mail:
+        print(f"[wait] {len(mail)} new for {me.address}:\n")
+        _print_messages(mail)
+        return
+    print(f"[wait] max wait reached: nothing for {me.address} in {fmt_duration(max_seconds)}. "
+          "If you are waiting on another agent, pause with "
+          f"`hq pause \"no reply from <who> in {fmt_duration(max_seconds)}\" --on <who>`.")
+    sys.exit(2)
+
+
+def cmd_awake(args):
+    if args.status or (args.duration is None and not args.release):
+        s = awake.status()
+        out(args, s, "Mac not held awake." if not s["awake"] else
+            f"Mac awake until {s['until']}\n" + "\n".join(f"  {l['address']}: {l['reason']} (until {l['until']})"
+                                                         for l in s["leases"]))
+        return
+    me = addr.whoami()
+    if args.release:
+        print("released" if awake.release(me.address) else f"{me.address} held no keep-awake request")
+        return
+    if not args.reason:
+        raise HQError("say why: hq awake 30m \"waiting on the voice worker deploy\"")
+    seconds = parse_duration(args.duration)
+    s = awake.request(me.address, seconds, args.reason)
+    capped = " (capped at 60m; ask again to extend)" if seconds > awake.MAX_SECONDS else ""
+    print(f"Mac held awake until {s['until']}{capped}")
+
+
+def cmd_awake_holder(args):
+    awake.run_holder()
+
+
+# ----- Parser ---------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="hq", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", metavar="<command>")
+
+    def cmd(parent, name, fn, help, json_flag=False):
+        sp = parent.add_parser(name, help=help, description=help)
+        sp.set_defaults(fn=fn)
+        if json_flag:
+            sp.add_argument("--json", action="store_true", help="machine-readable output")
+        return sp
+
+    cmd(sub, "whoami", cmd_whoami, "print your address and where it came from", True)
+    sp = cmd(sub, "bind", cmd_bind, "bind this session (or worktree) to project/<task>")
+    sp.add_argument("task")
+    cmd(sub, "unbind", cmd_unbind, "drop your binding; you speak as the bare project again")
+
+    msg = sub.add_parser("msg", help="the message bus").add_subparsers(dest="msg", metavar="<msg command>")
+
+    def body_args(sp):
+        sp.add_argument("body_arg", nargs="?", metavar="body")
+        sp.add_argument("--body")
+        sp.add_argument("--file", help="read the body from a file")
+
+    sp = cmd(msg, "send", cmd_msg_send, "send to project/task, @orch, a bare project (new work), all, or "
+             f"{addr.HUMAN}; body as an argument, --body, --file or stdin")
+    sp.add_argument("to")
+    sp.add_argument("title")
+    body_args(sp)
+    sp.add_argument("--task", help="the task of new work sent to a bare project (default: yours, else from the title)")
+    sp.add_argument("--reply-to", type=int, metavar="SEQ")
+    sp = cmd(msg, "reply", cmd_msg_reply, "reply to a message; it goes to the sender's full address")
+    sp.add_argument("seq", type=int)
+    sp.add_argument("title")
+    body_args(sp)
+    sp = cmd(msg, "read", cmd_msg_read, "print your unread messages (or the given seqs) and mark them read", True)
+    sp.add_argument("seqs", nargs="*", type=int)
+    sp = cmd(msg, "peek", cmd_msg_peek, "print messages without marking them read")
+    sp.add_argument("seqs", nargs="+", type=int)
+    sp = cmd(msg, "inbox", cmd_msg_inbox, "list your unread messages; --all for every event", True)
+    sp.add_argument("--all", action="store_true")
+    sp.add_argument("--last", type=int)
+    sp = cmd(msg, "claim", cmd_msg_claim, "take new work sent to your bare project; binds you to its task")
+    sp.add_argument("seq", type=int)
+
+    orch = sub.add_parser("orch", help="start, add to, adopt, show and end orchestrations").add_subparsers(
+        dest="orch_cmd", metavar="<orch command>")
+    sp = cmd(orch, "start", cmd_orch_start, "start an orchestration that you lead (one agent is fine)", True)
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--description", required=True)
+    sp.add_argument("--max-wait", default="1h", help="how long a member waits on another before pausing (default 1h)")
+    sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
+    sp.add_argument("project")
+    sp.add_argument("--role", default="member")
+    sp.add_argument("--orch", help="default: the orchestration you are in")
+    sp.add_argument("--task", help="a second agent from the same project needs its own task")
+    sp.add_argument("--harness", default="claude", choices=sorted(harness.ADAPTERS))
+    sp.add_argument("--session", help="an existing session to record as this member")
+    sp.add_argument("--cwd", help="the folder the member works in")
+    sp.add_argument("--brief", help="sent to the member as its first message")
+    sp.add_argument("--brief-file")
+    sp.add_argument("--launch", action="store_true")
+    sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--description", required=True)
+    sp.add_argument("--member", action="append", required=True,
+                    help="project=SESSION_ID[:role[:task]]; role lead marks the lead (default: the first)")
+    sp.add_argument("--max-wait", default="1h")
+    sp = cmd(orch, "end", cmd_orch_end, "end an orchestration")
+    sp.add_argument("summary")
+    sp.add_argument("--orch")
+    sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
+    sp.add_argument("orch", nargs="?")
+
+    sp = cmd(sub, "orchs", cmd_orchs, "every active orchestration: progress, members, questions", True)
+    sp.add_argument("--all", action="store_true", help="include finished ones")
+    cmd(sub, "state", cmd_state, "the full state as JSON (what the cockpit reads)")
+    cmd(sub, "sessions", cmd_sessions, "every live agent session on this Mac", True)
+
+    sp = cmd(sub, "progress", cmd_progress, "set your orchestration's gauge (0-100; it may go down)")
+    sp.add_argument("pct", type=int)
+    sp.add_argument("note")
+    sp = cmd(sub, "status", cmd_status, "the one line on your card")
+    sp.add_argument("note")
+    sp = cmd(sub, "ask", cmd_ask, f"ask a question (of {addr.HUMAN} unless --to); --blocking when you cannot go on")
+    sp.add_argument("question")
+    sp.add_argument("--blocking", action="store_true")
+    sp.add_argument("--choice", action="append", help="a suggested answer; repeat for more")
+    sp.add_argument("--to")
+    sp = cmd(sub, "asks", cmd_asks, "open questions; --blocking for what is waiting on you", True)
+    sp.add_argument("--blocking", action="store_true")
+    sp = cmd(sub, "answer", cmd_answer, "answer a question; it reaches the asker and wakes it")
+    sp.add_argument("ask", type=int)
+    sp.add_argument("text")
+    sp = cmd(sub, "pause", cmd_pause, "pause with a reason; mail to you or `hq wake` resumes you")
+    sp.add_argument("reason")
+    sp.add_argument("--on", help=f"who you are waiting on ({addr.HUMAN} or an address)")
+    sp = cmd(sub, "done", cmd_done, "stand down; the lead's done ends the orchestration")
+    sp.add_argument("summary")
+    sp.add_argument("--force", action="store_true", help="lead only: end although members are still working")
+    sp = cmd(sub, "wake", cmd_wake, "resume stopped or paused members of an orchestration, or one address")
+    sp.add_argument("target")
+    sp = cmd(sub, "wait", cmd_wait, "block until mail arrives (exit 0) or max wait passes (exit 2); "
+             "run it in the background")
+    sp.add_argument("--max", help="default: your orchestration's max wait, else 1h")
+    sp.add_argument("--interval", default="5", help="seconds between checks")
+    sp = cmd(sub, "awake", cmd_awake, "hold the Mac awake: hq awake 30m \"<reason>\" (max 60m; ask again "
+             "to extend); --release; --status", True)
+    sp.add_argument("duration", nargs="?")
+    sp.add_argument("reason", nargs="?")
+    sp.add_argument("--release", action="store_true")
+    sp.add_argument("--status", action="store_true")
+    holder = sub.add_parser("awake-holder")
+    holder.set_defaults(fn=cmd_awake_holder)
+    return p
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not getattr(args, "fn", None):
+        parser.print_help()
+        return
+    try:
+        args.fn(args)
+    except HQError as exc:
+        print(f"hq: {exc}", file=sys.stderr)
+        sys.exit(1)

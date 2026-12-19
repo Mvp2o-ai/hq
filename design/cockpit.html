@@ -1,0 +1,356 @@
+<title>CLI Cockpit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a wall of orchestration nameplates readable across a room; a nameplate zooms into its
+   orchestration; an agent zooms into a full terminal. One dark look: the windows carry Terminal's
+   own project colors, so the chrome around them stays a quiet blue-grey. */
+:root{
+  color-scheme:dark;
+  --ground:#0c1017; --panel:#141a24; --raised:#1b2331; --line:#2a3445; --text:#e8edf4; --muted:#8e9aab;
+  --bad:#ff6161; --warn:#ffb648; --good:#4fd68b; --quiet:#6f7b8c; --scrim:rgba(5,8,12,.72);
+  --display:"Saira Condensed","Arial Narrow",sans-serif;
+  --body:"IBM Plex Sans",system-ui,sans-serif;
+  --mono:"SF Mono",SFMono-Regular,ui-monospace,Menlo,Consolas,monospace;
+}
+html,body{background:var(--ground)}
+body{color:var(--text);font:15px/1.45 var(--body)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--ground)}
+.wrap{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1,h2,h3,p{margin:0}
+:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+kbd{font:11px var(--mono);border:1px solid var(--line);border-radius:3px;padding:1px 5px;color:var(--muted)}
+
+/* top bar */
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--ground);border-bottom:1px solid var(--line)}
+.bar .wrap{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:center;padding-block:10px}
+.brand{font:700 22px/1 var(--display);letter-spacing:.14em;text-transform:uppercase}
+.tag{font-size:12px;color:var(--muted);border:1px dashed var(--line);padding:2px 9px;border-radius:99px}
+.spacer{flex:1}
+.btn{font:500 13px var(--body);color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:6px;padding:7px 12px;cursor:pointer}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--text);color:var(--ground);border-color:var(--text)}
+.btn.later{border-style:dashed;color:var(--muted)}
+.pill{display:inline-flex;gap:7px;align-items:center;font-size:13px;border:1px solid var(--line);border-radius:99px;padding:5px 11px;background:var(--panel);color:var(--text)}
+.pill.needs{border-color:var(--bad);color:var(--bad);cursor:pointer;font-weight:600}
+.pill button{all:unset;cursor:pointer;color:var(--muted);text-decoration:underline}
+
+main{display:grid;gap:30px;padding-block:22px 84px}
+.sec{font:600 12px var(--body);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.view{animation:zoom .14s ease-out}
+@keyframes zoom{from{opacity:.4;transform:scale(.985)}to{opacity:1;transform:none}}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.view,.dot{animation:none!important}}
+
+/* wall */
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(100%,430px),1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:4px;overflow:hidden;display:grid;align-content:start}
+.plate{background:var(--accent);color:var(--ground);padding:12px 16px;display:flex;gap:12px;justify-content:space-between;align-items:flex-start;cursor:pointer}
+.plate h3{font:700 30px/1.02 var(--display);text-wrap:balance}
+.plate h3 button{all:unset;cursor:pointer}
+.plate .id{font:12px var(--mono);opacity:.72;display:block;margin-top:4px;overflow-wrap:anywhere}
+.health{flex:none;display:inline-flex;gap:7px;align-items:center;background:var(--ground);color:var(--text);font:600 12px var(--body);letter-spacing:.04em;padding:5px 10px;border-radius:99px}
+.health::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--h)}
+.health[data-h=active]{--h:var(--good)} .health[data-h=needs]{--h:var(--bad)} .health[data-h=paused]{--h:var(--warn)}
+.health[data-h=stalled]{--h:var(--quiet)} .health[data-h=done]{--h:var(--good)}
+.in{padding:14px 16px 16px;display:grid;gap:14px}
+.desc{color:var(--muted)}
+.meter{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center}
+.meter[data-zone=bad]{--z:var(--bad)} .meter[data-zone=warn]{--z:var(--warn)} .meter[data-zone=good]{--z:var(--good)}
+.meter[data-zone=stalled]{--z:var(--quiet)}
+.pct{font:700 54px/.9 var(--display);font-variant-numeric:tabular-nums;color:var(--z)}
+.pct span{font-size:24px;opacity:.7}
+.track{position:relative;height:12px;background:var(--raised);border-radius:2px;margin-bottom:14px}
+.track i{position:absolute;inset:0 auto 0 0;background:var(--z);border-radius:2px}
+.meter[data-zone=stalled] .track i{animation:pulse 2.4s infinite}
+.track b{position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--muted)}
+.track b::after{content:attr(data-v);position:absolute;top:17px;left:-7px;font:10px var(--mono);color:var(--muted)}
+.spark{width:132px;height:40px;display:block}
+.spark .thr{stroke:var(--line);stroke-width:1;stroke-dasharray:2 3}
+.note small{color:var(--muted)}
+.members{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;gap:8px;align-items:center;background:var(--pbg);color:var(--pfg);border:1px solid color-mix(in srgb,var(--pfg) 24%,transparent);border-radius:4px;padding:6px 10px;font:500 13px var(--body);cursor:pointer}
+.chip .st{font-weight:400;opacity:.8}
+.chip[aria-current=true]{outline:2px solid var(--text);outline-offset:2px}
+.dot{width:9px;height:9px;border-radius:50%;flex:none;box-sizing:border-box;background:var(--s)}
+[data-state=working]>.dot{--s:var(--good);animation:pulse 1.6s infinite}
+[data-state=blocked]>.dot{--s:var(--bad)}
+[data-state=idle]>.dot{--s:var(--quiet)}
+[data-state=paused]>.dot{background:transparent;border:2px solid var(--warn)}
+[data-state=done]>.dot{--s:var(--good);border-radius:2px}
+[data-state=stopped]>.dot{background:transparent;border:2px solid var(--quiet)}
+.ask{--k:var(--warn);border:1px solid var(--k);background:color-mix(in srgb,var(--k) 9%,var(--panel));border-radius:4px;padding:10px 12px;display:grid;gap:8px}
+.ask.blocking{--k:var(--bad)}
+.ask .who{font:600 11px var(--body);letter-spacing:.1em;text-transform:uppercase;color:var(--k)}
+.ask form,.choices{display:flex;flex-wrap:wrap;gap:8px}
+.field{flex:1;min-width:0;font:14px var(--body);color:var(--text);background:var(--ground);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+.rows{display:grid;gap:8px}
+.rowdone{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-left:10px solid var(--accent);border-radius:4px;padding:9px 14px}
+.rowdone strong{font:600 20px/1.1 var(--display)}
+.rowdone span{color:var(--muted);font-size:13px}
+.loose{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr))}
+.tile{background:var(--pbg);color:var(--pfg);border-radius:4px;padding:10px 12px;display:grid;gap:6px;align-content:start}
+.tile .nm{font-weight:600;overflow-wrap:anywhere}
+.tile .meta{display:flex;gap:8px;align-items:center;font-size:13px;opacity:.9}
+.tile button{all:unset;cursor:pointer;font-size:12px;text-decoration:underline;opacity:.85;justify-self:start}
+
+/* orchestration */
+.hero{background:var(--accent);color:var(--ground);border-radius:4px;padding:14px 16px 16px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,440px);align-items:end}
+.hero h2{font:700 46px/1 var(--display);text-wrap:balance}
+.hero .back{all:unset;cursor:pointer;font:600 13px var(--body);margin-bottom:8px;display:inline-block;text-decoration:underline}
+.hero .meta{font:12px var(--mono);opacity:.75;margin-top:6px;overflow-wrap:anywhere}
+.hero .inset{background:var(--ground);color:var(--text);border-radius:4px;padding:12px 14px;display:grid;gap:8px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tabs .chip{font-size:15px;padding:8px 12px}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}
+.stage[data-max=true]{grid-template-columns:minmax(0,1fr)}
+.stage[data-max=true] .side{display:none}
+.win{border:2px solid var(--accent);border-radius:6px;overflow:hidden;background:var(--pbg);color:var(--pfg);min-width:0}
+.tb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:8px 12px;background:color-mix(in srgb,var(--pfg) 10%,var(--pbg));font-size:13px}
+.tb strong{font:700 19px/1 var(--display);letter-spacing:.03em}
+.tb .state{display:inline-flex;gap:7px;align-items:center}
+.tb button{all:unset;cursor:pointer;border:1px solid color-mix(in srgb,var(--pfg) 35%,transparent);border-radius:4px;padding:3px 9px;font-size:12px}
+.win pre{margin:0;padding:14px;font:14px/1.5 var(--mono);height:clamp(280px,50vh,600px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.stage[data-max=true] .win pre{font-size:17px;height:clamp(340px,66vh,900px)}
+.foot{padding:0 14px 10px;font:13px var(--mono)}
+.prompt{display:flex;gap:8px;border:1px solid color-mix(in srgb,var(--pfg) 35%,transparent);border-radius:4px;padding:8px 10px;margin-bottom:6px}
+.prompt input{flex:1;min-width:0;background:transparent;border:0;color:inherit;font:inherit;outline:none}
+.mode{opacity:.7}
+.side{display:grid;gap:18px;min-width:0}
+.mcard{all:unset;box-sizing:border-box;width:100%;cursor:pointer;background:var(--pbg);color:var(--pfg);border-radius:4px;padding:10px 12px;display:grid;gap:6px}
+.mcard .top{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.mcard .top strong{font:700 18px/1 var(--display);letter-spacing:.03em}
+.mcard .state{display:inline-flex;gap:7px;align-items:center;font-size:13px}
+.mcard .last{font:12px/1.45 var(--mono);opacity:.72;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl .row{display:grid;grid-template-columns:42px 62px minmax(0,1fr);gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:13px}
+.tl .t{color:var(--muted);font:12px var(--mono)}
+.tl .k{font:600 10px/1.9 var(--mono);letter-spacing:.06em;color:var(--muted)}
+.tl .k[data-k=ASK]{color:var(--bad)} .tl .k[data-k=PAUSE]{color:var(--warn)} .tl .k[data-k=DONE],.tl .k[data-k=ANSWER]{color:var(--good)}
+.tl .route{color:var(--muted);font-size:12px}
+@media (max-width:980px){.stage,.hero{grid-template-columns:minmax(0,1fr)}.hero h2{font-size:36px}}
+
+/* overlays */
+.overlay{position:fixed;inset:0;z-index:20;background:var(--scrim);display:grid;place-items:start center;padding:max(12vh,24px) 16px 16px;overflow:auto}
+.sheet{width:min(580px,100%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:12px}
+.sheet h2{font:700 26px/1 var(--display)}
+.pal-list{display:grid;gap:2px;max-height:46vh;overflow:auto}
+.pal-list button{all:unset;cursor:pointer;display:flex;gap:10px;justify-content:space-between;flex-wrap:wrap;padding:8px 10px;border-radius:4px}
+.pal-list button:hover,.pal-list button:first-child{background:var(--raised)}
+.pal-list code{font:12px var(--mono);color:var(--muted)}
+.form{display:grid;gap:10px}
+.form label{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.form select,.form textarea{font:14px var(--body);color:var(--text);background:var(--ground);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+.checks{display:grid;gap:6px}
+.checks label{display:flex;gap:8px;align-items:center;color:var(--pfg);background:var(--pbg);border-radius:4px;padding:6px 10px}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.log{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);font:12px/1.5 var(--mono);color:var(--muted);padding-block:6px calc(6px + env(safe-area-inset-bottom,0px));overflow-wrap:anywhere}
+.log b{color:var(--text);font-weight:400}
+</style>
+
+<header class="bar"><div class="wrap">
+  <span class="brand">CLI Cockpit</span>
+  <span class="tag">Wireframe · sample data</span>
+  <span class="spacer"></span>
+  <button class="pill needs" id="needs" data-cmd="needs.next"></button>
+  <span class="pill" id="awake"></span>
+  <button class="btn later" data-cmd="mic.on" title="Voice arrives with Needle">Mic off</button>
+  <button class="btn" data-cmd="palette.open">Commands <kbd>⌘K</kbd></button>
+  <button class="btn primary" data-cmd="orch.new">New</button>
+</div></header>
+<main class="wrap" id="app"></main>
+<div class="overlay" id="overlay" hidden></div>
+<div class="log wrap" id="log"></div>
+
+<script>
+// Project colors are read from Terminal.app's profiles (1 MCP, Studio, API Server, Mobile).
+// roadtrip has no profile yet, so it shows the neutral look.
+const PROJECTS={
+  "hub":{bg:"#0e2f1c",fg:"#e8ffe8"},"studio":{bg:"#3d0c11",fg:"#fff3e6"},
+  "api-server":{bg:"#2a1240",fg:"#f3e8ff"},"mobile-app":{bg:"#08313a",fg:"#e0fbff"},
+  "roadtrip":{bg:"#1b2331",fg:"#e8edf4"}
+};
+const STATE={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Paused",done:"Stood down",stopped:"Stopped"};
+const ACCENTS=["#5cc8ff","#c59bff","#ff8fd0","#f2efe6"];
+const M=(project,role,state,status,lines)=>({project,role,state,status,lines,harness:"Claude Code",mode:"⏵⏵ bypass permissions on (shift+tab to cycle)"});
+
+const ORCHS=[
+ {id:"add-new-button-3c1f",title:"Add New button",accent:ACCENTS[0],maxWait:"1h",progress:62,quietMin:3,
+  desc:"A New button on the home dashboard that opens the create menu, on web and on the phone.",
+  note:"Contract agreed. The API is live; web and phone are in progress.",history:[0,8,15,30,42,38,50,62],
+  members:[
+   M("hub","lead","working","Building the create menu on web",["> orchestrate the Add New button with mobile and the API","","⏺ Scanned active orchestrations: 3 running, none touch home-dashboard.","⏺ hq orch start → add-new-button-3c1f","⏺ Launched mobile-app and api-server in their own worktrees.","⏺ Read 2 messages. API agrees to GET /v1/create-options.","⏺ hq progress 62 \"API live; web and phone in progress\"","","⏺ Update(web/src/components/home/new-button.tsx)","  ⎿ Added 41 lines","","✻ Running the home dashboard tests…"]),
+   M("mobile-app","member","blocked","Waiting on your answer about the tab bar",["⏺ hq msg read","  ⎿ [412] hub/add-new-button-3c1f → me · Brief: Add New button","⏺ Checked the brief against the tab bar code. One product call is yours.","⏺ hq ask --blocking \"Should the New button replace the + in the tab bar, or sit beside it?\"","⏺ hq pause is not needed yet: the sheet itself does not depend on the answer.","","✻ Building the create sheet while I wait…"]),
+   M("api-server","member","done","/v1/create-options is live (a41c9e2)",["⏺ Deployed a41c9e2. Probe: GET /v1/create-options → 200, 4 options.","⏺ hq done \"/v1/create-options live at a41c9e2; no test resources left\"","","Stood down. Wake me with a message if the contract changes."])],
+  asks:[{id:"q418",from:"mobile-app",blocking:true,q:"Should the New button replace the + in the tab bar, or sit beside it?",choices:["Replace the +","Sit beside it"]}],
+  timeline:[["2:02","MSG","hub","all members","Brief: Add New button"],["2:09","MSG","api-server","hub","Agree, with one change: return options, not routes"],["2:31","PROGRESS","hub","","42% · contract agreed"],["2:44","PROGRESS","hub","","38% · web tests failed, redoing the menu"],["3:10","DONE","api-server","","/v1/create-options live (a41c9e2)"],["3:12","ASK","mobile-app","Sam","Replace the + in the tab bar, or sit beside it?"],["3:15","PROGRESS","hub","","62% · API live; web and phone in progress"]]},
+ {id:"relay-drafts-a-text-7f3a",title:"Relay drafts a text",accent:ACCENTS[1],maxWait:"1h",progress:90,quietMin:6,
+  desc:"Relay opens a drafted text in the phone's Messages. The person taps Send.",
+  note:"Live on main. Waiting on the phone probe.",history:[0,20,35,55,70,85,90],
+  members:[
+   M("hub","lead","idle","Live on main 26ea3d876; waiting on the phone probe",["⏺ finish-release: Vercel, voice worker and CI succeeded.","⏺ hq progress 90 \"live on main; waiting on the phone probe\"","","⏺ hq wait --max 1h","  ⎿ waiting for mail…"]),
+   M("mobile-app","member","working","Driving the probe on the emulator (tester)",["⏺ Signed in as tester on the emulator.","⏺ Asked Relay to draft a text to a test number.","","✻ Checking that Messages opened with the draft…"])],
+  asks:[{id:"q420",from:"hub",blocking:false,q:"Older app versions refuse sms: links until the update lands. I'm carrying on as you accepted. Say if that changed.",choices:[]}],
+  timeline:[["1:46","MSG","hub","mobile-app","hub on main 26ea3d876, deploys running"],["1:58","MSG","hub","mobile-app","hub is live"],["1:59","PROGRESS","hub","","90% · waiting on the phone probe"]]},
+ {id:"studio-samples-b20e",title:"Studio instrument samples",accent:ACCENTS[2],maxWait:"1h",progress:35,quietMin:52,
+  desc:"Replace Studio's built-in instrument samples with free studio-recorded libraries.",
+  note:"Comparing piano libraries.",history:[0,10,22,35,35,35],
+  members:[M("studio","lead","idle","Comparing piano libraries",["⏺ hq progress 35 \"strings and drums chosen; comparing pianos\"","⏺ Downloaded 3 candidate piano libraries.","","(no output for 52 minutes)"])],
+  asks:[],timeline:[["1:20","PROGRESS","studio","","22% · drums chosen"],["2:23","PROGRESS","studio","","35% · comparing pianos"]]},
+ {id:"slack-sign-in-91d4",title:"Slack sign-in for everyone",accent:ACCENTS[3],maxWait:"1h",progress:48,quietMin:95,
+  desc:"Any user can connect Relay to Slack through a pre-registered app.",
+  note:"Both agents paused. Waiting on Slack's app review.",history:[0,12,30,48,48],
+  members:[
+   M("hub","lead","paused","No reply from api-server in 1h",["⏺ hq wait --max 1h","  ⎿ max wait reached: no reply from api-server","⏺ hq pause \"no reply from api-server in 1h\"","","Paused. A message to this address wakes me."]),
+   M("api-server","member","paused","Waiting on Slack's app review",["⏺ Submitted the app for review.","⏺ hq pause \"waiting on Slack's app review\"","","Paused."])],
+  asks:[],timeline:[["11:40","MSG","api-server","hub","App submitted to Slack for review"],["11:41","PAUSE","api-server","","Waiting on Slack's app review"],["12:41","PAUSE","hub","","No reply from api-server in 1h"]]}
+];
+const FINISHED=[{title:"Uploads retry a dropped part",accent:"#7fb7ff",when:"Finished today 9:14 am",who:"hub, api-server"}];
+const LOOSE=[
+ ["mobile-app-88","mobile-app","blocked","Terminal"],["Bad links in threads","hub","blocked","Background"],
+ ["studio-c7","studio","working","Terminal"],["hub-da","hub","idle","Terminal"],
+ ["studio-9e","studio","idle","Terminal"],["api-server-78","api-server","idle","Terminal"],
+ ["roadtrip-24","roadtrip","idle","Terminal"],["mobile-app-e2","mobile-app","idle","Terminal"]];
+
+const S={view:"wall",orch:null,focus:0,max:false,pal:false,dlg:false,awake:"Mac awake until 4:10 pm · hub: deploy wait"};
+const LOG=[];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const A=o=>esc(JSON.stringify(o));
+const pc=p=>{const c=PROJECTS[p]||PROJECTS.roadtrip;return `--pbg:${c.bg};--pfg:${c.fg}`};
+const byId=id=>ORCHS.find(o=>o.id===id);
+
+function health(o){
+  if(o.asks.some(a=>a.blocking))return["needs","Needs you"];
+  const open=o.members.filter(m=>m.state!=="done");
+  if(open.length&&open.every(m=>m.state==="paused"))return["paused","Paused"];
+  if(o.quietMin>30)return["stalled","Stalled · quiet "+o.quietMin+" min"];
+  return["active","Active"];
+}
+const zone=o=>health(o)[0]==="stalled"?"stalled":o.progress<40?"bad":o.progress<80?"warn":"good";
+function spark(h,z){
+  const W=132,H=40,p=5,x=i=>p+i*(W-2*p)/Math.max(h.length-1,1),y=v=>H-p-v/100*(H-2*p);
+  const pts=h.map((v,i)=>x(i).toFixed(1)+","+y(v).toFixed(1)).join(" "),c=`var(--${z==="stalled"?"quiet":z})`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress over time">
+   <line class="thr" x1="${p}" x2="${W-p}" y1="${y(40)}" y2="${y(40)}"/><line class="thr" x1="${p}" x2="${W-p}" y1="${y(80)}" y2="${y(80)}"/>
+   <polygon points="${p},${H-p} ${pts} ${x(h.length-1)},${H-p}" style="fill:${c};opacity:.16"/>
+   <polyline points="${pts}" style="fill:none;stroke:${c};stroke-width:2;stroke-linejoin:round"/>
+   <circle cx="${x(h.length-1)}" cy="${y(h[h.length-1])}" r="3.2" style="fill:${c}"/></svg>`;
+}
+const meter=o=>`<div class="meter" data-zone="${zone(o)}"><div class="pct">${o.progress}<span>%</span></div>
+  <div class="track"><i style="width:${o.progress}%"></i><b style="left:40%" data-v="40"></b><b style="left:80%" data-v="80"></b></div>${spark(o.history,zone(o))}</div>`;
+const chip=(o,m,i,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:i})}"><span class="dot"></span>${esc(m.project)}<span class="st">${STATE[m.state]}</span></button>`;
+const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.q)}</p>
+  ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
+  <form data-ask="${a.id}"><input class="field" id="ans-${a.id}" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button></form></div>`;
+
+function wall(){
+  return `<div class="view"><section><h2 class="sec">Orchestrations</h2><div class="grid">${ORCHS.map(o=>{const h=health(o);return `
+   <article class="card" style="--accent:${o.accent}">
+    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${o.id}</span></div><span class="health" data-h="${h[0]}">${h[1]}</span></div>
+    <div class="in"><p class="desc">${esc(o.desc)}</p>${meter(o)}
+     <p class="note">${esc(o.note)} <small>· last activity ${o.quietMin} min ago</small></p>
+     <div class="members">${o.members.map((m,i)=>chip(o,m,i)).join("")}</div>${o.asks.map(askBox).join("")}</div></article>`}).join("")}</div></section>
+  <section><h2 class="sec">Finished</h2><div class="rows">${FINISHED.map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong>${esc(f.title)}</strong><span>100% · ${esc(f.when)} · ${esc(f.who)}</span><span class="spacer"></span><button class="btn" data-cmd="orch.closeout">Close out</button></div>`).join("")}</div></section>
+  <section><h2 class="sec">Sessions outside an orchestration</h2><div class="loose">${LOOSE.map(([n,p,s,w])=>`<div class="tile" style="${pc(p)}"><span class="nm">${esc(n)}</span><span class="meta" data-state="${s}"><span class="dot"></span>${STATE[s]} · ${w}</span><button data-cmd="session.bring" data-args="${A({session:n})}">Bring here</button></div>`).join("")}</div></section></div>`;
+}
+function orch(){
+  const o=byId(S.orch),m=o.members[S.focus];
+  return `<div class="view" style="--accent:${o.accent};display:grid;gap:16px">
+   <div class="hero"><div><button class="back" data-cmd="dashboard.show">← Wall</button><h2>${esc(o.title)}</h2><p>${esc(o.desc)}</p>
+     <p class="meta">${o.id} · led by ${esc(o.members[0].project)} · max wait ${o.maxWait} · ${health(o)[1]}</p></div>
+    <div class="inset">${meter(o)}<p class="note">${esc(o.note)}</p></div></div>
+   <div class="tabs">${o.members.map((x,i)=>chip(o,x,i,i===S.focus)).join("")}<kbd>⌥1–9 switch</kbd><kbd>⌘[ back</kbd></div>
+   <div class="stage" data-max="${S.max}">
+    <div class="win" style="${pc(m.project)}">
+     <div class="tb"><strong>${esc(m.project)}</strong><span>${m.role} · ${m.harness}</span><span class="state" data-state="${m.state}"><span class="dot"></span>${STATE[m.state]}</span><span class="spacer"></span>
+      <button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button></div>
+     <pre id="term" tabindex="0">${esc(m.lines.join("\n"))}</pre>
+     <div class="foot"><form class="prompt" data-term="1"><span>&gt;</span><input id="term-input" placeholder="Type to this agent, as in Terminal" aria-label="Prompt" autocomplete="off"></form><span class="mode">${esc(m.mode)}</span></div></div>
+    <div class="side">
+     ${o.asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${o.asks.map(askBox).join("")}</div></div>`:""}
+     <div><h3 class="sec">Agents</h3><div class="rows">${o.members.map((x,i)=>i===S.focus?"":`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:i})}"><span class="top"><strong>${esc(x.project)}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE[x.state]}</span></span><span>${esc(x.status)}</span><span class="last">${esc(x.lines.filter(Boolean).slice(-2).join("\n"))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>
+     <div><h3 class="sec">Messages</h3><div class="tl">${o.timeline.slice().reverse().map(([t,k,f,to,ti])=>`<div class="row"><span class="t">${t}</span><span class="k" data-k="${k}">${k}</span><span>${esc(ti)}<br><span class="route">${esc(f)}${to?" → "+esc(to):""}</span></span></div>`).join("")}</div></div>
+    </div></div></div>`;
+}
+
+// Every action on the page is one of these commands. Clicks, keys, the palette and, later, voice all call run().
+const COMMANDS={
+ "dashboard.show":{title:"Show the wall",run(){S.view="wall";S.max=false}},
+ "orch.open":{title:"Open an orchestration",run(a){const o=byId(a.orch);S.view="orch";S.orch=o.id;S.max=false;const b=o.members.findIndex(m=>m.state==="blocked");S.focus=b<0?0:b}},
+ "window.focus":{title:"Focus an agent's window",run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
+ "window.maximize":{title:"Maximize the focused window",run(){if(S.view==="orch")S.max=true}},
+ "window.restore":{title:"Restore the focused window",run(){S.max=false}},
+ "window.send":{title:"Type into an agent's window",run(a){const m=byId(a.orch).members[a.member];m.lines.push("","> "+a.text,"⏺ (wireframe: the real Claude Code session answers here)")}},
+ "ask.answer":{title:"Answer a question",run(a){for(const o of ORCHS){const i=o.asks.findIndex(q=>q.id===a.ask);if(i<0)continue;const q=o.asks.splice(i,1)[0],m=o.members.find(x=>x.project===q.from);
+   if(m){if(m.state==="blocked")m.state="working";m.lines.push("","⏺ hq msg read","  ⎿ Answer from Sam: "+a.text)}o.timeline.push(["now","ANSWER","Sam",q.from,a.text]);o.quietMin=0}}},
+ "needs.next":{title:"Go to the next thing that needs you",run(){const o=ORCHS.find(x=>x.asks.some(q=>q.blocking));if(o)COMMANDS["orch.open"].run({orch:o.id})}},
+ "orch.new":{title:"New orchestration",run(){S.dlg=true;S.pal=false}},
+ "orch.start":{title:"Start an orchestration",run(a){const id=a.title.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")+"-"+Math.random().toString(16).slice(2,6);
+   ORCHS.unshift({id,title:a.title,desc:a.description,accent:ACCENTS[ORCHS.length%ACCENTS.length],maxWait:a.maxWait,progress:0,quietMin:0,note:"Just started.",history:[0,0],asks:[],timeline:[["now","MSG",a.lead,"all members","Brief: "+a.title]],
+    members:[a.lead,...a.members.filter(p=>p!==a.lead)].map((p,i)=>M(p,i?"member":"lead","working",i?"Reading the brief":"Writing the plan",["⏺ hq msg read","","✻ Starting…"]))});
+   S.dlg=false;S.view="orch";S.orch=id;S.focus=0;S.max=false}},
+ "orch.closeout":{title:"Close out a finished orchestration",run(){return"in the build: stops its sessions and removes clean worktrees"}},
+ "session.bring":{title:"Bring a Terminal session here",run(){return"in the build: exit it in Terminal and it resumes in a window here"}},
+ "awake.cancel":{title:"Let the Mac sleep",run(){S.awake=""}},
+ "mic.on":{title:"Turn the mic on",run(){return"later: speech goes to Needle, which calls these same commands"}},
+ "palette.open":{title:"Open the command list",run(){S.pal=true;S.dlg=false}},
+ "overlay.close":{title:"Close",run(){S.pal=false;S.dlg=false}}
+};
+function run(name,a={}){
+  const c=COMMANDS[name];if(!c)return;const res=c.run(a)||"ok";
+  if(!/^(palette|overlay)\./.test(name))LOG.unshift(name+" "+JSON.stringify(a)+" → "+res);
+  render();
+  if(name==="window.send"||name==="window.focus"){const i=$("#term-input");if(i)i.focus()}
+  if(name==="palette.open")$("#pal-input").focus();
+  if(name==="orch.new")$("#new-title").focus();
+}
+function entries(){
+  const e=[["Show the wall","dashboard.show",{}],["New orchestration","orch.new",{}],["Go to the next thing that needs you","needs.next",{}]];
+  ORCHS.forEach(o=>e.push(["Open "+o.title,"orch.open",{orch:o.id}]));
+  if(S.view==="orch"){const o=byId(S.orch);o.members.forEach((m,i)=>e.push(["Focus "+m.project,"window.focus",{orch:o.id,member:i}]));e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}])}
+  e.push(["Let the Mac sleep","awake.cancel",{}],["Turn the mic on","mic.on",{}]);return e;
+}
+const palList=q=>entries().filter(([l,c])=>(l+" "+c).toLowerCase().includes(q.toLowerCase())).map(([l,c,a])=>`<button data-cmd="${c}" data-args="${A(a)}" data-close="1"><span>${esc(l)}</span><code>${c} ${esc(JSON.stringify(a))}</code></button>`).join("")||`<p class="desc">No command matches.</p>`;
+const palette=()=>`<div class="sheet" role="dialog" aria-label="Commands"><input class="field" id="pal-input" placeholder="Type a command. Later, say it." autocomplete="off"><div class="pal-list" id="pal-list">${palList("")}</div></div>`;
+const dialog=()=>`<form class="sheet form" id="new-form" role="dialog" aria-label="New orchestration"><h2>New orchestration</h2>
+  <label>Title<input class="field" id="new-title" required placeholder="Add New button"></label>
+  <label>Description<textarea id="new-desc" rows="2" required placeholder="What gets built, in a sentence"></textarea></label>
+  <label>Lead project<select id="new-lead">${Object.keys(PROJECTS).map(p=>`<option>${p}</option>`).join("")}</select></label>
+  <div class="checks"><span class="desc">Members (each starts in its own worktree, already briefed)</span>${Object.keys(PROJECTS).map(p=>`<label style="${pc(p)}"><input type="checkbox" id="new-m-${p}" value="${p}"> ${p}</label>`).join("")}</div>
+  <label>Harness<select id="new-harness"><option>Claude Code</option><option disabled>Codex (later)</option><option disabled>Cursor (later)</option></select></label>
+  <label>Permission mode for members<select id="new-mode"><option>Same as the lead</option><option>Ask before edits</option><option>Accept edits</option><option>Bypass permissions</option></select></label>
+  <label>Max wait for a reply<select id="new-wait"><option>1h</option><option>30m</option><option>2h</option></select></label>
+  <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;
+
+function render(){
+  const n=ORCHS.reduce((t,o)=>t+o.asks.filter(a=>a.blocking).length,0)+LOOSE.filter(l=>l[2]==="blocked").length;
+  $("#needs").textContent=n+" need you";$("#needs").hidden=!n;
+  $("#awake").innerHTML=S.awake?esc(S.awake)+` <button data-cmd="awake.cancel">cancel</button>`:"Mac may sleep";
+  $("#app").innerHTML=S.view==="wall"?wall():orch();
+  $("#overlay").innerHTML=S.pal?palette():S.dlg?dialog():"";$("#overlay").hidden=!(S.pal||S.dlg);
+  $("#log").innerHTML="Command log (what voice will call): <b>"+esc(LOG[0]||"nothing yet. Click anything.")+"</b>";
+  const t=$("#term");if(t)t.scrollTop=t.scrollHeight;
+}
+document.addEventListener("click",e=>{
+  if(e.target.id==="overlay")return run("overlay.close");
+  const el=e.target.closest("[data-cmd]");if(!el)return;
+  if(el.dataset.close){S.pal=false}
+  run(el.dataset.cmd,JSON.parse(el.dataset.args||"{}"));
+});
+document.addEventListener("submit",e=>{
+  e.preventDefault();const f=e.target;
+  if(f.dataset.ask){const v=f.querySelector("input").value.trim();if(v)run("ask.answer",{ask:f.dataset.ask,text:v})}
+  else if(f.dataset.term){const v=$("#term-input").value.trim();if(v)run("window.send",{orch:S.orch,member:S.focus,text:v})}
+  else if(f.id==="new-form"){run("orch.start",{title:$("#new-title").value.trim(),description:$("#new-desc").value.trim(),lead:$("#new-lead").value,
+    members:[...f.querySelectorAll("input[type=checkbox]:checked")].map(c=>c.value),maxWait:$("#new-wait").value})}
+});
+document.addEventListener("input",e=>{if(e.target.id==="pal-input")$("#pal-list").innerHTML=palList(e.target.value)});
+document.addEventListener("keydown",e=>{
+  const mod=e.metaKey||e.ctrlKey;
+  if(mod&&e.key.toLowerCase()==="k"){e.preventDefault();run(S.pal?"overlay.close":"palette.open")}
+  else if(mod&&e.key==="["){e.preventDefault();run(S.pal||S.dlg?"overlay.close":S.max?"window.restore":"dashboard.show")}
+  else if(e.altKey&&/^Digit[1-9]$/.test(e.code)&&S.view==="orch"){const i=+e.code.slice(5)-1;if(byId(S.orch).members[i]){e.preventDefault();run("window.focus",{orch:S.orch,member:i})}}
+  else if(e.key==="Enter"&&e.target.id==="pal-input"){const b=$("#pal-list button");if(b)b.click()}
+});
+render();
+</script>

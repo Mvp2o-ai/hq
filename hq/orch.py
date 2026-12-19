@@ -1,0 +1,238 @@
+"""Orchestrations: a titled group of agents with one gauge, folded from the event log."""
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass, field
+
+from . import address as addr
+from . import core
+from .core import HQError
+
+# Kept apart from red, amber and green, which mean something on the gauge. Same order as the
+# wireframe (design/cockpit.html).
+ACCENTS = ["#5cc8ff", "#c59bff", "#ff8fd0", "#f2efe6"]
+DEFAULT_MAX_WAIT = 3600.0
+
+
+@dataclass
+class Member:
+    address: str
+    role: str
+    harness: str | None = None
+    session: str | None = None
+    cwd: str | None = None
+    status: str | None = None          # the one line on its card
+    progress: int | None = None
+    paused: dict | None = None         # {"reason", "on", "ts"} while paused
+    done: dict | None = None           # {"summary", "ts"} once stood down
+    last_ts: float = 0.0
+
+    @property
+    def project(self) -> str:
+        return addr.split(self.address)[0]
+
+
+@dataclass
+class Orch:
+    id: str
+    title: str
+    description: str
+    accent: str
+    lead: str
+    max_wait: float
+    started: float
+    members: dict[str, Member] = field(default_factory=dict)
+    progress: int = 0
+    progress_note: str | None = None
+    history: list[tuple[float, int]] = field(default_factory=list)
+    ended: dict | None = None
+    last_ts: float = 0.0
+
+    @property
+    def active(self) -> bool:
+        return self.ended is None
+
+
+def fold(events: list[dict]) -> dict[str, Orch]:
+    orchs: dict[str, Orch] = {}
+    for e in events:
+        kind, oid = e.get("kind"), e.get("orch")
+        ts = core.parse_iso(e["ts"])
+        if kind == "orch.start":
+            orchs[oid] = Orch(oid, e["title"], e.get("description", ""), e["accent"], e["lead"],
+                              e.get("max_wait", DEFAULT_MAX_WAIT), ts, last_ts=ts)
+            continue
+        o = orchs.get(oid)
+        if o is None:
+            continue
+        o.last_ts = max(o.last_ts, ts)
+        sender = o.members.get(e.get("from", ""))
+        if sender is not None:
+            sender.last_ts = max(sender.last_ts, ts)
+        if kind == "orch.member":
+            m = o.members.get(e["address"]) or Member(e["address"], e.get("role", "member"))
+            for key in ("role", "harness", "session", "cwd"):
+                if e.get(key):
+                    setattr(m, key, e[key])
+            m.last_ts = max(m.last_ts, ts)
+            o.members[m.address] = m
+        elif kind == "orch.end":
+            o.ended = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
+        elif kind == "progress":
+            pct = int(e["pct"])
+            if sender is not None:
+                sender.progress = pct
+            # The gauge follows the lead once the lead has reported; until then any member.
+            lead_reported = o.members.get(o.lead) is not None and o.members[o.lead].progress is not None
+            if e.get("from") == o.lead or not lead_reported:
+                o.progress, o.progress_note = pct, e.get("note")
+                o.history.append((ts, pct))
+        elif kind == "status" and sender is not None:
+            sender.status = e["note"]
+        elif kind == "pause" and sender is not None:
+            sender.paused = {"reason": e["reason"], "on": e.get("on"), "ts": ts}
+        elif kind == "wake":
+            target = o.members.get(e.get("to", ""))
+            if target is not None:
+                target.paused = None
+        elif kind == "done" and sender is not None:
+            sender.done = {"summary": e.get("summary", ""), "ts": ts}
+            sender.paused = None
+    return orchs
+
+
+def get(oid: str, events: list[dict] | None = None) -> Orch:
+    orchs = fold(core.events() if events is None else events)
+    if oid not in orchs:
+        raise HQError(f"no orchestration {oid!r}. `hq orchs --all` lists them.")
+    return orchs[oid]
+
+
+def of(me: addr.Identity, events: list[dict] | None = None) -> Orch | None:
+    """The active orchestration the agent is a member of, if any (its task is the orchestration id)."""
+    orchs = fold(core.events() if events is None else events)
+    for o in orchs.values():
+        if o.active and me.address in o.members:
+            return o
+    return None
+
+
+def require(me: addr.Identity, events: list[dict] | None = None) -> Orch:
+    o = of(me, events)
+    if o is None:
+        raise HQError(
+            f"{me.address} is not in an active orchestration. Start one with "
+            "`hq orch start --title … --description …` (one agent is a valid orchestration).")
+    return o
+
+
+def groups(events: list[dict]) -> dict[str, set[str]]:
+    """orchestration id -> member addresses, for delivering @orch messages."""
+    return {oid: set(o.members) for oid, o in fold(events).items()}
+
+
+def _member_event(oid: str, sender: str, address: str, role: str, harness: str | None,
+                  session: str | None, cwd: str | None) -> dict:
+    return {"kind": "orch.member", "orch": oid, "from": sender, "address": address, "role": role,
+            "harness": harness, "session": session, "cwd": cwd}
+
+
+def _new_id(title: str, existing: dict[str, Orch]) -> str:
+    while True:
+        oid = f"{addr.slug(title, 24)}-{secrets.token_hex(2)}"
+        if oid not in existing:
+            return oid
+
+
+def _open(title: str, description: str, max_wait: float, sender: str,
+          lead_project: str, **extra) -> str:
+    """Write orch.start and return the new id. The lead is lead_project/<id>."""
+    if not title.strip() or not description.strip():
+        raise HQError("an orchestration needs a title and a description.")
+    existing = fold(core.events())
+    oid = _new_id(title, existing)
+    core.append({"kind": "orch.start", "orch": oid, "from": sender or f"{lead_project}/{oid}",
+                 "title": title.strip(), "description": description.strip(),
+                 "accent": ACCENTS[len(existing) % len(ACCENTS)], "lead": f"{lead_project}/{oid}",
+                 "max_wait": max_wait, **extra})
+    return oid
+
+
+def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
+    """Start an orchestration led by the caller, and bind the caller to it."""
+    me = addr.whoami()
+    if me.source == "env":
+        raise HQError(f"you are {me.address} (fixed at launch); only an agent you can rebind may lead.")
+    oid = _open(title, description, max_wait, "", me.project)
+    lead = f"{me.project}/{oid}"
+    core.append(_member_event(oid, lead, lead, "lead", me.harness, me.session, me.cwd))
+    addr.bind(oid)
+    return get(oid)
+
+
+def add(project: str, role: str = "member", oid: str | None = None, harness: str = "claude",
+        session: str | None = None, cwd: str | None = None, task: str | None = None) -> tuple[Orch, Member]:
+    """Record a member. Launching is separate (harness.launch_member)."""
+    me = addr.whoami()
+    events = core.events()
+    o = get(oid, events) if oid else require(me, events)
+    if not o.active:
+        raise HQError(f"{o.id} has ended.")
+    address = f"{project}/{task or o.id}"
+    addr.validate(address)
+    if address in o.members:
+        raise HQError(f"{address} is already in {o.id}. Give a second {project} agent its own task "
+                      f"with --task (for example --task {o.id}.review).")
+    core.append(_member_event(o.id, me.address, address, role, harness, session,
+                              os.path.realpath(cwd) if cwd else None))
+    if session:
+        addr.bind_session(session, address)
+    o = get(o.id)
+    return o, o.members[address]
+
+
+def set_session(o: Orch, address: str, session: str, harness: str) -> None:
+    m = o.members[address]
+    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, m.cwd))
+    addr.bind_session(session, address)
+
+
+def adopt(title: str, description: str, members: list[dict], max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
+    """Record sessions that already exist as one orchestration. Nothing is launched.
+
+    members: [{"project", "session", "role", "harness", "cwd"}]; the one with role "lead" leads,
+    else the first.
+    """
+    if not members:
+        raise HQError("adopt needs at least one --member.")
+    me = addr.whoami()
+    lead_index = next((i for i, m in enumerate(members) if m.get("role") == "lead"), 0)
+    lead_project = members[lead_index]["project"]
+    # Validate before anything is written; the task defaults to the orchestration id.
+    tasks = [m.get("task") for m in members]
+    for m in members:
+        addr.validate(m["project"])
+    keys = [(m["project"], t) for m, t in zip(members, tasks)]
+    if len(set(keys)) != len(keys):
+        raise HQError("two members would share one address; give one its own task "
+                      "(project=SESSION:role:task).")
+    if tasks[lead_index]:
+        raise HQError("the lead's task is the orchestration id; drop the task from the lead.")
+    oid = _open(title, description, max_wait, me.address, lead_project, adopted=True)
+    addresses = [f"{m['project']}/{t or oid}" for m, t in zip(members, tasks)]
+    for i, (m, a) in enumerate(zip(members, addresses)):
+        role = "lead" if i == lead_index else (m.get("role") or "member")
+        core.append(_member_event(oid, me.address, a, role, m.get("harness") or "claude",
+                                  m["session"], m.get("cwd")))
+        addr.bind_session(m["session"], a)
+    return get(oid)
+
+
+def end(summary: str, oid: str | None = None) -> Orch:
+    me = addr.whoami()
+    o = get(oid) if oid else require(me)
+    if not o.active:
+        raise HQError(f"{o.id} has already ended.")
+    core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
+    return get(o.id)
