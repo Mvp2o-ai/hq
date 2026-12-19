@@ -92,8 +92,8 @@ def ask_json(a: dict) -> dict:
             "blocking": bool(a.get("blocking")), "ts": a["ts"]}
 
 
-def state(include_finished: bool = False) -> dict:
-    snap = snapshot()
+def state(include_finished: bool = False, snap: Snapshot | None = None) -> dict:
+    snap = snapshot() if snap is None else snap
     at = core.now()
     members = {m.session for o in snap.orchs.values() if o.active for m in o.members.values()}
     return {
@@ -102,7 +102,7 @@ def state(include_finished: bool = False) -> dict:
                            sorted((o for o in snap.orchs.values() if o.active), key=lambda o: -o.started)],
         "finished": [{"id": o.id, "title": o.title, "accent": o.accent, "ended": core.iso(o.ended["ts"]),
                       "summary": o.ended.get("summary"), "members": list(o.members)}
-                     for o in snap.orchs.values() if include_finished and not o.active],
+                     for o in snap.orchs.values() if include_finished and not o.active and not o.closed],
         "sessions": [s.to_json() for s in snap.sessions if s.session not in members],
         "asks": [ask_json(a) for a in snap.asks],
         "awake": awake.status(),

@@ -91,6 +91,10 @@ def project_name(cwd: str | None = None) -> str:
     return Path(cwd).name
 
 
+def in_git(cwd: str) -> bool:
+    return _git(["rev-parse", "--git-dir"], cwd) is not None
+
+
 def worktree_root(cwd: str | None = None) -> str:
     cwd = cwd or os.getcwd()
     return _git(["rev-parse", "--show-toplevel"], cwd) or os.path.realpath(cwd)

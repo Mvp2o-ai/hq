@@ -42,9 +42,11 @@ class Adapter(Protocol):
     name: str
 
     def sessions(self) -> list[Session]: ...
-    def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str) -> str: ...
-    def resume(self, session: str, prompt: str, cwd: str | None) -> None: ...
+    def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
+               worktree: str | None = None, permission_mode: str | None = None) -> Session: ...
+    def resume(self, session: str, prompt: str | None, cwd: str | None) -> None: ...
     def stop(self, session: Session) -> None: ...
+    def remove(self, session: Session) -> None: ...
     def ring(self, session: Session, prompt: str) -> bool: ...
 
 
@@ -88,22 +90,37 @@ class Claude:
                 started=(r["startedAt"] / 1000) if r.get("startedAt") else None))
         return found
 
-    def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str) -> str:
-        # --bg needs a folder Claude Code already trusts; its error says so. The env in --settings
-        # reaches the session's shell and is kept when the session is resumed.
-        out = self._run(["--bg", "-n", name, "--settings", json.dumps({"env": env}), prompt], cwd=cwd)
+    def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
+               worktree: str | None = None, permission_mode: str | None = None) -> Session:
+        """Start a background session. `worktree` names the git worktree Claude Code makes for it
+        (-w); the returned session's cwd is that worktree.
+
+        --bg needs a folder Claude Code already trusts; its error says so. The env in --settings
+        reaches the session's shell and is kept when the session is resumed.
+        """
+        args = ["--bg", "-n", name, "--settings", json.dumps({"env": env})]
+        if worktree:
+            args += ["-w", worktree]
+        if permission_mode:
+            args += ["--permission-mode", permission_mode]
+        out = self._run([*args, prompt], cwd=cwd)
         match = _BACKGROUNDED.search(out)
         if match:
             for s in self.sessions():
                 if s.handle == match.group(1):
-                    return s.session
+                    return s
         raise HQError(f"launched, but could not find the new session in `claude agents`: {out.strip()[:300]}")
 
-    def resume(self, session: str, prompt: str, cwd: str | None) -> None:
-        self._run(["--bg", "--resume", session, prompt], cwd=cwd)
+    def resume(self, session: str, prompt: str | None, cwd: str | None) -> None:
+        """Continue a stopped session in the background, with a new prompt or none."""
+        self._run(["--bg", "--resume", session, *([prompt] if prompt else [])], cwd=cwd)
 
     def stop(self, session: Session) -> None:
         self._run(["stop", session.handle])
+
+    def remove(self, session: Session) -> None:
+        """Delete a stopped background session, and its worktree when that is safe (Claude Code decides)."""
+        self._run(["rm", session.handle])
 
     def ring(self, session: Session, prompt: str) -> bool:
         """Hand a prompt to a live session that is between turns.

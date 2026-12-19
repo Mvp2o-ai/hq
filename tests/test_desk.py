@@ -1,0 +1,167 @@
+"""CLI Cockpit server tests: the key and origin rules, the state the page gets, Sam's actions, and a
+real shell over the terminal socket. They need the desk's packages (the repo's .venv):
+
+    .venv/bin/python -m unittest discover -s tests
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    from aiohttp.test_utils import TestClient, TestServer
+    from hq.desk import server
+except ImportError:            # the core tests run without the desk's packages
+    server = None
+
+from test_hq import HQTest  # noqa: E402
+
+
+@unittest.skipIf(server is None, "the desk's packages are not installed (.venv)")
+class DeskTest(HQTest):
+    PORT = 4799
+
+    def setUp(self):
+        super().setUp()
+        os.environ["HQ_NO_RING"] = "1"
+        self.loop = asyncio.new_event_loop()
+        self.desk = server.Desk(self.PORT)
+        self.client = TestClient(TestServer(server.make_app(self.desk), port=self.PORT), loop=self.loop)
+        self.loop.run_until_complete(self.client.start_server())
+        self.origin = f"http://127.0.0.1:{self.PORT}"
+
+    def tearDown(self):
+        self.desk.terms.close_all()
+        self.loop.run_until_complete(self.client.close())
+        self.loop.close()
+        super().tearDown()
+
+    def run_(self, coro):
+        return self.loop.run_until_complete(coro)
+
+    def keyed(self):
+        r = self.run_(self.client.get(f"/?t={self.desk.token}", allow_redirects=False))
+        self.assertEqual(r.status, 302)
+
+    def get_json(self, path):
+        r = self.run_(self.client.get(path))
+        self.assertEqual(r.status, 200, path)
+        return self.run_(r.json())
+
+    def act(self, name, args=None, origin=True):
+        headers = {"Origin": self.origin} if origin else {}
+        r = self.run_(self.client.post("/api/act", json={"name": name, "args": args or {}}, headers=headers))
+        return r.status, self.run_(r.json()) if r.status == 200 else None
+
+    def test_nothing_without_the_key(self):
+        for path in ("/", "/api/state", "/static/app.js"):
+            self.assertEqual(self.run_(self.client.get(path)).status, 401, path)
+        self.assertEqual(self.run_(self.client.get("/?t=wrong")).status, 401)
+
+    def test_the_key_link_sets_a_cookie_and_opens_the_page(self):
+        self.keyed()
+        r = self.run_(self.client.get("/"))
+        self.assertEqual(r.status, 200)
+        self.assertIn("CLI Cockpit", self.run_(r.text()))
+
+    def test_actions_only_from_the_pages_own_origin(self):
+        self.keyed()
+        r = self.run_(self.client.post("/api/act", json={"name": "awake.sleep"}, headers={"Origin": "https://evil.example"}))
+        self.assertEqual(r.status, 403)
+        self.assertEqual(self.act("awake.sleep", origin=False)[0], 403)
+        self.assertEqual(self.act("awake.sleep")[1]["ok"], True)
+
+    def test_the_key_survives_a_restart(self):
+        self.assertEqual(server.Desk(self.PORT + 1).token, self.desk.token)
+
+    def test_state_has_members_live_sessions_and_one_join_per_member(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live["cf-s"] = "busy"
+        with self.agent("hub", "lead-s"):
+            o = orch_get(oid)
+            from hq import orch as orch_mod
+            orch_mod.set_session(o, f"studio/{oid}", "cf-s", "claude", "/tmp/wt")
+        self.keyed()
+        data = self.get_json("/api/state")
+        o = data["orchestrations"][0]
+        cf = next(m for m in o["members"] if m["project"] == "studio")
+        self.assertEqual(cf["live"]["attachable"], True)
+        joins = [r for r in o["timeline"] if r["kind"] == "JOINED"]
+        self.assertEqual(len(joins), 2)
+        self.assertEqual(data["human"], "sam")
+
+    def test_answering_from_the_page_answers_as_ken(self):
+        self.start_orch()
+        with self.agent("hub", "lead-s"):
+            ask = self.hq("ask", "Which bucket?", "--blocking").split()[1]
+        os.environ["HQ_ADDRESS"] = "sam"          # what `hq desk` sets for itself
+        try:
+            self.keyed()
+            status, body = self.act("ask.answer", {"ask": int(ask), "text": "shared"})
+        finally:
+            os.environ.pop("HQ_ADDRESS")
+        self.assertTrue(body["ok"], body)
+        with self.agent("hub", "lead-s"):
+            self.assertIn("from:  sam", self.hq("msg", "read"))
+
+    def test_a_refused_action_says_why(self):
+        self.keyed()
+        status, body = self.act("orch.closeout", {"orch": "nope"})
+        self.assertEqual((status, body["ok"]), (200, False))
+        self.assertIn("no orchestration", body["error"])
+
+    def test_a_shell_window_runs_and_replays_to_a_new_viewer(self):
+        self.keyed()
+        status, body = self.act("shell.open", {"cwd": self.tmp.name})
+        wid = body["result"]["window"]
+
+        async def session(send: str | None, want: str) -> str:
+            ws = await self.client.ws_connect(f"/ws/term?window={wid}", headers={"Origin": self.origin})
+            if send:
+                await ws.send_str(json.dumps({"t": "in", "d": send}))
+            seen = ""
+            try:
+                while want not in seen:
+                    msg = await asyncio.wait_for(ws.receive(), 10)
+                    if isinstance(msg.data, bytes):
+                        seen += msg.data.decode("utf-8", "replace")
+            finally:
+                await ws.close()
+            return seen
+
+        # The shell's own echo of the command says 40+2; only running it prints 42.
+        self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
+        self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
+
+    def test_a_terminal_for_a_session_that_is_not_running_says_so(self):
+        self.keyed()
+
+        async def go():
+            ws = await self.client.ws_connect("/ws/term?window=claude:gone", headers={"Origin": self.origin})
+            msg = await asyncio.wait_for(ws.receive_json(), 5)
+            await ws.close()
+            return msg
+        self.assertIn("not running", self.run_(go())["text"])
+
+    def test_card_lines_stop_at_claudes_input_box(self):
+        rule = "─" * 40
+        raw = f"⏺ Built the menu\r\n  ⎿ 41 lines\r\n✻ Running tests…\r\n{rule}\r\n❯ \r\n{rule}\r\n  ⏵⏵ bypass\r\n".encode()
+        self.assertEqual(server._screen_lines(raw, 2), ["  ⎿ 41 lines", "✻ Running tests…"])
+
+
+def orch_get(oid):
+    from hq import orch
+    return orch.get(oid)
+
+
+if __name__ == "__main__":
+    unittest.main()

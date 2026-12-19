@@ -170,6 +170,14 @@ def release(address: str, why: str = "released") -> bool:
     return held is not None or bool(dropped)
 
 
+def release_all(by: str) -> list[str]:
+    """Let the Mac sleep: drop every hold and pending timed wake (Sam, from the cockpit)."""
+    addresses = set(_load()["leases"]) | {w["address"] for w in _load()["wakes"]}
+    for a in sorted(addresses):
+        release(a, f"released by {by}")
+    return sorted(addresses)
+
+
 def set_lid(on: bool, by: str) -> dict:
     """Lid mode. On asks Sam through the macOS admin dialog (fingerprint or password) every time;
     if he cancels, lid mode stays off. Off needs nothing from him."""

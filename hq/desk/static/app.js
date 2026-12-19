@@ -1,0 +1,401 @@
+"use strict";
+// CLI Cockpit. State comes from the desk server (pushed every 2 s); the page never invents it.
+// Every action is a named command in COMMANDS: clicks, keys and the palette all call run(), and
+// voice (Needle) will call the same list. Only the focused window is a live terminal.
+
+const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Paused",done:"Stood down",stopped:"Stopped",unknown:"Unknown"};
+const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"]};
+const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
+const MODES=[["","Claude Code's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
+
+const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false};
+const LOG=[];
+const LINES={};                       // session id -> {at, lines, busy}: last lines for agent cards
+let seenNotes=0;
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const A=o=>esc(JSON.stringify(o));
+const D=()=>S.data;
+const colorOf=p=>(D()&&D().colors[p])||NEUTRAL;
+const pc=p=>{const c=colorOf(p);return `--pbg:${c.bg};--pfg:${c.fg}`};
+const clock=iso=>iso?new Date(iso).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"";
+const ago=s=>s==null?"":s<90?"just now":s<5400?Math.round(s/60)+" min ago":Math.round(s/3600)+" h ago";
+const dur=s=>s>=3600&&s%3600===0?s/3600+"h":Math.round(s/60)+"m";
+const byId=id=>D()?.orchestrations.find(o=>o.id===id)||D()?.finished.find(o=>o.id===id);
+const isHuman=a=>a===D()?.human;
+const taskOf=m=>m.address.split("/")[1]||"";
+const label=(o,m)=>{const t=taskOf(m);return m.project+(t&&t!==o.id?" · "+t.replace(o.id+".",""):"")};
+const humanAsks=o=>o.asks.filter(a=>isHuman(a.to));
+const looseSessions=()=>(D()?.sessions||[]).slice().sort((a,b)=>rank(a.state)-rank(b.state)||a.project.localeCompare(b.project));
+const rank=s=>({blocked:0,working:1,idle:2}[s]??3);
+
+// ----- Talking to the server -------------------------------------------------------------
+
+async function act(name,args){
+  try{
+    const r=await fetch("/api/act",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,args})});
+    const j=await r.json();
+    if(!j.ok){toast(j.error,true);return null}
+    const notes=j.result&&j.result.notes;
+    if(notes&&notes.length)toast(notes.join("\n"));
+    return j.result||{};
+  }catch(e){toast("The cockpit server is not answering. Is `hq desk` still running?",true);return null}
+}
+
+function connectState(){
+  const ws=new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen=()=>{S.online=true;render()};
+  ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type!=="state")return;
+    if(S.build&&m.state.build!==S.build){location.reload();return}      // hq was updated: load the new page
+    S.build=m.state.build;S.data=m.state;showNotes();render()};
+  ws.onclose=()=>{S.online=false;render();setTimeout(connectState,1500)};
+}
+
+async function refresh(){       // pull state now rather than at the next push
+  try{const r=await fetch("/api/state");if(r.ok){S.data=await r.json();render()}}catch(e){}
+}
+
+function showNotes(){
+  const notes=D().notes||[];
+  if(notes.length&&seenNotes&&notes.length!==seenNotes)toast(notes[notes.length-1].text);
+  seenNotes=notes.length||seenNotes||1;
+}
+
+let toastTimer;
+function toast(text,bad){
+  const t=$("#toast");t.textContent=text;t.classList.toggle("bad",!!bad);t.hidden=false;
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>{t.hidden=true},bad?9000:5000);
+}
+
+// ----- The live terminal (one at a time: the focused window) -------------------------------
+
+const T={wid:null,term:null,fit:null,ws:null,host:null,big:false,theme:null,obs:null};
+
+function placeTerm(wid,theme,big){
+  if(!wid){closeTerm();return}
+  const slot=$("#slot");if(!slot)return;
+  if(T.wid!==wid){closeTerm();openTerm(wid,theme,big)}
+  if(T.host.parentNode!==slot){slot.appendChild(T.host);T.obs.disconnect();T.obs.observe(slot)}
+  if(T.theme!==theme.bg+theme.fg){T.term.options.theme=xtheme(theme);T.theme=theme.bg+theme.fg}
+  if(T.big!==big){T.term.options.fontSize=big?17:14;T.big=big}
+  requestAnimationFrame(fitTerm);
+}
+const xtheme=c=>({background:c.bg,foreground:c.fg,cursor:c.cursor||c.fg,cursorAccent:c.bg,selectionBackground:"#ffffff44"});
+const ourShortcut=e=>e.type==="keydown"&&e.metaKey&&(e.key==="k"||e.key==="K"||e.key==="["||/^[1-9]$/.test(e.key));
+
+function openTerm(wid,theme,big){
+  T.wid=wid;T.big=big;T.theme=theme.bg+theme.fg;
+  T.host=document.createElement("div");T.host.style.height="100%";
+  $("#slot").appendChild(T.host);
+  T.term=new Terminal({fontFamily:'"SF Mono",SFMono-Regular,Menlo,monospace',fontSize:big?17:14,lineHeight:1.12,
+    theme:xtheme(theme),scrollback:5000,macOptionIsMeta:true,cursorBlink:true,allowProposedApi:true});
+  T.fit=new FitAddon.FitAddon();T.term.loadAddon(T.fit);
+  T.term.open(T.host);
+  try{const gl=new WebglAddon.WebglAddon();gl.onContextLoss(()=>gl.dispose());T.term.loadAddon(gl)}catch(e){}
+  T.term.attachCustomKeyEventHandler(e=>!ourShortcut(e));
+  T.term.onData(d=>send({t:"in",d}));
+  T.term.onResize(({cols,rows})=>send({t:"resize",cols,rows}));
+  T.obs=new ResizeObserver(()=>fitTerm());T.obs.observe($("#slot"));
+  connectTerm();
+  T.term.focus();
+}
+function send(m){if(T.ws&&T.ws.readyState===1)T.ws.send(JSON.stringify(m))}
+function fitTerm(){if(T.term&&T.host&&T.host.isConnected){try{T.fit.fit()}catch(e){}}}
+
+function connectTerm(){
+  const wid=T.wid,ws=new WebSocket(`ws://${location.host}/ws/term?window=${encodeURIComponent(wid)}`);
+  ws.binaryType="arraybuffer";T.ws=ws;
+  ws.onopen=()=>{if(T.ws!==ws)return;T.term.reset();termMsg(null);fitTerm();send({t:"resize",cols:T.term.cols,rows:T.term.rows})};
+  ws.onmessage=e=>{
+    if(T.ws!==ws)return;
+    if(typeof e.data!=="string"){T.term.write(new Uint8Array(e.data));return}
+    const m=JSON.parse(e.data);
+    if(m.t==="exit")termMsg("This window's program has ended.",wid.startsWith("claude:")?"Reattach":"Reopen");
+    else if(m.t==="error")termMsg(m.text);
+  };
+  ws.onclose=()=>{if(T.ws===ws&&T.wid===wid)setTimeout(()=>{if(T.ws===ws&&T.wid===wid)connectTerm()},2000)};
+}
+function termMsg(text,button){
+  let el=T.host&&T.host.parentNode&&T.host.parentNode.querySelector(".term-msg");
+  if(!text){if(el)el.remove();return}
+  if(!el){el=document.createElement("div");el.className="term-msg";T.host.parentNode.appendChild(el)}
+  el.innerHTML=esc(text)+(button?` <button class="btn" data-cmd="window.reattach">${esc(button)}</button>`:"");
+}
+function closeTerm(){
+  if(!T.term)return;
+  const ws=T.ws;T.ws=null;if(ws)ws.close();
+  T.obs.disconnect();T.term.dispose();T.host.remove();
+  Object.assign(T,{wid:null,term:null,fit:null,host:null,theme:null,obs:null});
+}
+
+// ----- Pieces ----------------------------------------------------------------------------
+
+const zone=o=>o.health==="stalled"?"stalled":o.progress<40?"bad":o.progress<80?"warn":"good";
+function spark(h,z){
+  const W=132,H=40,p=5,x=i=>p+i*(W-2*p)/Math.max(h.length-1,1),y=v=>H-p-v/100*(H-2*p);
+  const pts=h.map((v,i)=>x(i).toFixed(1)+","+y(v).toFixed(1)).join(" "),c=`var(--${z==="stalled"?"quiet":z})`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}" role="img" aria-label="Progress over time">
+   <line class="thr" x1="${p}" x2="${W-p}" y1="${y(40)}" y2="${y(40)}"/><line class="thr" x1="${p}" x2="${W-p}" y1="${y(80)}" y2="${y(80)}"/>
+   <polygon points="${p},${H-p} ${pts} ${x(h.length-1)},${H-p}" style="fill:${c};opacity:.16"/>
+   <polyline points="${pts}" style="fill:none;stroke:${c};stroke-width:2;stroke-linejoin:round"/>
+   <circle cx="${x(h.length-1)}" cy="${y(h[h.length-1])}" r="3.2" style="fill:${c}"/></svg>`;
+}
+const meter=o=>{const z=zone(o),h=[0,...o.history.map(p=>p.pct)];return `<div class="meter" data-zone="${z}"><div class="pct">${o.progress}<span>%</span></div>
+  <div class="track"><i style="width:${o.progress}%"></i><b style="left:40%" data-v="40"></b><b style="left:80%" data-v="80"></b></div>${spark(h.length>1?h:[0,0],z)}</div>`};
+const healthPill=o=>{const h=HEALTH[o.health]||["active",o.health];return `<span class="health" data-h="${h[0]}">${h[1]}${o.health==="stalled"?" · quiet "+ago(o.quiet_seconds).replace(" ago",""):""}</span>`};
+const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}</span></button>`;
+const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.question)}</p>
+  ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
+  <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button></form></div>`;
+
+function card(o){
+  return `<article class="card" style="--accent:${o.accent}">
+    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div>${healthPill(o)}</div>
+    <div class="in"><p class="desc">${esc(o.description)}</p>${meter(o)}
+     <p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
+     <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${humanAsks(o).map(askBox).join("")}</div></article>`;
+}
+function tile(s){
+  const bringing=D().bringing.includes(s.session),bg=s.kind==="background";
+  const action=bg?`<button data-cmd="session.open" data-args="${A({session:s.session})}">Open</button>`
+    :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for /exit in Terminal · stop waiting</button>`
+    :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`;
+  return `<div class="tile" style="${pc(s.project)}"><span class="nm">${esc(s.name||s.session.slice(0,8))}</span><span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span>${action}</div>`;
+}
+const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">Shell · ${esc(w.title)}</span><span class="meta">${esc(w.cwd)}${w.alive?"":" · ended"}</span><button data-cmd="shell.show" data-args="${A({window:w.window})}">Open</button></div>`;
+
+// What a member's window shows: the live terminal when its session can be attached, otherwise why
+// not and the one thing to do about it.
+function windowOf(m){
+  const live=m.live;
+  if(live&&live.attachable)return{wid:"claude:"+m.session};
+  if(live){
+    const waiting=D().bringing.includes(m.session);
+    return{title:"Open in a Terminal tab",text:waiting?"Waiting for it to exit there. Type /exit in that tab and it continues here.":"Its session is open in Terminal, where only that tab can type to it. Bring it here: type /exit in that tab and it continues in this window.",
+      cmd:waiting?["session.bring.cancel","Stop waiting"]:["session.bring","Bring here"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
+  }
+  if(m.state==="unknown")return{title:"Sessions could not be listed",text:(D().errors||[]).join("; ")};
+  if(!m.session)return{title:"Not launched yet",text:"The lead launches it with `hq orch add … --launch`."};
+  const why=m.paused?"Paused: "+m.paused.reason:m.done?"Stood down: "+m.done.summary:"Its session is not running.";
+  return{title:STATE_LABEL[m.state]||m.state,text:why,cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
+}
+const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}</div>`;
+const winbar=(name,sub,state,closeCmd,single)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
+  ${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
+
+function lastLines(m){
+  if(!(m.live&&m.live.attachable))return "";
+  const c=LINES[m.session],now=Date.now();
+  if((!c||now-c.at>5000)&&!(c&&c.busy)){
+    LINES[m.session]={...(c||{lines:[]}),busy:true,at:c?c.at:0};
+    fetch("/api/lines?session="+encodeURIComponent(m.session)).then(r=>r.json()).then(j=>{LINES[m.session]={at:Date.now(),lines:j.lines,busy:false};render()}).catch(()=>{LINES[m.session].busy=false});
+  }
+  return (c&&c.lines||[]).join("\n");
+}
+
+// ----- Views: a fixed skeleton per view, filled part by part ------------------------------------
+
+function build(){
+  if(!D())return{skel:`<p class="empty">Connecting to the cockpit server…</p>`,parts:{}};
+  if(S.view==="orch")return orchView();
+  if(S.view==="session")return singleView();
+  return wallView();
+}
+
+function wallView(){
+  const orchs=D().orchestrations,fin=D().finished,loose=looseSessions(),shells=D().shells;
+  return{skel:`<div class="view" style="display:grid;gap:30px">
+    <section><h2 class="sec">Orchestrations</h2><div data-part="orchs"></div></section>
+    <section data-part="finished"></section>
+    <section><h2 class="sec">Sessions outside an orchestration</h2><div data-part="loose"></div></section></div>`,
+   parts:{
+    orchs:orchs.length?`<div class="grid">${orchs.map(card).join("")}</div>`:`<p class="empty">No orchestrations running. Start one with New, or tell any agent “orchestrate this with …”.</p>`,
+    finished:fin.length?`<h2 class="sec">Finished</h2><div class="rows">${fin.map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:"",
+    loose:(loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`}};
+}
+
+function orchView(){
+  const o=byId(S.orch);
+  if(!o)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">${S.orch?"Starting "+esc(S.orch)+"…":"No orchestration."}</p></div>`,parts:{}};
+  const m=o.members.find(x=>x.address===S.focus)||o.members.find(x=>x.address===o.lead)||o.members[0];
+  S.focus=m.address;
+  const w=windowOf(m),others=o.members.filter(x=>x!==m),asks=humanAsks(o);
+  const lead=o.members.find(x=>x.address===o.lead);
+  return{wid:w.wid,theme:colorOf(m.project),big:S.max,
+   skel:`<div class="view" style="--accent:${o.accent};display:grid;gap:16px">
+    <div class="hero" data-part="hero"></div>
+    <div class="tabs" data-part="tabs"></div>
+    <div class="stage" data-max="${S.max}">
+     <div class="win" style="${pc(m.project)}"><div data-part="winbar"></div><div data-part="winbody"></div></div>
+     <div class="side" data-part="side"></div></div></div>`,
+   parts:{
+    hero:`<div><button class="back" data-cmd="dashboard.show">← Wall</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
+      <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}</p></div>
+      <div class="inset">${meter(o)}<p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
+    tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
+    winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state),
+    winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
+    side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
+     <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>
+     <div><h3 class="sec">Timeline</h3><div class="tl">${o.timeline.slice().reverse().map(r=>`<div class="row"><span class="t">${clock(r.ts)}</span><span class="k" data-k="${r.kind}">${esc(r.kind)}</span><span>${esc(r.text)}<br><span class="route">${esc(r.from||"")}${r.to?" → "+esc(r.to):""}</span></span></div>`).join("")||`<p class="desc">Nothing yet.</p>`}</div></div>`}};
+}
+
+function singleView(){
+  let name,sub,state,w,theme,close=null;
+  if(S.window){
+    const sh=D().shells.find(x=>x.window===S.window);
+    // A shell just opened is listed by the next state push, a moment later.
+    if(!sh)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">Opening the shell…</p></div>`,parts:{}};
+    name="Shell";sub=sh.cwd;w={wid:sh.window};theme=colorOf(sh.project);close=["window.close",{window:sh.window},"Close"];
+  }else{
+    const s=D().sessions.find(x=>x.session===S.session);
+    if(!s)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
+    name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":"Terminal"}`;state=s.state;theme=colorOf(s.project);
+    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in a Terminal tab",text:"Type /exit in that tab and Bring it here.",cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness}};
+  }
+  return{wid:w.wid,theme,big:S.max,
+   skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn" data-cmd="dashboard.show">← Wall</button></div>
+    <div class="stage" data-max="true"><div class="win" style="--pbg:${theme.bg};--pfg:${theme.fg}"><div data-part="winbar"></div><div data-part="winbody"></div></div></div></div>`,
+   parts:{winbar:winbar(name,sub,state,close,true),winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w)}};
+}
+
+function render(){
+  const v=build(),app=$("#app");
+  if(app._skel!==v.skel){app.innerHTML=v.skel;app._skel=v.skel}
+  const active=document.activeElement;
+  for(const [k,html] of Object.entries(v.parts)){
+    const el=app.querySelector(`[data-part="${k}"]`);
+    if(!el||el._html===html)continue;
+    if(active&&el.contains(active)&&active.matches("input,textarea,select")&&active.value)continue;   // never wipe what Sam is typing
+    el.innerHTML=html;el._html=html;
+  }
+  placeTerm(v.wid,v.theme||NEUTRAL,!!v.big);
+  topbar();overlay();
+  $("#log").innerHTML="Command log (what voice will call): <b>"+esc(LOG[0]||"nothing yet. Click anything.")+"</b>";
+}
+
+function topbar(){
+  $("#offline").hidden=S.online;
+  if(!D())return;
+  const n=D().orchestrations.reduce((t,o)=>t+humanAsks(o).filter(a=>a.blocking).length+o.members.filter(m=>m.state==="blocked"&&!humanAsks(o).some(a=>a.blocking&&a.from===m.address)).length,0)
+    +D().sessions.filter(s=>s.state==="blocked").length;
+  $("#needs").textContent=n+" need"+(n===1?"s":"")+" you";$("#needs").hidden=!n;
+  const a=D().awake;
+  let html=a.awake?`Mac awake until ${clock(a.until)} · ${esc(a.leases[0].address)}: ${esc(a.leases[0].reason)}${a.leases.length>1?` +${a.leases.length-1}`:""} <button data-cmd="awake.sleep">let it sleep</button>`
+    :a.wakes.length?`Next wake ${clock(a.wakes[0].at)} · ${esc(a.wakes[0].reason)}`:"Mac may sleep";
+  if(a.problem)html+=` <span title="${esc(a.problem)}">⚠</span>`;
+  if($("#awake")._html!==html){$("#awake").innerHTML=html;$("#awake")._html=html}
+  const lid=$("#lid");lid.setAttribute("aria-pressed",String(!!a.lid_mode));
+  lid.textContent=a.lid_mode?"Lid can close":"Lid mode off";
+}
+
+// ----- Commands ---------------------------------------------------------------------------
+
+const COMMANDS={
+ "dashboard.show":{title:"Show the wall",run(){S.view="wall";S.max=false}},
+ "orch.open":{title:"Open an orchestration",args:["orch"],run(a){const o=byId(a.orch);if(!o)return"no orchestration "+a.orch;
+   S.view="orch";S.orch=o.id;S.max=false;const b=o.members.find(m=>m.state==="blocked");S.focus=(b||o.members.find(m=>m.address===o.lead)||o.members[0]).address}},
+ "window.focus":{title:"Focus an agent's window",args:["orch","member"],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
+ "window.maximize":{title:"Maximize the focused window",run(){S.max=true}},
+ "window.restore":{title:"Restore the focused window",run(){S.max=false}},
+ "window.reattach":{title:"Reattach the focused window",run(){if(T.term){termMsg(null);connectTerm()}}},
+ "session.open":{title:"Open a session's window",args:["session"],run(a){S.view="session";S.session=a.session;S.window=null;S.max=true}},
+ "shell.open":{title:"Open a shell",args:["cwd"],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
+ "shell.show":{title:"Show a shell",args:["window"],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
+ "window.close":{title:"Close a shell",args:["window"],async run(a){await act("window.close",a);S.view="wall";S.window=null}},
+ "ask.answer":{title:"Answer a question",args:["ask","text"],async run(a){const r=await act("ask.answer",a);return r?"answered; message "+r.message:"failed"}},
+ "needs.next":{title:"Go to the next thing that needs you",run(){
+   for(const o of D().orchestrations){const m=o.members.find(x=>x.state==="blocked")||o.members.find(x=>humanAsks(o).some(q=>q.blocking&&q.from===x.address));
+     if(m){S.view="orch";S.orch=o.id;S.focus=m.address;S.max=false;return}}
+   const s=D().sessions.find(x=>x.state==="blocked");if(s)return COMMANDS["session.open"].run({session:s.session})}},
+ "orch.new":{title:"New orchestration",run(){S.dlg=true;S.pal=false}},
+ "orch.start":{title:"Start an orchestration",args:["title","description","lead","members","maxWait","permissionMode"],async run(a){
+   toast("Starting the lead in "+a.lead+"…");const r=await act("orch.start",a);if(!r)return"failed";
+   S.dlg=false;S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}},
+ "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:["orch"],async run(a){await act("orch.wake",a)}},
+ "orch.closeout":{title:"Close out a finished orchestration",args:["orch"],async run(a){await act("orch.closeout",a)}},
+ "session.resume":{title:"Resume a stopped session",args:["session"],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
+ "session.bring":{title:"Bring a Terminal session here",args:["session"],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
+ "session.bring.cancel":{title:"Stop waiting to bring a session here",args:["session"],async run(a){await act("session.bring.cancel",a)}},
+ "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
+ "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:["on"],async run(a){
+   if(a.on)toast("Approve lid mode with your fingerprint on the Mac…");
+   const r=await act("lid.set",{on:!!a.on});if(r)toast(a.on?"Lid mode on: the lid can close while agents hold the Mac awake.":"Lid mode off.")}},
+ "awake.sleep":{title:"Let the Mac sleep (drop every hold and timed wake)",async run(){const r=await act("awake.sleep",{});if(r)toast(r.released.length?"Released: "+r.released.join(", "):"Nothing was holding the Mac awake.")}},
+ "mic.on":{title:"Turn the mic on",run(){return"later: speech goes to Needle, which calls these same commands"}},
+ "palette.open":{title:"Open the command list",run(){S.pal=true;S.dlg=false}},
+ "overlay.close":{title:"Close",run(){S.pal=false;S.dlg=false}},
+};
+window.hq={commands:COMMANDS,run,state:()=>S.data};      // for WebMCP and voice later
+
+async function run(name,a={}){
+  const c=COMMANDS[name];if(!c)return;
+  let res;
+  try{res=await c.run(a)}catch(e){res="failed: "+e.message}
+  if(!/^(palette|overlay)\./.test(name))LOG.unshift(name+" "+JSON.stringify(a)+" → "+(res||"ok"));
+  render();
+  if(name==="palette.open")$("#pal-input")?.focus();
+  if(name==="orch.new")$("#new-title")?.focus();
+  if(name==="window.focus"||name==="session.open"||name==="shell.show")T.term?.focus();
+}
+
+function entries(){
+  if(!D())return[];
+  const e=[["Show the wall","dashboard.show",{}],["New orchestration","orch.new",{}],["Go to the next thing that needs you","needs.next",{}]];
+  D().orchestrations.forEach(o=>e.push(["Open "+o.title,"orch.open",{orch:o.id}]));
+  if(S.view==="orch"){const o=byId(S.orch);if(o){o.members.forEach(m=>e.push(["Focus "+label(o,m),"window.focus",{orch:o.id,member:m.address}]));e.push(["Wake "+o.title,"orch.wake",{orch:o.id}])}}
+  if(S.view!=="wall")e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}]);
+  looseSessions().filter(s=>s.kind==="background").forEach(s=>e.push(["Open session "+(s.name||s.session.slice(0,8)),"session.open",{session:s.session}]));
+  D().projects.filter(p=>p.path).forEach(p=>e.push(["Open a shell in "+p.repo,"shell.open",{cwd:p.path}]));
+  e.push([D().awake.lid_mode?"Turn lid mode off":"Turn lid mode on","lid.set",{on:!D().awake.lid_mode}],["Let the Mac sleep","awake.sleep",{}],["Turn the mic on","mic.on",{}]);
+  return e;
+}
+const palList=q=>entries().filter(([l,c])=>(l+" "+c).toLowerCase().includes(q.toLowerCase())).map(([l,c,a])=>`<button data-cmd="${c}" data-args="${A(a)}" data-close="1"><span>${esc(l)}</span><code>${c} ${esc(JSON.stringify(a))}</code></button>`).join("")||`<p class="desc">No command matches.</p>`;
+const palette=()=>`<div class="sheet" role="dialog" aria-label="Commands"><input class="field" id="pal-input" placeholder="Type a command. Later, say it." autocomplete="off"><div class="pal-list" id="pal-list">${palList("")}</div></div>`;
+function dialog(){
+  const ps=D().projects.filter(p=>p.path);
+  return `<form class="sheet form" id="new-form" role="dialog" aria-label="New orchestration"><h2>New orchestration</h2>
+  <label>Title<input class="field" id="new-title" required placeholder="Add New button"></label>
+  <label>Description<textarea id="new-desc" rows="2" required placeholder="What gets built, in a sentence"></textarea></label>
+  <label>Lead project (a new session starts there and runs the orchestration)<select id="new-lead">${ps.map(p=>`<option>${esc(p.repo)}</option>`).join("")}</select></label>
+  <div class="checks"><span class="desc">Members (the lead briefs and launches each, in its own worktree)</span>${ps.map(p=>`<label style="${pc(p.repo)}"><input type="checkbox" value="${esc(p.repo)}"> ${esc(p.repo)}</label>`).join("")}</div>
+  <label>Harness<select id="new-harness"><option value="claude">Claude Code</option><option disabled>Codex (later)</option><option disabled>Cursor (later)</option></select></label>
+  <label>Permission mode for the lead<select id="new-mode">${MODES.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
+  <label>Max wait for a reply<select id="new-wait"><option>1h</option><option>30m</option><option>2h</option></select></label>
+  <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;
+}
+function overlay(){
+  const o=$("#overlay"),want=S.pal?"pal":S.dlg?"dlg":"";
+  if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want}
+  o.hidden=!want;
+}
+
+// ----- Input --------------------------------------------------------------------------------
+
+document.addEventListener("click",e=>{
+  if(e.target.id==="overlay")return run("overlay.close");
+  const el=e.target.closest("[data-cmd]");if(!el)return;
+  e.preventDefault();
+  if(el.dataset.close)S.pal=false;
+  run(el.dataset.cmd,JSON.parse(el.dataset.args||"{}"));
+});
+document.addEventListener("submit",e=>{
+  e.preventDefault();const f=e.target;
+  if(f.dataset.ask){const i=f.querySelector("input"),v=i.value.trim();if(v){i.value="";run("ask.answer",{ask:+f.dataset.ask,text:v})}}
+  else if(f.id==="new-form")run("orch.start",{title:$("#new-title").value.trim(),description:$("#new-desc").value.trim(),lead:$("#new-lead").value,
+    members:[...f.querySelectorAll("input[type=checkbox]:checked")].map(c=>c.value),maxWait:$("#new-wait").value,
+    permissionMode:$("#new-mode").value,harness:$("#new-harness").value});
+});
+document.addEventListener("input",e=>{if(e.target.id==="pal-input")$("#pal-list").innerHTML=palList(e.target.value)});
+document.addEventListener("keydown",e=>{
+  const mod=e.metaKey;
+  if(mod&&(e.key==="k"||e.key==="K")){e.preventDefault();e.stopPropagation();run(S.pal?"overlay.close":"palette.open")}
+  else if(mod&&e.key==="["){e.preventDefault();e.stopPropagation();run(S.pal||S.dlg?"overlay.close":S.max&&S.view==="orch"?"window.restore":"dashboard.show")}
+  else if(mod&&/^[1-9]$/.test(e.key)&&S.view==="orch"){const o=byId(S.orch),m=o&&o.members[+e.key-1];if(m){e.preventDefault();e.stopPropagation();run("window.focus",{orch:o.id,member:m.address})}}
+  else if(e.key==="Escape"&&(S.pal||S.dlg)){e.preventDefault();run("overlay.close")}
+  else if(e.key==="Enter"&&e.target.id==="pal-input"){const b=$("#pal-list button");if(b)b.click()}
+},true);
+
+render();
+connectState();

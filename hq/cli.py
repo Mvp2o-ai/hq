@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import address as addr
-from . import awake, bus, core, harness, mac, state, verbs
+from . import awake, bus, core, harness, launch, mac, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -149,13 +149,6 @@ def cmd_orch_start(args):
         f"--cwd DIR --brief-file F --launch`.")
 
 
-def _kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
-    return (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
-            f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
-            f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
-            f"replies with `hq wait` in the background. Act only on this orchestration.")
-
-
 def cmd_orch_add(args):
     if args.launch and not args.cwd:
         raise HQError("--launch needs --cwd: the folder the agent starts in.")
@@ -166,15 +159,9 @@ def cmd_orch_add(args):
         rec, _ = bus.send(m.address, f"Brief: {o.title}", brief)
         lines.append(f"brief sent as {rec['seq']}")
     if args.launch:
-        adapter = harness.adapter(args.harness)
-        env = {"HQ_ADDRESS": m.address}
-        if os.environ.get("HQ_HOME"):
-            env["HQ_HOME"] = str(core.home())     # members share the lead's hq home
-        task = addr.split(m.address)[1]
-        name = f"{o.title} · {m.project}" + (f" · {task.removeprefix(o.id + '.')}" if task != o.id else "")
-        session = adapter.launch(os.path.realpath(args.cwd), name, env, _kickoff(o, m))
-        orch_mod.set_session(o, m.address, session, args.harness)
-        lines.append(f"launched {args.harness} session {session}")
+        live = launch.launch_member(o, m, args.cwd, args.harness, args.permission_mode,
+                                    worktree=not args.no_worktree)
+        lines.append(f"launched {args.harness} session {live.session} in {live.cwd}")
     print("\n".join(lines))
 
 
@@ -388,6 +375,27 @@ def cmd_admin_grant(args):
     print("done: hq can now schedule wakes and turn lid mode off. Turning it on always asks you.")
 
 
+def cmd_desk(args):
+    try:
+        from .desk import server
+    except ImportError as exc:
+        here = Path(__file__).resolve().parents[1]
+        raise HQError(f"the cockpit needs its packages ({exc.name}). Once: cd {here} && python3 -m venv .venv "
+                      "&& .venv/bin/pip install -r requirements.txt") from exc
+    current = server.running()
+    if current:
+        if args.url:
+            print(current["url"])
+            return
+        print(f"CLI Cockpit is already running: {current['url']}")
+        if not args.no_open:
+            server.open_in_browser(current["url"])
+        return
+    if args.url:
+        raise HQError("CLI Cockpit is not running. Start it with `hq desk`.")
+    server.serve(args.port, not args.no_open)
+
+
 def cmd_awake_holder(args):
     awake.run_holder()
 
@@ -457,6 +465,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief", help="sent to the member as its first message")
     sp.add_argument("--brief-file")
     sp.add_argument("--launch", action="store_true")
+    sp.add_argument("--no-worktree", action="store_true",
+                    help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
+    sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
+                    help="default: Claude Code's own setting")
     sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
@@ -515,6 +527,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq schedule wakes and turn lid mode off "
              "(asks for your password; --show prints the grant). Turning lid mode on is never granted")
     sp.add_argument("--show", action="store_true")
+    sp = cmd(sub, "desk", cmd_desk, "CLI Cockpit: the local page that shows every orchestration and session; "
+             "runs until Ctrl+C (the work does not stop with it)")
+    sp.add_argument("--port", type=int, default=4700)
+    sp.add_argument("--no-open", action="store_true", help="do not open the page")
+    sp.add_argument("--url", action="store_true", help="print the running cockpit's link")
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
     return p

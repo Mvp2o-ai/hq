@@ -1,0 +1,80 @@
+"""Launching an orchestration's agents, shared by the CLI and the cockpit."""
+from __future__ import annotations
+
+import os
+import time
+
+from . import address as addr
+from . import core, harness
+from . import orch as orch_mod
+from .core import HQError
+
+
+def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
+    return (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
+            f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
+            f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
+            f"replies with `hq wait` in the background. Act only on this orchestration.")
+
+
+def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
+    listed = "; ".join(f"{p['repo']} ({p['path']})" for p in members) or "none chosen: decide whether you need any"
+    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by Sam from the "
+            f"CLI Cockpit. Goal: {o.description} Members Sam chose: {listed}. Plan the work, then brief "
+            f"and launch each member with `hq orch add <project> --cwd <path> --role <role> --brief-file "
+            f"<file> --launch` (each gets its own worktree). Use the orchestrate skill's judgment (roles, "
+            f"pushback, peer review, sign-offs, decisions ledger) with hq for the mechanics instead of "
+            f"agent-messages: `hq orch show`, `hq progress`, `hq status`, `hq ask --blocking` for Sam, "
+            f"`hq wait` in the background, `hq done` once every member has stood down.")
+
+
+def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str = "claude",
+                  permission_mode: str | None = None, worktree: bool = True,
+                  prompt: str | None = None) -> harness.Session:
+    """Start a member's session with its address, in its own worktree when cwd is a git repo."""
+    cwd = os.path.realpath(cwd)
+    if not os.path.isdir(cwd):
+        raise HQError(f"no folder {cwd}.")
+    env = {"HQ_ADDRESS": m.address}
+    if os.environ.get("HQ_HOME"):
+        env["HQ_HOME"] = str(core.home())          # members share the lead's hq home
+    task = addr.split(m.address)[1]
+    name = f"{o.title} · {m.project}" + (f" · {task.removeprefix(o.id + '.')}" if task != o.id else "")
+    # Agents never work in a repo's main checkout: each launched member gets its own worktree.
+    tree = addr.slug(f"hq-{task}", 60) if worktree and addr.in_git(cwd) else None
+    adapter = harness.adapter(harness_name)
+    live = adapter.launch(cwd, name, env, prompt or member_kickoff(o, m), worktree=tree,
+                          permission_mode=permission_mode)
+    if tree:
+        live = _in_worktree(adapter, live, tree)
+    orch_mod.set_session(o, m.address, live.session, harness_name, live.cwd or cwd)
+    return live
+
+
+def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) -> harness.Session:
+    """A new session reports the folder it was started in for a moment before it moves into the
+    worktree made for it. Resume needs the worktree, so wait until the session reports it."""
+    deadline = time.monotonic() + wait
+    while not live.cwd.rstrip("/").endswith("/" + tree) and time.monotonic() < deadline:
+        time.sleep(0.5)
+        live = next((s for s in adapter.sessions() if s.session == live.session), live)
+    if not live.cwd.rstrip("/").endswith("/" + tree):
+        raise HQError(f"session {live.session} started but never reported its worktree {tree}; "
+                      f"it is running in {live.cwd}.")
+    return live
+
+
+def start_with_lead(title: str, description: str, lead: dict, members: list[dict], by: str,
+                    max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str = "claude",
+                    permission_mode: str | None = None) -> tuple[orch_mod.Orch, harness.Session]:
+    """An orchestration started from the cockpit: its lead is a new session in the lead project.
+
+    lead and members are projects ({"repo", "path"}); the lead launches the members itself.
+    """
+    if not lead.get("path"):
+        raise HQError(f"no folder known for {lead.get('repo')}; it should be in {os.path.dirname(lead.get('path') or '')}.")
+    o = orch_mod.create(title, description, lead["repo"], by, max_wait)
+    m = o.members[o.lead]
+    others = [p for p in members if p["repo"] != lead["repo"]]
+    live = launch_member(o, m, lead["path"], harness_name, permission_mode, prompt=lead_kickoff(o, others))
+    return orch_mod.get(o.id), live

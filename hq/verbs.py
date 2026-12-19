@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import address as addr
-from . import awake, bus, core, doorbell, state
+from . import awake, bus, core, doorbell, harness, state
 from . import orch as orch_mod
 from .core import HQError
 
@@ -83,6 +83,37 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
         core.append({"kind": "progress", "orch": o.id, "from": me.address, "pct": 100, "note": summary})
         core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
     return orch_mod.get(o.id), ending
+
+
+def closeout(oid: str, by: str) -> list[str]:
+    """Close out a finished orchestration: stop and remove its members' background sessions (Claude
+    Code removes each worktree when that is safe). Sessions a person has open in Terminal are left."""
+    snap = state.snapshot()
+    o = snap.orchs.get(oid)
+    if o is None:
+        raise HQError(f"no orchestration {oid!r}.")
+    if o.active:
+        raise HQError(f"{oid} is still running; it closes out once its lead stands down.")
+    notes = []
+    for m in o.members.values():
+        live = snap.session(m.session)
+        if live is not None and live.kind != "background":
+            notes.append(f"left {m.address}: open in {live.kind} session {live.handle}")
+            continue
+        if not m.session:
+            continue
+        adapter = harness.adapter(m.harness or "claude")
+        try:
+            gone = live or harness.Session(m.harness or "claude", m.session, m.session[:8], m.cwd or "",
+                                           "", "background", "")
+            if live is not None:
+                adapter.stop(live)
+            adapter.remove(gone)
+            notes.append(f"removed {m.address}'s session {m.session[:8]}")
+        except HQError as exc:
+            notes.append(f"could not remove {m.address}'s session: {exc}")
+    core.append({"kind": "orch.closed", "orch": oid, "from": by})
+    return notes
 
 
 def wake(target: str) -> list[str]:

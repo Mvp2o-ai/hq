@@ -38,11 +38,16 @@ class FakeHarness:
     def sessions(self):
         return [Session("claude", s, s[:8], "/tmp", s, "background", st) for s, st in self.live.items()]
 
-    def launch(self, cwd, name, env, prompt):
+    def launch(self, cwd, name, env, prompt, worktree=None, permission_mode=None):
         session = f"launched-{len(self.launched) + 1}"
-        self.launched.append({"cwd": cwd, "name": name, "env": env, "prompt": prompt})
+        self.launched.append({"cwd": cwd, "name": name, "env": env, "prompt": prompt,
+                              "worktree": worktree, "permission_mode": permission_mode})
         self.live[session] = "busy"
-        return session
+        return Session("claude", session, session[:8], f"{cwd}/.claude/worktrees/{worktree}" if worktree else cwd,
+                       name, "background", "busy")
+
+    def remove(self, session):
+        self.live.pop(session.session, None)
 
     def resume(self, session, prompt, cwd):
         self.resumed.append((session, prompt))
@@ -327,9 +332,21 @@ class Orchestrations(HQTest):
             self.hq("orch", "add", "studio", "--cwd", self.tmp.name, "--launch", "--role", "builder")
         launch = self.fake.launched[0]
         self.assertEqual(launch["env"]["HQ_ADDRESS"], f"studio/{oid}")
+        self.assertIsNone(launch["worktree"], "a folder outside git has no worktree to make")
         self.assertIn(f"You are studio/{oid}", launch["prompt"])
         member = self.as_json("orch", "show", oid)["members"][1]
         self.assertEqual((member["session"], member["state"]), ("launched-1", "working"))
+
+    def test_a_member_launched_in_a_repo_gets_its_own_worktree(self):
+        oid = self.start_orch()
+        repo = Path(self.tmp.name) / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--cwd", str(repo), "--launch")
+        self.assertEqual(self.fake.launched[0]["worktree"], f"hq-{oid}")
+        member = self.as_json("orch", "show", oid)["members"][1]
+        self.assertIn("/.claude/worktrees/hq-", member["cwd"], "resume needs the worktree, not the main checkout")
 
     def test_second_agent_from_the_same_project_needs_its_own_task(self):
         oid = self.start_orch()

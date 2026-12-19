@@ -47,6 +47,7 @@ class Orch:
     progress_note: str | None = None
     history: list[tuple[float, int]] = field(default_factory=list)
     ended: dict | None = None
+    closed: bool = False               # a finished orchestration Sam closed out
     last_ts: float = 0.0
 
     @property
@@ -79,6 +80,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             o.members[m.address] = m
         elif kind == "orch.end":
             o.ended = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
+        elif kind == "orch.closed":
+            o.closed = True
         elif kind == "progress":
             pct = int(e["pct"])
             if sender is not None:
@@ -192,9 +195,10 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
     return o, o.members[address]
 
 
-def set_session(o: Orch, address: str, session: str, harness: str) -> None:
+def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | None = None) -> None:
+    """Record the session a member runs in, and the folder it really runs in (its worktree)."""
     m = o.members[address]
-    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, m.cwd))
+    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd))
     addr.bind_session(session, address)
 
 
@@ -226,6 +230,16 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
         core.append(_member_event(oid, me.address, a, role, m.get("harness") or "claude",
                                   m["session"], m.get("cwd")))
         addr.bind_session(m["session"], a)
+    return get(oid)
+
+
+def create(title: str, description: str, lead_project: str, by: str,
+           max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
+    """An orchestration whose lead is not the caller (the cockpit starts one and launches its lead)."""
+    addr.validate(lead_project)
+    oid = _open(title, description, max_wait, by, lead_project)
+    lead = f"{lead_project}/{oid}"
+    core.append(_member_event(oid, by, lead, "lead", None, None, None))
     return get(oid)
 
 

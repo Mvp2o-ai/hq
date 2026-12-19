@@ -1,4 +1,7 @@
 #!/bin/sh
 # hq: run from anywhere. Resolves this script's real location so a symlink on PATH works.
+# The repo's .venv (made for `hq desk`) is used when present; the core needs only the standard library.
 here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m hq "$@"
+py=python3
+[ -x "$here/.venv/bin/python" ] && py="$here/.venv/bin/python"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec "$py" -m hq "$@"

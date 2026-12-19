@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CLI Cockpit</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="bar"><div class="wrap">
+  <span class="brand">CLI Cockpit</span>
+  <span class="tag offline" id="offline" hidden>Reconnecting…</span>
+  <span class="spacer"></span>
+  <button class="pill needs" id="needs" data-cmd="needs.next" hidden></button>
+  <span class="pill" id="awake"></span>
+  <button class="btn lid" id="lid" data-cmd="lid.toggle" aria-pressed="false" title="While on, closing the lid does not stop the work. Turning it on asks for your fingerprint.">Lid mode off</button>
+  <button class="btn later" data-cmd="mic.on" title="Voice arrives with Needle">Mic off</button>
+  <button class="btn" data-cmd="palette.open">Commands <kbd>⌘K</kbd></button>
+  <button class="btn primary" data-cmd="orch.new">New</button>
+</div></header>
+<main class="wrap" id="app"></main>
+<div class="overlay" id="overlay" hidden></div>
+<div class="toast" id="toast" hidden></div>
+<div class="log wrap" id="log"></div>
+<script src="/static/vendor/xterm.js"></script>
+<script src="/static/vendor/addon-fit.js"></script>
+<script src="/static/vendor/addon-webgl.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
