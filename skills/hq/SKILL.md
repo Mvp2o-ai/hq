@@ -9,10 +9,12 @@ description: Local agent HQ on this Mac - orchestration status and progress, que
 
 ## Your address
 
-Every agent has an address `project/task`; `hq whoami` prints yours. In an orchestration the task is
-the orchestration id, set when you were launched. Messages to `project/task` are for that one agent;
-`@<orch>` reaches every member; a bare `project` is new work that one unbound agent claims
-(`hq msg claim <seq>`); `all` is for awareness only.
+hq gives you your address; you never make one. `hq whoami` prints it. In an orchestration it is
+`project/<orch id>`, or `project/<orch id>.<name>` when a second agent from the same project joins (`hq orch add
+--name review` gives only the short name; hq refuses a full address and one already in another active
+orchestration). To reach someone, message `@<orch>` (every member) or `hq msg reply`, which goes to the
+sender. A bare `project` is new work that one unbound agent claims (`hq msg claim <seq>`); `all` is for
+awareness only.
 
 ## From any terminal
 
@@ -23,7 +25,7 @@ the orchestration id, set when you were launched. Messages to `project/task` are
 | Sam answers one | `hq answer <id> "<his words>"`; it reaches the asker and wakes it |
 | "wake up <orchestration>" | `hq wake <orch id>` |
 | one orchestration in detail | `hq orch show <id>` (members, questions, timeline) |
-| "add existing orchestrations to the cockpit" | work out which sessions belong together (`hq sessions`, the old bus, plans), then `hq orch adopt --title … --description … --member project=SESSION_ID[:lead] …` per group |
+| "add existing orchestrations to the cockpit" | work out which sessions belong together (`hq sessions`, the old bus, plans), then `hq orch adopt --title … --description … --member project=SESSION_ID[:lead] …` per group (a second agent from one project: `project=SESSION_ID:member:<short name>`) |
 
 ## As a member of an orchestration
 

@@ -348,13 +348,34 @@ class Orchestrations(HQTest):
         member = self.as_json("orch", "show", oid)["members"][1]
         self.assertIn("/.claude/worktrees/hq-", member["cwd"], "resume needs the worktree, not the main checkout")
 
-    def test_second_agent_from_the_same_project_needs_its_own_task(self):
+    def test_second_agent_from_the_same_project_gets_a_name_and_hq_makes_its_address(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
-            self.assertIn("already in", self.hq("orch", "add", "hub", "--session", "x", code=1))
-            self.hq("orch", "add", "hub", "--session", "x", "--task", f"{oid}.review")
+            self.assertIn("--name", self.hq("orch", "add", "hub", "--session", "x", code=1))
+            self.assertIn("looks like an address",
+                          self.hq("orch", "add", "hub", "--session", "x", "--name", f"{oid}.review", code=1))
+            self.assertIn("looks like an address",
+                          self.hq("orch", "add", "hub", "--session", "x", "--name", "hq/desk", code=1))
+            self.hq("orch", "add", "hub", "--session", "x", "--name", "Review")
         with self.agent("hub", "x"):
             self.assertEqual(self.as_json("whoami")["address"], f"hub/{oid}.review")
+
+    def test_an_agent_is_in_one_active_orchestration_at_a_time(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        other = self.start_orch("roadtrip", "amr-s", "Other work")
+        with self.agent("roadtrip", "amr-s"):
+            err = self.hq("orch", "add", "studio", "--session", "cf-s", code=1)
+        self.assertIn(f"already studio/{oid}", err)
+        with self.agent("x", "someone"):
+            err = self.hq("orch", "adopt", "--title", "T", "--description", "D", "--member", "studio=cf-s", code=1)
+            self.assertIn(oid, err)
+            self.hq("orch", "end", "finished", "--orch", oid)
+            self.hq("orch", "adopt", "--title", "T", "--description", "D", "--member", "studio=cf-s")
+        with self.agent("roadtrip", "amr-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-2")
+        self.assertIn(f"studio/{other}", [m["address"] for m in self.as_json("orch", "show", other)["members"]])
 
     def test_gauge_follows_the_lead_and_may_go_down(self):
         oid = self.start_orch()
@@ -409,6 +430,17 @@ class Orchestrations(HQTest):
         self.assertEqual(o["lead"], f"hub/{oid}")
         with self.agent("studio", "s-cf"):
             self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
+
+    def test_adopt_names_a_second_agent_and_never_the_lead(self):
+        with self.agent("hq", "someone"):
+            self.assertIn("takes no name", self.hq("orch", "adopt", "--title", "T", "--description", "D",
+                                                   "--member", "hq=s1:lead:boss", code=1))
+            self.assertIn("share one address", self.hq("orch", "adopt", "--title", "T", "--description", "D",
+                                                       "--member", "hq=s1:lead", "--member", "hq=s2", code=1))
+            oid = self.as_json("orch", "adopt", "--title", "T", "--description", "D",
+                               "--member", "hq=s1:lead", "--member", "hq=s2:member:desk")["id"]
+        self.assertEqual([m["address"] for m in self.as_json("orch", "show", oid)["members"]],
+                         [f"hq/{oid}", f"hq/{oid}.desk"])
 
 
 class StateAndQuestions(HQTest):

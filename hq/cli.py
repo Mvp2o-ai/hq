@@ -1,7 +1,8 @@
 """hq: local agent HQ. The message bus, orchestrations, questions and keep-awake for every agent
 on this Mac, and the state the CLI Cockpit shows.
 
-Your address is project/task. In an orchestration the task is the orchestration id.
+hq gives every agent its address: project/<orch id> in an orchestration, project/<orch id>.<name> for a
+second agent from the same project.
 """
 from __future__ import annotations
 
@@ -133,13 +134,13 @@ def cmd_msg_claim(args):
 
 
 def _member_spec(spec: str) -> dict:
-    """project=SESSION[:role[:task]]"""
+    """project=SESSION[:role[:name]]"""
     project, sep, rest = spec.partition("=")
     if not sep or not rest:
-        raise HQError(f"--member {spec!r}: use project=SESSION_ID[:role[:task]].")
+        raise HQError(f"--member {spec!r}: use project=SESSION_ID[:role[:name]].")
     session, _, more = rest.partition(":")
-    role, _, task = more.partition(":")
-    return {"project": project, "session": session, "role": role or None, "task": task or None}
+    role, _, name = more.partition(":")
+    return {"project": project, "session": session, "role": role or None, "name": name or None}
 
 
 def cmd_orch_start(args):
@@ -152,7 +153,7 @@ def cmd_orch_start(args):
 def cmd_orch_add(args):
     if args.launch and not args.cwd:
         raise HQError("--launch needs --cwd: the folder the agent starts in.")
-    o, m = orch_mod.add(args.project, args.role, args.orch, args.harness, args.session, args.cwd, args.task)
+    o, m = orch_mod.add(args.project, args.role, args.orch, args.harness, args.session, args.cwd, args.name)
     lines = [f"added {m.address} ({m.role}) to {o.id}"]
     if args.brief is not None or args.brief_file is not None:
         brief = Path(args.brief_file).read_text(encoding="utf-8") if args.brief_file else args.brief
@@ -458,7 +459,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("project")
     sp.add_argument("--role", default="member")
     sp.add_argument("--orch", help="default: the orchestration you are in")
-    sp.add_argument("--task", help="a second agent from the same project needs its own task")
+    sp.add_argument("--name", help="a second agent from the same project needs a short name (review); hq makes "
+                    "its address project/<orch id>.<name>")
     sp.add_argument("--harness", default="claude", choices=sorted(harness.ADAPTERS))
     sp.add_argument("--session", help="an existing session to record as this member")
     sp.add_argument("--cwd", help="the folder the member works in")
@@ -473,7 +475,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
     sp.add_argument("--member", action="append", required=True,
-                    help="project=SESSION_ID[:role[:task]]; role lead marks the lead (default: the first)")
+                    help="project=SESSION_ID[:role[:name]]; role lead marks the lead (default: the first); name only "
+                         "for a second agent from one project")
     sp.add_argument("--max-wait", default="1h")
     sp = cmd(orch, "end", cmd_orch_end, "end an orchestration")
     sp.add_argument("summary")

@@ -135,6 +135,36 @@ def groups(events: list[dict]) -> dict[str, set[str]]:
     return {oid: set(o.members) for oid, o in fold(events).items()}
 
 
+def member_address(project: str, oid: str, name: str | None = None) -> str:
+    """The one place a member's address is made: project/<oid>, or project/<oid>.<name> for a second agent
+    from the same project. Agents never type an address; they give at most the short name."""
+    addr.validate(project)
+    if not name:
+        return f"{project}/{oid}"
+    if "/" in name or "." in name or name.startswith(oid):
+        raise HQError(f"{name!r} looks like an address. Give only the short name (for example --name review); "
+                      f"hq makes {project}/{oid}.<name>.")
+    short = addr.slug(name, 24)
+    return f"{project}/{oid}.{short}"
+
+
+def check_free(addresses: list[str], sessions: list[str | None], oid: str | None = None,
+               orchs: dict[str, "Orch"] | None = None) -> None:
+    """Refuse an address, or a session, that already belongs to another active orchestration: one agent is in
+    one place, and a clash would send mail and wakes to the wrong one."""
+    orchs = fold(core.events()) if orchs is None else orchs
+    for o in orchs.values():
+        if not o.active or o.id == oid:
+            continue
+        for a in addresses:
+            if a in o.members:
+                raise HQError(f"{a} is already in the active orchestration {o.id} ({o.title}).")
+        for m in o.members.values():
+            if m.session and m.session in sessions:
+                raise HQError(f"session {m.session[:8]} is already {m.address} in the active orchestration "
+                              f"{o.id} ({o.title}). End that one first, or leave it out.")
+
+
 def _member_event(oid: str, sender: str, address: str, role: str, harness: str | None,
                   session: str | None, cwd: str | None) -> dict:
     return {"kind": "orch.member", "orch": oid, "from": sender, "address": address, "role": role,
@@ -157,7 +187,7 @@ def _open(title: str, description: str, max_wait: float, sender: str,
     oid = _new_id(title, existing)
     core.append({"kind": "orch.start", "orch": oid, "from": sender or f"{lead_project}/{oid}",
                  "title": title.strip(), "description": description.strip(),
-                 "accent": ACCENTS[len(existing) % len(ACCENTS)], "lead": f"{lead_project}/{oid}",
+                 "accent": ACCENTS[len(existing) % len(ACCENTS)], "lead": member_address(lead_project, oid),
                  "max_wait": max_wait, **extra})
     return oid
 
@@ -167,26 +197,27 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
     me = addr.whoami()
     if me.source == "env":
         raise HQError(f"you are {me.address} (fixed at launch); only an agent you can rebind may lead.")
+    check_free([], [me.session])
     oid = _open(title, description, max_wait, "", me.project)
-    lead = f"{me.project}/{oid}"
+    lead = member_address(me.project, oid)
     core.append(_member_event(oid, lead, lead, "lead", me.harness, me.session, me.cwd))
     addr.bind(oid)
     return get(oid)
 
 
 def add(project: str, role: str = "member", oid: str | None = None, harness: str = "claude",
-        session: str | None = None, cwd: str | None = None, task: str | None = None) -> tuple[Orch, Member]:
+        session: str | None = None, cwd: str | None = None, name: str | None = None) -> tuple[Orch, Member]:
     """Record a member. Launching is separate (harness.launch_member)."""
     me = addr.whoami()
     events = core.events()
     o = get(oid, events) if oid else require(me, events)
     if not o.active:
         raise HQError(f"{o.id} has ended.")
-    address = f"{project}/{task or o.id}"
-    addr.validate(address)
+    address = member_address(project, o.id, name)
     if address in o.members:
-        raise HQError(f"{address} is already in {o.id}. Give a second {project} agent its own task "
-                      f"with --task (for example --task {o.id}.review).")
+        raise HQError(f"{address} is already in {o.id}. Give a second {project} agent a short name "
+                      f"with --name (for example --name review).")
+    check_free([address], [session], o.id, fold(events))
     core.append(_member_event(o.id, me.address, address, role, harness, session,
                               os.path.realpath(cwd) if cwd else None))
     if session:
@@ -205,7 +236,7 @@ def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | No
 def adopt(title: str, description: str, members: list[dict], max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
     """Record sessions that already exist as one orchestration. Nothing is launched.
 
-    members: [{"project", "session", "role", "harness", "cwd"}]; the one with role "lead" leads,
+    members: [{"project", "session", "role", "harness", "cwd", "name"}]; the one with role "lead" leads,
     else the first.
     """
     if not members:
@@ -213,18 +244,19 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
     me = addr.whoami()
     lead_index = next((i for i, m in enumerate(members) if m.get("role") == "lead"), 0)
     lead_project = members[lead_index]["project"]
-    # Validate before anything is written; the task defaults to the orchestration id.
-    tasks = [m.get("task") for m in members]
-    for m in members:
-        addr.validate(m["project"])
-    keys = [(m["project"], t) for m, t in zip(members, tasks)]
-    if len(set(keys)) != len(keys):
-        raise HQError("two members would share one address; give one its own task "
-                      "(project=SESSION:role:task).")
-    if tasks[lead_index]:
-        raise HQError("the lead's task is the orchestration id; drop the task from the lead.")
+    # Validate before anything is written. hq makes every address; a member gives at most a short name.
+    names = [m.get("name") for m in members]
+    if names[lead_index]:
+        raise HQError("the lead takes no name; its address is project/<orchestration id>.")
+    probe = [member_address(m["project"], "x", n) for m, n in zip(members, names)]
+    if len(set(probe)) != len(probe):
+        raise HQError("two members would share one address; give one a short name (project=SESSION:role:name).")
+    sessions = [m["session"] for m in members]
+    if len(set(sessions)) != len(sessions):
+        raise HQError("one session is listed twice; a session is one agent.")
+    check_free([], sessions)
     oid = _open(title, description, max_wait, me.address, lead_project, adopted=True)
-    addresses = [f"{m['project']}/{t or oid}" for m, t in zip(members, tasks)]
+    addresses = [member_address(m["project"], oid, n) for m, n in zip(members, names)]
     for i, (m, a) in enumerate(zip(members, addresses)):
         role = "lead" if i == lead_index else (m.get("role") or "member")
         core.append(_member_event(oid, me.address, a, role, m.get("harness") or "claude",
@@ -238,7 +270,7 @@ def create(title: str, description: str, lead_project: str, by: str,
     """An orchestration whose lead is not the caller (the cockpit starts one and launches its lead)."""
     addr.validate(lead_project)
     oid = _open(title, description, max_wait, by, lead_project)
-    lead = f"{lead_project}/{oid}"
+    lead = member_address(lead_project, oid)
     core.append(_member_event(oid, by, lead, "lead", None, None, None))
     return get(oid)
 
