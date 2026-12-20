@@ -11,6 +11,7 @@ website open in the browser could otherwise talk to this port.
                          start, close out, wake, open or close a shell
   WS   /ws               state, pushed every 2 seconds
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
+  WS   /ws/voice         voice: transcripts and the page's view in, dictation and commands out (hq/voice)
 
 The server speaks as Sam (HQ_ADDRESS=sam). The work itself lives in Claude Code and the hq log, so
 closing the page or stopping the server stops nothing; opening it again rebuilds everything.
@@ -81,6 +82,8 @@ class Desk:
         self.notes: list[dict] = []             # things that happened outside a request (a session brought over)
         self.lines: dict[str, tuple[float, list[str]]] = {}
         self.sessions: list[harness.Session] = []
+        self.last_state: dict | None = None         # the latest state built, for voice commands
+        self.voice = None                           # hq.voice Resolver, made on the first voice socket
         # The page's files as served by this server; a page holding older ones reloads itself.
         self.build = hashlib.sha1(b"".join(p.read_bytes() for p in sorted(STATIC.rglob("*")) if p.is_file())).hexdigest()[:12]
 
@@ -115,6 +118,7 @@ class Desk:
         data["notes"] = self.notes[-5:]
         data["human"] = addr.HUMAN
         data["build"] = self.build
+        self.last_state = data
         return data
 
     def check_bringing(self) -> None:
@@ -331,6 +335,10 @@ def make_app(desk: Desk) -> web.Application:
             term.last_viewed = time.monotonic()
         return ws
 
+    async def ws_voice(request):
+        from ..voice import socket as voice_socket       # voice's packages load only when a page uses it
+        return await voice_socket.handle(desk, request)
+
     app = web.Application(middlewares=[guard])
     app.router.add_get("/", index)
     app.router.add_get("/api/state", api_state)
@@ -338,6 +346,7 @@ def make_app(desk: Desk) -> web.Application:
     app.router.add_post("/api/act", api_act)
     app.router.add_get("/ws", ws_state)
     app.router.add_get("/ws/term", ws_term)
+    app.router.add_get("/ws/voice", ws_voice)
     app.router.add_static("/static/", STATIC)
     return app
 

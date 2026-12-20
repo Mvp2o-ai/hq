@@ -1,0 +1,119 @@
+"""WS /ws/voice: one per page. The page sends its view and transcript segments (from Chrome's speech recognizer
+for now); this side segments them and sends back what to do.
+
+  in:  {"type": "view", view, orch, focus, session, window, max}
+       {"type": "transcript", "text", "final": bool}
+       {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
+  out: {"type": "settings", settings}             on connect (keys only as set / not set)
+       {"type": "dictate", "text"} | {"type": "submit"} | {"type": "mode", ...} | {"type": "note", "text"}
+       {"type": "resolving", "said"}
+       {"type": "calls", "said", "commands", "confidence", "ms", "act"}
+           act true: run them now; false: show "Did you mean" with them, run on a click
+       {"type": "nomatch", "said", "notes"}
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+from aiohttp import WSMsgType, web
+
+from . import settings as settings_mod
+from .resolver import Resolver
+from .segmenter import Segmenter
+
+TICK = 0.1
+
+
+def resolver_for(desk) -> Resolver:
+    if getattr(desk, "voice", None) is None:
+        desk.voice = Resolver(settings_mod.load())
+    return desk.voice
+
+
+async def handle(desk, request: web.Request) -> web.WebSocketResponse:
+    ws = web.WebSocketResponse(heartbeat=30)
+    await ws.prepare(request)
+    s = settings_mod.load()
+    seg = Segmenter(s)
+    resolver = resolver_for(desk)
+    resolver.s = s
+    view: dict = {"view": "wall"}
+    last_scroll: dict | None = None
+    clock = time.monotonic
+
+    async def send(msg: dict) -> None:
+        if not ws.closed:
+            await ws.send_str(json.dumps(msg))
+
+    async def command(text: str) -> None:
+        nonlocal last_scroll
+        await send({"type": "resolving", "said": text})
+        data = getattr(desk, "last_state", None) or await asyncio.to_thread(desk.build_state)
+        try:
+            r = await asyncio.to_thread(resolver.resolve, text, data, dict(view))
+        except Exception as exc:                 # a model problem must not take the page's voice down
+            await send({"type": "nomatch", "said": text, "notes": [f"resolver failed: {exc}"]})
+            return
+        if not r["commands"]:
+            await send({"type": "nomatch", "said": text, "notes": r["notes"], "confidence": r["confidence"]})
+            return
+        scrolls = [a for n, a in r["commands"] if n == "view.scroll"]
+        if scrolls and r["act"]:
+            last_scroll = scrolls[-1]
+        await send({"type": "calls", **{k: r[k] for k in ("said", "commands", "notes", "confidence", "ms", "act", "reasoning")}})
+
+    async def followup(which: str) -> None:
+        nonlocal last_scroll
+        if last_scroll is None:
+            return
+        args = dict(last_scroll)
+        if which == "more":
+            if args["direction"] not in ("up", "down"):
+                await send({"type": "note", "text": "“A little more” follows only an up or down scroll."})
+                return
+            args = {"direction": args["direction"], "amount": "lines", "count": 5}
+        await send({"type": "calls", "said": which, "commands": [["view.scroll", args]], "notes": [],
+                    "confidence": None, "ms": 0, "act": True, "followup": True})
+
+    async def apply(actions: list[dict]) -> None:
+        for a in actions:
+            if a["type"] == "command":
+                asyncio.create_task(command(a["text"]))
+            elif a["type"] == "followup":
+                await followup(a["which"])
+            else:
+                await send(a)
+
+    async def ticker() -> None:
+        while not ws.closed:
+            await apply(seg.tick(clock()))
+            await asyncio.sleep(TICK)
+
+    await send({"type": "settings", "settings": settings_mod.public(s)})
+    task = asyncio.create_task(ticker())
+    try:
+        async for msg in ws:
+            if msg.type != WSMsgType.TEXT:
+                continue
+            try:
+                d = json.loads(msg.data)
+            except ValueError:
+                continue
+            kind = d.get("type")
+            if kind == "view":
+                view = {k: d.get(k) for k in ("view", "orch", "focus", "session", "window", "max")}
+            elif kind == "transcript":
+                text = str(d.get("text") or "")
+                await apply(seg.final(text, clock()) if d.get("final") else seg.interim(text, clock()))
+            elif kind == "ran":
+                if d.get("name") == "view.scroll":
+                    seg.scrolled(clock())
+                    if d.get("args"):
+                        last_scroll = d["args"]
+                else:
+                    seg.cancel_followups()
+    finally:
+        task.cancel()
+    return ws

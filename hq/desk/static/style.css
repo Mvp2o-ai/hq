@@ -157,3 +157,17 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 [data-state=unknown]>.dot{background:transparent;border:2px dashed var(--quiet)}
 .log{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--panel);border-top:1px solid var(--line);font:12px/1.5 var(--mono);color:var(--muted);padding-block:6px calc(6px + env(safe-area-inset-bottom,0px));overflow-wrap:anywhere}
 .log b{color:var(--text);font-weight:400}
+
+/* voice strip: under the top bar while the mic is on */
+.mic[aria-pressed=true]{background:var(--good);color:var(--ground);border-color:var(--good);font-weight:600}
+.voice{position:sticky;top:calc(env(safe-area-inset-top,0px) + 53px);z-index:4;background:var(--panel);border-bottom:1px solid var(--line)}
+.vrow{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding-block:7px;font-size:13px}
+.vchip{border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--muted)}
+.vchip.cmd{border-color:var(--warn);color:var(--warn);font-weight:600}
+.vw{color:var(--text)}
+.vi{color:var(--quiet);font-style:italic}
+.voffer,.vheld{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--warn);border-radius:6px;padding:2px 8px}
+.vheld{border-color:var(--line)}
+.voffer button,.vheld button{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:1px 8px;cursor:pointer}
+.vstatus{color:var(--muted);overflow-wrap:anywhere}
+.vprov{font:11px var(--mono);color:var(--quiet)}

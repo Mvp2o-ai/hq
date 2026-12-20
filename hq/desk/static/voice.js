@@ -1,0 +1,149 @@
+"use strict";
+// Cockpit CLI voice, the page's half. The mic and Chrome's speech recognizer run here; /ws/voice segments
+// what was said and answers with dictation for the focused window or commands from Needle, which run through
+// the same run() as clicks. Loaded after app.js (uses S, T, send, run, render, toast, COMMANDS).
+
+const V={on:false,ws:null,rec:null,settings:null,mode:"dictate",words:"",interim:"",held:"",said:"",status:"",
+  offer:null,typed:{},lastView:""};
+
+const liveTerm=()=>!!(T.term&&T.ws&&T.ws.readyState===1&&S.view!=="wall"&&T.wid);
+const isShell=()=>!!T.wid&&!T.wid.startsWith("claude:");
+const where=()=>{if(!liveTerm())return"";if(isShell())return"shell";
+  const o=S.view==="orch"&&byId(S.orch),m=o&&o.members.find(x=>x.address===S.focus);return m?label(o,m)+" · "+o.id:"this session"};
+
+function voiceSend(m){if(V.ws&&V.ws.readyState===1)V.ws.send(JSON.stringify(m))}
+function voiceView(){                       // called from render(): Needle resolves against what is on screen
+  const v=JSON.stringify({view:S.view,orch:S.orch,focus:S.focus,session:S.session,window:S.window,max:S.max});
+  if(v!==V.lastView){V.lastView=v;voiceSend({type:"view",...JSON.parse(v)})}
+}
+
+function typeInto(text){                    // plain keys, never bracketed paste (Claude folds pastes into a chip)
+  const sp=V.typed[T.wid]?" ":"";
+  send({t:"in",d:sp+text});V.typed[T.wid]=true;
+}
+
+function onVoice(m){
+  if(m.type==="settings"){V.settings=m.settings}
+  else if(m.type==="dictate"){
+    if(liveTerm())typeInto(m.text);
+    else V.held=(V.held?V.held+" ":"")+m.text;          // the wall: words wait in the strip for Sam
+    V.status="";
+  }
+  else if(m.type==="submit")COMMANDS["prompt.submit"].run({});
+  else if(m.type==="mode"){V.mode=m.mode;V.words=m.words;V.interim=m.interim||""}
+  else if(m.type==="note")V.status=m.text;
+  else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=""}
+  else if(m.type==="nomatch"){V.mode="dictate";V.offer=null;V.status=`No cockpit command matched: “${m.said}”`+(m.notes&&m.notes.length?" · "+m.notes.join("; "):"")}
+  else if(m.type==="calls"){
+    V.mode="dictate";
+    if(m.act)runVoice(m.commands,m.said,m.confidence,m.ms);
+    else{V.offer=m;V.status=""}
+  }
+  strip();
+}
+
+async function runVoice(cmds,said,conf,ms){
+  V.offer=null;
+  for(const [name,args] of cmds){
+    await run(name,args,"voice");
+    voiceSend({type:"ran",name,args});
+  }
+  V.status=`Ran: ${cmds.map(([n,a])=>n+(Object.keys(a).length?" "+Object.values(a).join(" "):"")).join(" · ")}`+
+    (said?` ← “${said}”`:"")+(conf!=null?` · ${Math.round(conf*100)}%`:"")+(ms?` · ${ms} ms`:"");
+  strip();
+}
+
+function strip(){
+  const el=$("#voice");if(!el)return;
+  el.hidden=!V.on;
+  const btn=$("#mic");if(btn){btn.textContent=V.on?"Mic on":"Mic off";btn.setAttribute("aria-pressed",String(V.on))}
+  if(!V.on)return;
+  const chip=V.mode==="command"?`<span class="vchip cmd">Cockpit…</span>`
+    :V.mode==="resolving"?`<span class="vchip cmd">Resolving “${esc(V.said)}”</span>`
+    :`<span class="vchip">${where()?"Dictating → "+esc(where()):"Listening · words wait here"}</span>`;
+  const words=V.mode==="command"?`<span class="vw">${esc(V.words)}</span> <span class="vi">${esc(V.interim)}</span>`:`<span class="vi">${esc(V.interim)}</span>`;
+  const offer=V.offer?`<span class="voffer">Did you mean: ${esc(V.offer.commands.map(([n,a])=>n+" "+Object.values(a).join(" ")).join(" · "))}`+
+    `${V.offer.confidence!=null?" ("+Math.round(V.offer.confidence*100)+"%)":""} <button data-cmd="voice.accept">Run</button> <button data-cmd="voice.dismiss">No</button></span>`:"";
+  const held=V.held?`<span class="vheld">Held: “${esc(V.held)}” <button data-cmd="prompt.paste">Type it here</button> <button data-cmd="voice.drop">Drop</button></span>`:"";
+  el.innerHTML=`<div class="wrap vrow">${chip}${words}${offer}${held}<span class="spacer"></span><span class="vstatus">${esc(V.status)}</span><span class="vprov">Chrome speech</span></div>`;
+}
+
+// ----- Chrome's speech recognizer ---------------------------------------------------------------
+
+function startRec(){
+  const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!R){toast("This browser has no speech recognizer. Use Chrome.",true);return false}
+  const rec=new R();rec.continuous=true;rec.interimResults=true;rec.lang="en-US";
+  rec.onresult=e=>{
+    let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i];
+      if(r.isFinal)voiceSend({type:"transcript",text:r[0].transcript,final:true});
+      else interim+=r[0].transcript;
+    }
+    V.interim=interim;
+    if(interim)voiceSend({type:"transcript",text:interim,final:false});
+    strip();
+  };
+  rec.onerror=e=>{if(e.error==="not-allowed"){toast("Chrome blocked the mic for this page.",true);micOff()}};
+  rec.onend=()=>{if(V.on&&V.rec===rec)try{rec.start()}catch(_){}};   // Chrome stops after a while; keep it going
+  rec.start();V.rec=rec;return true;
+}
+
+function micOn(){
+  if(V.on)return;
+  const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws/voice");
+  V.ws=ws;V.lastView="";
+  ws.onopen=()=>voiceView();
+  ws.onmessage=e=>onVoice(JSON.parse(e.data));
+  ws.onclose=()=>{if(V.ws===ws&&V.on){V.status="Voice server disconnected; reconnecting…";strip();V.on=false;setTimeout(micOn,1500)}};
+  V.on=true;
+  if(!startRec()){V.on=false;ws.close()}
+  strip();
+}
+function micOff(){
+  V.on=false;
+  if(V.rec){const r=V.rec;V.rec=null;try{r.stop()}catch(_){}}
+  if(V.ws){const w=V.ws;V.ws=null;w.close()}
+  V.mode="dictate";V.interim="";V.offer=null;strip();
+}
+
+// ----- Commands voice adds (they also work from clicks, keys and the palette) --------------------------
+
+function scrollTerm(a){
+  const n=a.count||1,t=T.term;
+  if(t.buffer.active.type==="alternate"){            // a full-screen program has no scrollback: send its keys
+    const key=a.direction==="up"||a.direction==="top"?"\x1b[5~":"\x1b[6~";
+    send({t:"in",d:key.repeat(a.direction==="top"||a.direction==="bottom"?20:n)});return;
+  }
+  if(a.direction==="top")t.scrollToTop();
+  else if(a.direction==="bottom")t.scrollToBottom();
+  else{const k=a.direction==="up"?-n:n;a.amount==="lines"?t.scrollLines(k):t.scrollPages(k)}
+}
+function scrollPage(a){
+  const n=a.count||1,step=a.amount==="lines"?40:Math.round(innerHeight*.85);
+  if(a.direction==="top")scrollTo({top:0,behavior:"smooth"});
+  else if(a.direction==="bottom")scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
+  else scrollBy({top:(a.direction==="up"?-1:1)*n*step,behavior:"smooth"});
+}
+
+Object.assign(COMMANDS,{
+ "mic.on":{title:"Turn the mic on",run(){micOn()}},
+ "mic.off":{title:"Turn the mic off",run(){micOff()}},
+ "mic.toggle":{title:"Turn the mic on or off",run(){V.on?micOff():micOn()}},
+ "view.scroll":{title:"Scroll the focused terminal, or the page",args:["direction","amount","count"],run(a){
+   if(!["up","down","top","bottom"].includes(a.direction))return"no direction";
+   liveTerm()?scrollTerm(a):scrollPage(a)}},
+ "prompt.submit":{title:"Submit the focused window's prompt (Enter)",run(){
+   if(!liveTerm()){V.status="No window to submit to.";strip();return"no window"}
+   if(isShell()){V.status="Speech never runs a shell command: press Enter yourself.";strip();return"not in a shell"}
+   send({t:"in",d:"\r"});V.typed[T.wid]=false}},
+ "prompt.clear":{title:"Clear the focused window's prompt (Ctrl+U)",run(){
+   if(!liveTerm())return"no window";send({t:"in",d:"\x15"});V.typed[T.wid]=false}},
+ "prompt.paste":{title:"Type the words held in the strip into the focused window",run(){
+   if(!V.held)return"nothing held";if(!liveTerm())return"no window";typeInto(V.held);V.held="";strip()}},
+ "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms)}},
+ "voice.dismiss":{title:"Dismiss what voice offered",run(){V.offer=null;V.status="Dismissed.";strip()}},
+ "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
+});
+window.hq.voice=V;

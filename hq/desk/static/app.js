@@ -272,7 +272,8 @@ function render(){
   }
   placeTerm(v.wid,v.theme||NEUTRAL,!!v.big);
   topbar();overlay();
-  $("#log").innerHTML="Command log (what voice will call): <b>"+esc(LOG[0]||"nothing yet. Click anything.")+"</b>";
+  if(typeof voiceView==="function"){voiceView();strip()}
+  $("#log").innerHTML="Command log (🎙 = by voice): <b>"+esc(LOG[0]||"nothing yet. Click anything.")+"</b>";
 }
 
 function topbar(){
@@ -323,17 +324,16 @@ const COMMANDS={
    if(a.on)toast("Approve lid mode with your fingerprint on the Mac…");
    const r=await act("lid.set",{on:!!a.on});if(r)toast(a.on?"Lid mode on: the lid can close while agents hold the Mac awake.":"Lid mode off.")}},
  "awake.sleep":{title:"Let the Mac sleep (drop every hold and timed wake)",async run(){const r=await act("awake.sleep",{});if(r)toast(r.released.length?"Released: "+r.released.join(", "):"Nothing was holding the Mac awake.")}},
- "mic.on":{title:"Turn the mic on",run(){return"later: speech goes to Needle, which calls these same commands"}},
  "palette.open":{title:"Open the command list",run(){S.pal=true;S.dlg=false}},
  "overlay.close":{title:"Close",run(){S.pal=false;S.dlg=false}},
 };
-window.hq={commands:COMMANDS,run,state:()=>S.data};      // for WebMCP and voice later
+window.hq={commands:COMMANDS,run,state:()=>S.data};      // for WebMCP; voice.js adds the mic commands
 
-async function run(name,a={}){
+async function run(name,a={},via){
   const c=COMMANDS[name];if(!c)return;
   let res;
   try{res=await c.run(a)}catch(e){res="failed: "+e.message}
-  if(!/^(palette|overlay)\./.test(name))LOG.unshift(name+" "+JSON.stringify(a)+" → "+(res||"ok"));
+  if(!/^(palette|overlay)\./.test(name))LOG.unshift((via==="voice"?"🎙 ":"")+name+" "+JSON.stringify(a)+" → "+(res||"ok"));
   render();
   if(name==="palette.open")$("#pal-input")?.focus();
   if(name==="orch.new")$("#new-title")?.focus();
@@ -348,7 +348,7 @@ function entries(){
   if(S.view!=="wall")e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}]);
   looseSessions().filter(s=>s.kind==="background").forEach(s=>e.push(["Open session "+(s.name||s.session.slice(0,8)),"session.open",{session:s.session}]));
   D().projects.filter(p=>p.path).forEach(p=>e.push(["Open a shell in "+p.repo,"shell.open",{cwd:p.path}]));
-  e.push([D().awake.lid_mode?"Turn lid mode off":"Turn lid mode on","lid.set",{on:!D().awake.lid_mode}],["Let the Mac sleep","awake.sleep",{}],["Turn the mic on","mic.on",{}]);
+  e.push([D().awake.lid_mode?"Turn lid mode off":"Turn lid mode on","lid.set",{on:!D().awake.lid_mode}],["Let the Mac sleep","awake.sleep",{}],[window.hq.voice&&window.hq.voice.on?"Turn the mic off":"Turn the mic on","mic.toggle",{}]);
   return e;
 }
 const palList=q=>entries().filter(([l,c])=>(l+" "+c).toLowerCase().includes(q.toLowerCase())).map(([l,c,a])=>`<button data-cmd="${c}" data-args="${A(a)}" data-close="1"><span>${esc(l)}</span><code>${c} ${esc(JSON.stringify(a))}</code></button>`).join("")||`<p class="desc">No command matches.</p>`;

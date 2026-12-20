@@ -1,0 +1,289 @@
+"""Voice tests: the segmenter's phrase and timing rules, the screen Needle sees (it must match what the model was
+trained on), the fixed table from its calls to desk commands, and the /ws/voice socket. The resolver test runs the
+real model when ~/.hq/voice/models has it; the rest need only the standard library (and aiohttp for the socket).
+
+    .venv/bin/python -m unittest tests.test_voice
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from hq.voice import settings  # noqa: E402
+from hq.voice.cockpit import Screen, color_name  # noqa: E402
+from hq.voice.segmenter import Segmenter  # noqa: E402
+
+S = settings.DEFAULTS
+
+
+def types(actions):
+    return [(a["type"], a.get("text") or a.get("which") or "") for a in actions if a["type"] not in ("mode",)]
+
+
+class SegmenterTest(unittest.TestCase):
+    def setUp(self):
+        self.g = Segmenter(json.loads(json.dumps(S)))
+
+    def test_plain_speech_is_dictated(self):
+        self.assertEqual(types(self.g.final("Fix the login redirect", 1)), [("dictate", "Fix the login redirect")])
+
+    def test_pauses_never_submit(self):
+        self.g.final("think about this", 1)
+        self.assertEqual(types(self.g.tick(400)), [])
+
+    def test_trigger_starts_a_command_that_fires_after_the_pause(self):
+        self.assertEqual(types(self.g.final("Cockpit command, open billing tiers", 1)), [])
+        self.assertEqual(types(self.g.tick(3.9)), [])
+        self.assertEqual(types(self.g.tick(4.0)), [("command", "open billing tiers")])
+        self.assertEqual(self.g.mode, "dictate")
+
+    def test_interim_words_keep_a_command_open(self):
+        self.g.final("cockpit command open", 1)
+        self.g.interim("billing", 3.5)
+        self.assertEqual(types(self.g.tick(5)), [])
+        self.g.final("billing tiers", 5.5)
+        self.assertEqual(types(self.g.tick(8.5)), [("command", "open billing tiers")])
+
+    def test_trigger_mid_sentence_is_dictated(self):
+        self.assertEqual(types(self.g.final("the cockpit command list should be shorter", 1)),
+                         [("dictate", "the cockpit command list should be shorter")])
+
+    def test_trigger_split_across_segments(self):
+        self.assertEqual(types(self.g.final("okay cockpit", 1)), [("dictate", "okay")])
+        self.assertEqual(types(self.g.final("command maximize", 1.5)), [])
+        self.assertEqual(types(self.g.tick(5)), [("command", "maximize")])
+
+    def test_a_held_trigger_word_is_dictated_when_nothing_completes_it(self):
+        self.g.final("ship the cockpit", 1)
+        self.assertEqual(types(self.g.tick(2.1)), [("dictate", "cockpit")])
+
+    def test_trigger_with_nothing_after_it_lapses(self):
+        self.g.final("cockpit command", 1)
+        self.assertEqual(types(self.g.tick(10.9)), [])
+        out = types(self.g.tick(11))
+        self.assertEqual(out[0][0], "note")
+        self.assertEqual(self.g.mode, "dictate")
+
+    def test_submit_now_at_the_end_submits_after_the_wait(self):
+        self.assertEqual(types(self.g.final("ship it. Submit now.", 1)), [])
+        self.assertEqual(types(self.g.tick(1.69)), [])
+        self.assertEqual(types(self.g.tick(1.7)), [("dictate", "ship it."), ("submit", "")])
+
+    def test_submit_now_alone_just_submits(self):
+        self.g.final("submit now", 1)
+        self.assertEqual(types(self.g.tick(2)), [("submit", "")])
+
+    def test_submit_now_followed_by_words_is_dictated(self):
+        self.g.final("make submit now", 1)
+        self.assertEqual(types(self.g.interim("send", 1.3)), [("dictate", "make submit now")])
+        self.assertEqual(types(self.g.tick(3)), [])
+
+    def test_submit_now_mid_sentence_is_dictated(self):
+        self.assertEqual(types(self.g.final("make submit now send Enter", 1)), [("dictate", "make submit now send Enter")])
+
+    def test_submit_now_fires_a_command_at_once(self):
+        self.g.final("cockpit command scroll down", 1)
+        self.assertEqual(types(self.g.final("submit now", 1.5)), [("command", "scroll down")])
+
+    def test_control_characters_never_reach_the_window(self):
+        self.assertEqual(types(self.g.final("rm -rf\r\nhello\x1b[2J", 1)), [("dictate", "rm -rf hello [2J")])
+
+    def test_followups_repeat_a_scroll_inside_the_window(self):
+        self.g.scrolled(10)
+        self.assertEqual(types(self.g.final("again", 12)), [("followup", "again")])
+        self.assertEqual(types(self.g.final("A little more.", 14)), [("followup", "more")])
+
+    def test_followups_are_words_after_the_window_or_another_command(self):
+        self.g.scrolled(10)
+        self.assertEqual(types(self.g.final("again", 15.5)), [("dictate", "again")])
+        self.g.scrolled(20)
+        self.g.cancel_followups()
+        self.assertEqual(types(self.g.final("again", 21)), [("dictate", "again")])
+        self.g.scrolled(30)
+        self.assertEqual(types(self.g.final("do it again", 31)), [("dictate", "do it again")])
+
+    def test_phrase_changes_apply_at_once(self):
+        s = json.loads(json.dumps(S))
+        s["trigger"], s["submit"] = ["hey deck"], "send it"
+        self.g.configure(s)
+        self.g.final("hey deck maximize", 1)
+        self.assertEqual(types(self.g.tick(4)), [("command", "maximize")])
+        self.g.final("all done send it", 5)
+        self.assertEqual(types(self.g.tick(6)), [("dictate", "all done"), ("submit", "")])
+
+
+HEX = {"green": "#1d6b34", "red": "#8a1f1f", "teal": "#13606b", "purple": "#5b2a86", "pink": "#8a2a63",
+       "yellow": "#7a6a12", "blue": "#1f3f8a", "grey": "#333333"}
+
+
+def m(project, oid, task=None):
+    return {"address": f"{project}/{task or oid}", "project": project}
+
+
+# The cockpit Needle's eval was scored on, as the desk would show it.
+DATA = {
+    "human": "sam",
+    "colors": {p: {"bg": HEX[c]} for p, c in [("Hub", "green"), ("Studio", "red"), ("Mobile", "teal"),
+               ("API Server", "purple"), ("Studio editor", "pink"), ("Studio site", "yellow"),
+               ("hq", "grey"), ("Atlas", "yellow"), ("Replay", "blue")]},
+    "orchestrations": [
+        {"id": "anb", "title": "Add New button", "members": [m("Hub", "anb"), m("Studio", "anb"), m("Mobile", "anb")],
+         "asks": [{"id": 7, "from": "Mobile/anb", "to": "sam", "orch": "anb", "question": "Ship the build to TestFlight now?",
+                   "choices": ["yes", "no"]}]},
+        {"id": "nbt", "title": "New billing tiers", "members": [m("API Server", "nbt"), m("Hub", "nbt")], "asks": []},
+        {"id": "bc", "title": "Button colors", "members": [m("Studio editor", "bc"), m("Studio site", "bc")], "asks": []},
+    ],
+    "sessions": [{"session": "s1aaaa", "name": "route weather", "project": "hq"},
+                 {"session": "s2bbbb", "name": "browser tabs", "project": "Atlas"},
+                 {"session": "s3cccc", "name": "replay game builder", "project": "Replay"},
+                 {"session": "s4dddd", "name": "voice spike", "project": "hq"}],
+}
+VIEW = {"view": "orch", "orch": "anb", "focus": "Hub/anb"}
+TRAINED_FACTS = ("view: orchestration Add New button; focused window: Hub; orchestration Add New button: on screen; "
+                 "agents: Hub (green), Studio (red), Mobile (teal); orchestration New billing tiers: not on screen; "
+                 "agents: API Server (purple), Hub (green); orchestration Button colors: not on screen; agents: Studio "
+                 "editor (pink), Studio site (yellow); sessions: route weather (grey), browser tabs (yellow), replay game "
+                 "builder (blue), voice spike (grey); open question: Mobile asks Ship the build to TestFlight now?")
+
+
+class ScreenTest(unittest.TestCase):
+    def setUp(self):
+        self.sc = Screen(DATA, VIEW)
+
+    def run_(self, *calls):
+        return self.sc.commands([{"name": n, "arguments": a} for n, a in calls])
+
+    def test_colors_have_spoken_names(self):
+        for name, hx in HEX.items():
+            self.assertEqual(color_name(hx), name)
+
+    def test_the_screen_matches_what_the_model_was_trained_on(self):
+        self.assertEqual(self.sc.facts(), TRAINED_FACTS)
+        names = [t["name"] for t in self.sc.tools()]
+        self.assertEqual(names, ["go_to", "window", "scroll", "control", "answer"])
+        go = self.sc.tools()[0]["parameters"]["properties"]
+        self.assertEqual(go["place"]["enum"], ["Add New button", "New billing tiers", "Button colors", "route weather",
+                                               "browser tabs", "replay game builder", "voice spike", "the wall", "next thing that needs me"])
+        self.assertEqual(go["color"]["enum"], ["green", "red", "teal"])
+
+    def test_places_agents_and_colors_become_desk_commands(self):
+        self.assertEqual(self.run_(("go_to", {"place": "New billing tiers"}))[0], [["orch.open", {"orch": "nbt"}]])
+        self.assertEqual(self.run_(("go_to", {"agent": "API Server", "place": "New billing tiers"}))[0],
+                         [["window.focus", {"orch": "nbt", "member": "API Server/nbt"}]])
+        self.assertEqual(self.run_(("go_to", {"agent": "Hub"}))[0],           # on screen wins
+                         [["window.focus", {"orch": "anb", "member": "Hub/anb"}]])
+        self.assertEqual(self.run_(("go_to", {"color": "teal"}))[0], [["window.focus", {"orch": "anb", "member": "Mobile/anb"}]])
+        self.assertEqual(self.run_(("go_to", {"place": "voice spike"}))[0], [["session.open", {"session": "s4dddd"}]])
+        self.assertEqual(self.run_(("go_to", {"place": "the wall"}), ("window", {"action": "maximize"}))[0],
+                         [["dashboard.show", {}], ["window.maximize", {}]])
+
+    def test_controls_scroll_and_answers(self):
+        self.assertEqual(self.run_(("control", {"action": "wake"}))[0], [["orch.wake", {"orch": "anb"}]])
+        self.assertEqual(self.run_(("control", {"action": "wake", "orchestration": "Button colors"}))[0], [["orch.wake", {"orch": "bc"}]])
+        self.assertEqual(self.run_(("control", {"action": "lid mode off"}))[0], [["lid.set", {"on": False}]])
+        self.assertEqual(self.run_(("scroll", {"direction": "down", "count": 3}))[0],
+                         [["view.scroll", {"direction": "down", "amount": "pages", "count": 3}]])
+        self.assertEqual(self.run_(("answer", {"answer": "yes"}))[0], [["ask.answer", {"ask": 7, "text": "yes"}]])
+
+    def test_a_name_not_on_screen_runs_nothing(self):
+        cmds, notes = self.run_(("go_to", {"place": "Deploy pipeline"}))
+        self.assertEqual(cmds, [])
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(self.sc.commands([]), ([], []))
+
+    def test_voice_shows_named_sessions_only_and_spoken_names(self):
+        data = json.loads(json.dumps(DATA))
+        data["orchestrations"][1]["members"].append(m("api-server", "nbt"))
+        data["sessions"] += [{"session": f"x{i}", "name": f"hub-{i:02x}", "project": "hub"} for i in range(20)]
+        data["sessions"] += [{"session": f"y{i}", "name": f"named {i}", "project": "hq", "state": "idle"} for i in range(5)]
+        data["sessions"].append({"session": "zz", "name": "Bad links in threads", "project": "hq", "state": "blocked"})
+        sc = Screen(data, VIEW)
+        self.assertNotIn("hub-01", sc.sessions)
+        self.assertEqual(len(sc.sessions), 6)
+        self.assertEqual(next(iter(sc.sessions)), "Bad links in threads")          # needs Sam: never cut
+        self.assertEqual(sc.left_out, 4)
+        self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"agent": "api gateway ai"}}])[0],
+                         [["window.focus", {"orch": "nbt", "member": "api-server/nbt"}]])
+
+    def test_on_the_wall_a_color_means_a_session(self):
+        sc = Screen(DATA, {"view": "wall"})
+        self.assertIn("view: the wall", sc.facts())
+        self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"color": "blue"}}])[0], [["session.open", {"session": "s3cccc"}]])
+        self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"color": "grey"}}])[0], [])   # two grey: ambiguous
+
+
+class ThresholdTest(unittest.TestCase):
+    def test_commands_with_effects_need_more_confidence_than_moving_around(self):
+        from hq.voice.resolver import needed
+        self.assertEqual(needed([["orch.open", {}], ["window.maximize", {}]], S), 0.7)
+        self.assertEqual(needed([["orch.open", {}], ["prompt.submit", {}]], S), 0.9)
+        for name in ("ask.answer", "orch.wake", "prompt.clear", "lid.set", "awake.sleep"):
+            self.assertEqual(needed([[name, {}]], S), 0.9)
+
+
+MODEL = settings.model_path(settings.load())
+
+
+@unittest.skipUnless(MODEL.exists(), f"no voice model at {MODEL}")
+class ResolverTest(unittest.TestCase):
+    def test_the_model_resolves_spoken_commands_on_the_desk(self):
+        from hq.voice.resolver import Resolver
+        os.environ["HQ_HOME"] = str(Path(__file__).resolve().parent / ".voice-home")
+        Path(os.environ["HQ_HOME"]).mkdir(exist_ok=True)
+        try:
+            r = Resolver({**settings.load(), "model": str(MODEL)})
+            cases = [("go to the green window", [["window.focus", {"orch": "anb", "member": "Hub/anb"}]]),
+                     ("show the API Server agent in new billing tiers", [["window.focus", {"orch": "nbt", "member": "API Server/nbt"}]]),
+                     ("scroll up two pages", [["view.scroll", {"direction": "up", "amount": "pages", "count": 2}]]),
+                     ("back to the wall", [["dashboard.show", {}]]),
+                     ("delete the button colors orchestration", [])]
+            for said, want in cases:
+                got = r.resolve(said, DATA, VIEW)
+                self.assertEqual(got["commands"], want, said)
+            self.assertLess(got["ms"], 2000)
+        finally:
+            import shutil
+            shutil.rmtree(os.environ.pop("HQ_HOME"), ignore_errors=True)
+
+
+import test_desk  # noqa: E402  (as a module, so its own tests don't run twice from here)
+
+
+@unittest.skipIf(test_desk.server is None, "the desk's packages are not installed (.venv)")
+class VoiceSocketTest(test_desk.DeskTest):
+    PORT = 4798
+
+    def test_dictation_and_submit_over_the_socket(self):
+        self.keyed()
+
+        async def talk():
+            ws = await self.client.ws_connect("/ws/voice", headers={"Origin": self.origin})
+            first = json.loads((await ws.receive()).data)
+            self.assertEqual(first["type"], "settings")
+            self.assertIs(first["settings"]["deepgram"]["key"], False)
+            await ws.send_str(json.dumps({"type": "transcript", "text": "hello there submit now", "final": True}))
+            got = []
+            while len(got) < 2:
+                got.append(json.loads((await asyncio.wait_for(ws.receive(), 3)).data))
+            await ws.close()
+            return got
+
+        got = self.run_(talk())
+        self.assertEqual(got, [{"type": "dictate", "text": "hello there"}, {"type": "submit"}])
+
+    def test_the_voice_socket_needs_the_key(self):
+        async def try_it():
+            r = await self.client.get("/ws/voice")
+            return r.status
+        self.assertEqual(self.run_(try_it()), 401)
+
+
+if __name__ == "__main__":
+    unittest.main()
