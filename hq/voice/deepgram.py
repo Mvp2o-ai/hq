@@ -26,10 +26,20 @@ def keyterms(s: dict, data: dict | None) -> list[str]:
     return list(dict.fromkeys(t for t in terms if t))[:50]
 
 
+def lag_ms(alt: dict, fed_bytes: int) -> int | None:
+    """How far a final trails the mic: audio sent so far minus where its last word ends (both from stream start)."""
+    words = alt.get("words") or []
+    if not words or "end" not in words[-1]:
+        return None
+    return max(0, round((fed_bytes / 32000 - float(words[-1]["end"])) * 1000))
+
+
 class Deepgram:
     def __init__(self, key: str, model: str, terms: list[str],
-                 on_text: Callable[[str, bool], Awaitable[None]]):
-        self.key, self.model, self.terms, self.on_text = key, model or "nova-3", terms, on_text
+                 on_text: Callable[[str, bool], Awaitable[None]],
+                 on_lag: Callable[[int], Awaitable[None]] | None = None):
+        self.key, self.model, self.terms, self.on_text, self.on_lag = key, model or "nova-3", terms, on_text, on_lag
+        self.fed = 0                                 # bytes of audio sent: 32,000 a second (16 kHz PCM16)
         self.http: aiohttp.ClientSession | None = None
         self.ws: aiohttp.ClientWebSocketResponse | None = None
         self.tasks: list[asyncio.Task] = []
@@ -47,6 +57,7 @@ class Deepgram:
     async def feed(self, pcm: bytes) -> None:
         if self.ws is not None and not self.ws.closed:
             await self.ws.send_bytes(pcm)
+            self.fed += len(pcm)
 
     async def _read(self) -> None:
         assert self.ws is not None
@@ -60,6 +71,10 @@ class Deepgram:
             text = alts[0].get("transcript") or ""
             if text:
                 await self.on_text(text, bool(d.get("is_final")))
+            if d.get("is_final") and self.on_lag is not None:
+                ms = lag_ms(alts[0], self.fed)
+                if ms is not None:
+                    await self.on_lag(ms)
         if self.ws.close_code not in (None, 1000):
             self.error = f"Deepgram closed the stream ({self.ws.close_code})"
 

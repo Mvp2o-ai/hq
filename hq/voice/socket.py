@@ -5,7 +5,10 @@ for now); this side segments them and sends back what to do.
        {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
        {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
-  out: {"type": "settings", settings}             on connect (keys only as set / not set)
+       {"type": "settings.set", "settings": {...}}  changes from the popover; saved, applied to the next segment
+  out: {"type": "settings", settings}             on connect and after a change (keys only as set / not set)
+       {"type": "settings.error", "text"}         a change was refused; nothing was saved
+       {"type": "lag", "ms"}                      Deepgram: the last word's end to its final text
        {"type": "dictate", "text"} | {"type": "submit"} | {"type": "mode", ...} | {"type": "note", "text"}
        {"type": "resolving", "said"}
        {"type": "calls", "said", "commands", "confidence", "ms", "act"}
@@ -99,12 +102,36 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
         if not final:
             await send({"type": "interim", "text": text})
 
+    async def restart_deepgram() -> None:
+        nonlocal dg
+        if dg is not None:
+            old, dg = dg, None                   # the next audio frame starts one with the new settings
+            await old.stop()
+
+    async def set_settings(patch) -> None:
+        nonlocal s
+        try:
+            new = settings_mod.update(s, patch if isinstance(patch, dict) else {})
+        except ValueError as exc:
+            await send({"type": "settings.error", "text": str(exc)})
+            return
+        speech = lambda x: (x["provider"], x["deepgram"], x["trigger"][:1], x["submit"], list(x["followups"]))
+        restart = speech(new) != speech(s)
+        settings_mod.save(new)
+        s = new
+        seg.configure(s)
+        resolver.s = s
+        if restart:
+            await restart_deepgram()
+        await send({"type": "settings", "settings": settings_mod.public(s)})
+
     async def audio(pcm: bytes) -> None:
         nonlocal dg
         if dg is None:
             if s["provider"] != "deepgram" or not s["deepgram"].get("key"):
                 return
-            dg = Deepgram(s["deepgram"]["key"], s["deepgram"].get("model"), keyterms(s, getattr(desk, "last_state", None)), heard)
+            dg = Deepgram(s["deepgram"]["key"], s["deepgram"].get("model"), keyterms(s, getattr(desk, "last_state", None)), heard,
+                          lambda ms: send({"type": "lag", "ms": ms}))
             try:
                 await dg.start()
             except Exception as exc:
@@ -131,6 +158,8 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
             elif kind == "transcript":
                 text = str(d.get("text") or "")
                 await apply(seg.final(text, clock()) if d.get("final") else seg.interim(text, clock()))
+            elif kind == "settings.set":
+                await set_settings(d.get("settings"))
             elif kind == "ran":
                 if d.get("name") == "view.scroll":
                     seg.scrolled(clock())

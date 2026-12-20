@@ -6,7 +6,7 @@
 // claudeBox).
 
 const V={on:false,ws:null,rec:null,audio:null,settings:null,mode:"dictate",words:"",interim:"",held:"",said:"",status:"",
-  offer:null,typed:{},lastView:""};
+  offer:null,typed:{},lastView:"",pop:false,popErr:"",lag:null,ringKey:"",ringAt:0,actx:null};
 
 const liveTerm=()=>!!(T.term&&T.ws&&T.ws.readyState===1&&S.view!=="wall"&&T.wid);
 const isShell=()=>!!T.wid&&!T.wid.startsWith("claude:");
@@ -37,7 +37,15 @@ function typeInto(text,box){                // plain keys, never bracketed paste
 }
 
 function onVoice(m){
-  if(m.type==="settings"){V.settings=m.settings;if(V.on&&!V.rec&&!V.audio)startCapture()}
+  if(m.type==="settings"){
+    const was=V.settings&&JSON.stringify([V.settings.provider,V.settings.deepgram]);
+    const saved=V.pop&&was!=null;V.settings=m.settings;V.popErr="";
+    if(V.on&&was!==JSON.stringify([m.settings.provider,m.settings.deepgram])){stopCapture();startCapture()}   // provider switched in place
+    else if(V.on&&!V.rec&&!V.audio)startCapture();
+    if(saved){V.pop=false;toast("Voice settings saved.")}
+    popover()}
+  else if(m.type==="settings.error"){V.popErr=m.text;popover()}
+  else if(m.type==="lag"){V.lag=m.ms}
   else if(m.type==="interim"){V.interim=m.text}
   else if(m.type==="dictate"){
     const box=liveTerm()&&promptBox();
@@ -51,7 +59,7 @@ function onVoice(m){
   else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=""}
   else if(m.type==="nomatch"){                  // nothing is lost: the words wait in the strip, to type or drop
     V.mode="dictate";V.offer=null;V.status="No cockpit command matched"+(m.notes&&m.notes.length?" · "+m.notes.join("; "):"");
-    V.held=(V.held?V.held+" ":"")+"Hey cockpit, "+m.said}
+    V.held=(V.held?V.held+" ":"")+"Hey cockpit, "+m.said;sound("miss")}
   else if(m.type==="calls"){
     V.mode="dictate";
     if(m.act)runVoice(m.commands,m.said,m.confidence,m.ms);
@@ -62,6 +70,7 @@ function onVoice(m){
 
 async function runVoice(cmds,said,conf,ms){
   V.offer=null;
+  const wid=liveTerm()&&!isShell()?T.wid:null,from=wid&&where(),box=wid&&promptBox();
   for(const [name,args] of cmds){
     if(COMMANDS[name]&&COMMANDS[name].voice===false){V.status=`Not by voice: ${name}. Use a click or the palette.`;strip();return}
     await run(name,args,"voice");
@@ -69,7 +78,9 @@ async function runVoice(cmds,said,conf,ms){
   }
   V.status=`Ran: ${cmds.map(([n,a])=>n+(Object.keys(a).length?" "+Object.values(a).join(" "):"")).join(" · ")}`+
     (said?` ← “${said}”`:"")+(conf!=null?` · ${Math.round(conf*100)}%`:"")+(ms?` · ${ms} ms`:"");
-  strip();
+  if(box&&box.text&&T.wid!==wid){              // the words stay in that prompt; say so, so they aren't forgotten
+    const n=box.text.split(/\s+/).length;V.status+=` · left ${n} word${n===1?"":"s"} unsent in ${from}`}
+  sound("ran");strip();
 }
 
 function strip(){
@@ -77,7 +88,11 @@ function strip(){
   el.hidden=!V.on;
   const btn=$("#mic");if(btn){btn.textContent=V.on?"Mic on":"Mic off";btn.setAttribute("aria-pressed",String(V.on))}
   if(!V.on)return;
-  const chip=V.mode==="command"?`<span class="vchip cmd">Cockpit…</span>`
+  const key=V.mode==="command"?V.words+"|"+V.interim:"";
+  if(key!==V.ringKey){V.ringKey=key;V.ringAt=performance.now()}   // a new word restarts the pause
+  const pause=(V.settings&&V.settings.command_pause)||3;
+  const ring=`<svg class="vring" viewBox="0 0 20 20" aria-hidden="true" style="--d:${pause}s;animation-delay:-${Math.round(performance.now()-V.ringAt)}ms"><circle cx="10" cy="10" r="8"/></svg>`;
+  const chip=V.mode==="command"?`<span class="vchip cmd">${ring}Cockpit…</span>`
     :V.mode==="resolving"?`<span class="vchip cmd">Resolving “${esc(V.said)}”</span>`
     :`<span class="vchip">${!where()?"Listening · words wait here":promptBox()?"Dictating → "+esc(where()):"Menu open in "+esc(where())+" · words wait here"}</span>`;
   const words=V.mode==="command"?`<span class="vw">${esc(V.words)}</span> <span class="vi">${esc(V.interim)}</span>`:`<span class="vi">${esc(V.interim)}</span>`;
@@ -88,8 +103,12 @@ function strip(){
 }
 
 const useDeepgram=()=>!!(V.settings&&V.settings.provider==="deepgram"&&V.settings.deepgram&&V.settings.deepgram.key);
-const provName=()=>V.audio?"Deepgram "+(V.settings.deepgram.model||""):V.rec?"Chrome speech":"";
-function startCapture(){(useDeepgram()?startAudio():Promise.resolve(startRec())).then(()=>strip())}
+const provName=()=>V.audio?"Deepgram "+(V.settings.deepgram.model||"")+(V.lag!=null?` · ${V.lag} ms behind`:""):V.rec?"Chrome speech":"";
+function startCapture(){V.lag=null;(useDeepgram()?startAudio():Promise.resolve(startRec())).then(()=>strip())}
+function stopCapture(){
+  if(V.rec){const r=V.rec;V.rec=null;try{r.stop()}catch(_){}}
+  stopAudio();
+}
 
 // ----- Raw mic audio for Deepgram: 16 kHz mono PCM16 in ~100 ms frames ------------------------------
 
@@ -139,22 +158,94 @@ function startRec(){
   rec.start();V.rec=rec;return true;
 }
 
-function micOn(){
-  if(V.on)return;
+function voiceSocket(){                      // the mic and the settings popover share one socket
+  if(V.ws)return;
   const ws=new WebSocket((location.protocol==="https:"?"wss://":"ws://")+location.host+"/ws/voice");
   V.ws=ws;V.lastView="";
   ws.onopen=()=>voiceView();
   ws.onmessage=e=>onVoice(JSON.parse(e.data));
-  ws.onclose=()=>{if(V.ws===ws&&V.on){V.status="Voice server disconnected; reconnecting…";strip();V.on=false;setTimeout(micOn,1500)}};
-  V.on=true;                                 // capture starts when the server's settings arrive
+  ws.onclose=()=>{if(V.ws!==ws)return;V.ws=null;stopCapture();
+    if(V.on){V.status="Voice server disconnected; reconnecting…";strip();setTimeout(voiceSocket,1500)}};
+}
+function micOn(){
+  if(V.on)return;
+  V.on=true;
+  if(V.ws&&V.settings)startCapture();else voiceSocket();   // otherwise capture starts when the settings arrive
   strip();
 }
 function micOff(){
-  V.on=false;
-  if(V.rec){const r=V.rec;V.rec=null;try{r.stop()}catch(_){}}
-  stopAudio();
-  if(V.ws){const w=V.ws;V.ws=null;w.close()}
+  V.on=false;stopCapture();
+  if(V.ws&&!V.pop){const w=V.ws;V.ws=null;w.close()}
   V.mode="dictate";V.interim="";V.offer=null;strip();
+}
+
+// ----- Sounds (off unless the setting is on) ---------------------------------------------------------
+
+function sound(kind){
+  if(!V.settings||!V.settings.sounds)return;
+  try{
+    const c=V.actx||(V.actx=new AudioContext()),o=c.createOscillator(),g=c.createGain(),t=c.currentTime;
+    o.frequency.value=kind==="ran"?1320:220;o.type=kind==="ran"?"sine":"triangle";
+    const len=kind==="ran"?.05:.22;
+    g.gain.setValueAtTime(.08,t);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+    o.connect(g).connect(c.destination);o.start(t);o.stop(t+len);
+  }catch(_){}
+}
+
+// ----- Settings popover ------------------------------------------------------------------------------
+
+const list=v=>(v||[]).join(", ");
+const unlist=v=>v.split(",").map(x=>x.trim()).filter(Boolean);
+function popover(){
+  const el=$("#vpop");if(!el)return;
+  el.hidden=!V.pop;if(!V.pop)return;
+  const s=V.settings;
+  if(!s){el.innerHTML=`<p class="vmuted">Loading…</p>`;return}
+  const f=s.followups||{},by=w=>Object.keys(f).filter(k=>f[k]===w);
+  const num=(k,label,step,hint)=>`<label>${label}<input class="field" type="number" name="${k}" step="${step}" value="${s[k]}"><small>${hint}</small></label>`;
+  const pct=(k,label,hint)=>`<label>${label}<input class="field" type="number" name="${k}" min="0" max="100" step="1" value="${Math.round(s[k]*100)}"><small>${hint}</small></label>`;
+  el.innerHTML=`<form id="vform">
+   <h3>Voice settings</h3>
+   <fieldset><legend>Speech to text</legend>
+    <label class="vinline"><input type="radio" name="provider" value="deepgram" ${s.provider==="deepgram"?"checked":""}> Deepgram</label>
+    <label class="vinline"><input type="radio" name="provider" value="webspeech" ${s.provider==="webspeech"?"checked":""}> Chrome speech</label>
+    <label>Deepgram model<select class="field" name="dgmodel">${["nova-3","nova-2"].map(m=>`<option ${s.deepgram.model===m?"selected":""}>${m}</option>`).join("")}</select></label>
+    <label>Deepgram key <small>${s.deepgram.key?"Set. Paste a new one to replace it.":"Not set."}</small>
+     <input class="field" type="password" name="dgkey" autocomplete="off" placeholder="${s.deepgram.key?"••••••••":"Paste a key"}"></label>
+    ${s.deepgram.key?`<label class="vinline"><input type="checkbox" name="dgclear"> Remove the saved key</label>`:""}
+   </fieldset>
+   <fieldset><legend>Phrases <small>comma-separated spellings</small></legend>
+    <label>Cockpit command trigger<input class="field" name="trigger" value="${esc(list(s.trigger))}"></label>
+    <label>Submit phrase<input class="field" name="submit" value="${esc(s.submit)}"></label>
+    <label>Repeat the last scroll<input class="field" name="again" value="${esc(list(by("again")))}"></label>
+    <label>Scroll a little more<input class="field" name="more" value="${esc(list(by("more")))}"></label>
+   </fieldset>
+   <fieldset><legend>Timing <small>seconds</small></legend>
+    ${num("command_pause","Command pause",".5","A command runs this long after the last word")}
+    ${num("trigger_lapse","Trigger lapse","1","Back to dictation if nothing follows the trigger")}
+    ${num("submit_wait","Submit wait",".1","The submit phrase counts if nothing follows it")}
+    ${num("followup_window","Follow-up window","1","How long “again” repeats a scroll")}
+   </fieldset>
+   <fieldset><legend>Confidence <small>percent</small></legend>
+    ${pct("threshold","Moving around","Below this, it asks first")}
+    ${pct("threshold_effects","Commands with effects","Submit, clear, answer, wake, lid, sleep")}
+   </fieldset>
+   <label class="vinline"><input type="checkbox" name="sounds" ${s.sounds?"checked":""}> A tick when a command runs, a low tone when none matched</label>
+   ${V.popErr?`<p class="verr" role="alert">${esc(V.popErr)}</p>`:""}
+   <div class="vactions"><button type="button" class="btn" data-cmd="voice.settings.close">Cancel</button><button class="btn primary">Save</button></div>
+  </form>`;
+  $("#vform").onsubmit=e=>{e.preventDefault();saveSettings(new FormData(e.target))};
+}
+function saveSettings(d){
+  const n=k=>Number(d.get(k)),followups={};
+  for(const p of unlist(d.get("again")))followups[p]="again";
+  for(const p of unlist(d.get("more")))followups[p]="more";
+  const deepgram={model:d.get("dgmodel")};
+  if(d.get("dgclear"))deepgram.key=null;else if(d.get("dgkey"))deepgram.key=d.get("dgkey");
+  voiceSend({type:"settings.set",settings:{provider:d.get("provider"),deepgram,trigger:unlist(d.get("trigger")),
+    submit:d.get("submit"),followups,command_pause:n("command_pause"),trigger_lapse:n("trigger_lapse"),
+    submit_wait:n("submit_wait"),followup_window:n("followup_window"),threshold:n("threshold")/100,
+    threshold_effects:n("threshold_effects")/100,sounds:!!d.get("sounds")}});
 }
 
 // ----- Commands voice adds (they also work from clicks, keys and the palette) --------------------------
@@ -200,5 +291,8 @@ Object.assign(COMMANDS,{
  "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms)}},
  "voice.dismiss":{title:"Dismiss what voice offered",run(){V.offer=null;V.status="Dismissed.";strip()}},
  "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
+ "voice.settings":{title:"Voice settings",run(){V.pop=!V.pop;V.popErr="";if(V.pop)voiceSocket();popover()}},
+ "voice.settings.close":{title:"Close voice settings",run(){V.pop=false;popover();if(!V.on&&V.ws){const w=V.ws;V.ws=null;w.close()}}},
 });
 window.hq.voice=V;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&V.pop){e.preventDefault();run("voice.settings.close")}});

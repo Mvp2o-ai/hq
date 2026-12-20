@@ -20,6 +20,7 @@ DEFAULTS = {
     "threshold_effects": 0.9,    # commands with effects (answer, wake, submit, clear, lid, sleep) need this
     "model": "",                 # path to the .cact; empty means ~/.hq/voice/models/cockpit-v3-18L.cact
     "deepgram": {"key": "", "model": "nova-3"},
+    "sounds": False,             # a soft tick when a command runs, a low tone when nothing matched
 }
 SECRET = {("deepgram", "key")}
 
@@ -58,3 +59,61 @@ def public(s: dict) -> dict:
     for group, key in SECRET:
         out[group][key] = bool(out[group].get(key))
     return out
+
+
+TIMINGS = {"command_pause": (1.0, 10.0), "trigger_lapse": (3.0, 30.0), "submit_wait": (0.3, 3.0),
+           "followup_window": (1.0, 15.0), "hold_split": (0.3, 3.0), "threshold": (0.0, 1.0),
+           "threshold_effects": (0.0, 1.0)}
+PROVIDERS = ("deepgram", "webspeech")
+DEEPGRAM_MODELS = ("nova-3", "nova-2")
+
+
+def _phrase(v) -> str:
+    if not isinstance(v, str) or not " ".join(v.split()):
+        raise ValueError("a phrase can't be empty")
+    return " ".join(v.lower().split())
+
+
+def update(s: dict, patch: dict) -> dict:
+    """The settings with the page's changes, checked; raises ValueError naming the bad field.
+
+    The Deepgram key is write-only: a non-empty string sets it, "" leaves it, null clears it."""
+    out = json.loads(json.dumps(s))
+    for k, v in patch.items():
+        if k == "trigger":
+            spellings = [_phrase(t) for t in (v if isinstance(v, list) else [])]
+            if not spellings:
+                raise ValueError("trigger: give at least one spelling")
+            out[k] = list(dict.fromkeys(spellings))
+        elif k == "submit":
+            out[k] = _phrase(v)
+        elif k == "followups":
+            if not isinstance(v, dict) or set(v.values()) - {"again", "more"}:
+                raise ValueError("followups: each phrase means again or more")
+            out[k] = {_phrase(p): w for p, w in v.items()}
+        elif k in TIMINGS:
+            lo, hi = TIMINGS[k]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+                raise ValueError(f"{k}: between {lo:g} and {hi:g}")
+            out[k] = float(v)
+        elif k == "provider":
+            if v not in PROVIDERS:
+                raise ValueError(f"provider: one of {', '.join(PROVIDERS)}")
+            out[k] = v
+        elif k == "sounds":
+            out[k] = bool(v)
+        elif k == "deepgram" and isinstance(v, dict):
+            if "model" in v:
+                if v["model"] not in DEEPGRAM_MODELS:
+                    raise ValueError(f"deepgram model: one of {', '.join(DEEPGRAM_MODELS)}")
+                out[k]["model"] = v["model"]
+            if v.get("key") is None and "key" in v:
+                out[k]["key"] = ""
+            elif isinstance(v.get("key"), str) and v["key"].strip():
+                out[k]["key"] = v["key"].strip()
+        else:
+            raise ValueError(f"{k}: not a voice setting")
+    if out["submit"] in out["trigger"]:
+        raise ValueError("the submit phrase can't also be the trigger")
+    return out
+

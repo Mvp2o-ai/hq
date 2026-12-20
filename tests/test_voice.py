@@ -225,6 +225,24 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"color": "grey"}}])[0], [])   # two grey: ambiguous
 
 
+class SettingsTest(unittest.TestCase):
+    def test_the_popover_changes_are_checked(self):
+        new = settings.update(S, {"trigger": ["Hey  Cockpit", "hey cockpit", "yo cockpit"], "command_pause": 2,
+                                  "followups": {"Again": "again"}, "deepgram": {"key": "abc", "model": "nova-2"}})
+        self.assertEqual(new["trigger"], ["hey cockpit", "yo cockpit"])
+        self.assertEqual(new["command_pause"], 2.0)
+        self.assertEqual(new["followups"], {"again": "again"})
+        self.assertEqual(new["deepgram"], {"key": "abc", "model": "nova-2"})
+        self.assertEqual(S["deepgram"]["key"], "")                                 # the defaults are untouched
+        self.assertEqual(settings.update(new, {"deepgram": {"key": ""}})["deepgram"]["key"], "abc")   # blank keeps it
+        self.assertEqual(settings.update(new, {"deepgram": {"key": None}})["deepgram"]["key"], "")   # null clears it
+        for bad in ({"trigger": []}, {"submit": "  "}, {"command_pause": 0}, {"threshold": 1.5}, {"threshold": True},
+                    {"provider": "siri"}, {"followups": {"again": "jump"}}, {"deepgram": {"model": "whisper"}},
+                    {"submit": "hey cockpit"}, {"colour": "red"}):
+            with self.assertRaises(ValueError, msg=bad):
+                settings.update(S, bad)
+
+
 class ThresholdTest(unittest.TestCase):
     def test_commands_with_effects_need_more_confidence_than_moving_around(self):
         from hq.voice.resolver import needed
@@ -348,6 +366,32 @@ class VoiceSocketTest(test_desk.DeskTest):
         voice = [c["name"] for c in self.get_json("/api/commands?voice=1")["commands"]]
         self.assertNotIn("orch.closeout", voice)
         self.assertIn("orch.open", voice)
+
+    def test_settings_from_the_popover_are_saved_and_applied(self):
+        self.keyed()
+
+        async def talk():
+            ws = await self.client.ws_connect("/ws/voice", headers={"Origin": self.origin})
+            await ws.receive()
+            await ws.send_str(json.dumps({"type": "settings.set", "settings": {"command_pause": 0}}))
+            refused = json.loads((await asyncio.wait_for(ws.receive(), 3)).data)
+            await ws.send_str(json.dumps({"type": "settings.set", "settings": {"submit": "send it",
+                                                                               "deepgram": {"key": "k123"}}}))
+            saved = json.loads((await asyncio.wait_for(ws.receive(), 3)).data)
+            await ws.send_str(json.dumps({"type": "transcript", "text": "hello send it", "final": True}))
+            got = [json.loads((await asyncio.wait_for(ws.receive(), 3)).data) for _ in range(2)]
+            await ws.close()
+            return refused, saved, got
+
+        refused, saved, got = self.run_(talk())
+        self.assertEqual(refused["type"], "settings.error")
+        self.assertIn("command_pause", refused["text"])
+        self.assertEqual((saved["type"], saved["settings"]["submit"]), ("settings", "send it"))
+        self.assertIs(saved["settings"]["deepgram"]["key"], True)                   # the page never sees the key
+        self.assertEqual(got, [{"type": "dictate", "text": "hello"}, {"type": "submit"}])   # applied at once
+        on_disk = json.loads(settings.path().read_text())
+        self.assertEqual((on_disk["submit"], on_disk["deepgram"]["key"]), ("send it", "k123"))
+        self.assertEqual(oct(settings.path().stat().st_mode & 0o777), "0o600")
 
     def test_the_voice_socket_needs_the_key(self):
         async def try_it():
