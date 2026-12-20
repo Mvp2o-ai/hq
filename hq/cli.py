@@ -10,10 +10,11 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from . import address as addr
-from . import awake, bus, core, harness, launch, mac, state, verbs
+from . import awake, bus, core, harness, intake, launch, mac, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -180,6 +181,65 @@ def cmd_orch_adopt(args):
                                                     for m in o.members.values()))
 
 
+def cmd_orch_receive(args):
+    o = intake.setup(args.intake, args.title, args.description, args.lead, args.member or [])
+    out(args, {"id": o.id, "lead": o.lead},
+        f"received {o.id}: {o.title}\n  lead {o.lead} launched to plan; it is queued for Sam's Start.\n"
+        "  You are not in it: run `hq unbind` and end your turn.")
+
+
+def cmd_orch_go(args):
+    notes = intake.go(args.orch, addr.HUMAN)
+    print(f"started {args.orch}" + notes_text(notes))
+
+
+# ----- Intake ---------------------------------------------------------------------
+
+
+def cmd_intake_add(args):
+    text = Path(args.file).read_text(encoding="utf-8") if args.file else sys.stdin.read()
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise HQError(f"intake add reads one JSON item, or a list of them: {exc}") from exc
+    mode = "seed" if args.seed else "dry" if args.dry_run else None
+    results = [intake.add(r, mode) for r in (raw if isinstance(raw, list) else [raw])]
+    out(args, results, "\n".join(f"{r['key']}: {r['status']}" + notes_text(r["notes"]) for r in results))
+
+
+def cmd_intake_show(args):
+    item = intake.load(args.key)
+    if args.json:
+        print(json.dumps(item, indent=1, ensure_ascii=False))
+        return
+    print(f"{item['title']}\n{item['source']} {item['kind']} {item['ref']}  {item.get('url') or ''}\n"
+          f"project named: {item.get('project') or '(none)'}\n\nmeta: {json.dumps(item['meta'], indent=1, ensure_ascii=False)}"
+          f"\n\n{item['body']}")
+
+
+def cmd_intake_list(args):
+    known = intake.index(core.events())
+    rows = [{"key": k, **v} for k, v in known.items() if args.all or v["mode"] == "live"]
+    out(args, rows, "\n".join(f"{r['key']:<32} {r['mode']:<5} {r.get('orch') or '-':<28} {r['summary']['title']}"
+                               for r in rows) or "Nothing received yet." + ("" if args.all else " --all includes seeded."))
+
+
+def cmd_intake_receive(args):
+    r = intake.receive(args.key)
+    print(f"{r['key']}: {r['status']}" + notes_text(r["notes"]))
+
+
+def cmd_listen(args):
+    mode = "seed" if args.seed else "dry" if args.dry_run else "live"
+    every = parse_duration(args.every)
+    while True:
+        for name, said in intake.listen_once(args.source, mode, args.model).items():
+            print(f"[{core.iso(core.now())}] {name} ({mode}): {said[-600:]}", flush=True)
+        if args.once or mode != "live":
+            return
+        time.sleep(every)
+
+
 def cmd_orch_end(args):
     o = orch_mod.end(args.summary, args.orch)
     print(f"ended {o.id}: {o.title}")
@@ -207,10 +267,11 @@ def fmt_orch(o: dict) -> str:
     lines = [f"{o['title']}  [{o['id']}]  {o['health'].upper()}  {o['progress']}%  · quiet {quiet}",
              f"  {o['description']}"]
     if o["note"]:
-        lines.append(f"  note: {o['note']}")
+        lines.append(f"  note ({o['note_from']}): {o['note']}")
     for m in o["members"]:
         extra = (m["paused"] or {}).get("reason") or (m["done"] or {}).get("summary") or m["status"] or ""
-        lines.append(f"  - {m['address']:<40} {state.LABELS.get(m['state'], m['state']):<11} {m['role']:<8} {extra}")
+        pct = "done" if m["done"] else "–" if m["progress"] is None else f"{m['progress']}%"
+        lines.append(f"  - {m['address']:<40} {state.LABELS.get(m['state'], m['state']):<11} {m['role']:<8} {pct:>4}  {extra}")
     for a in o["asks"]:
         lines.append(f"  ? [{a['id']}] {a['from']}{' (blocking)' if a['blocking'] else ''}: {a['question']}"
                      + (f"  choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
@@ -256,7 +317,7 @@ def cmd_sessions(args):
 
 def cmd_progress(args):
     o = verbs.progress(args.pct, args.note)
-    print(f"{o.id}: {o.progress}%")
+    print(f"you: {args.pct}%; {o.id}: {o.progress}% (the average of its {len(o.members)} members)")
 
 
 def cmd_status(args):
@@ -507,13 +568,44 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--orch")
     sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
     sp.add_argument("orch", nargs="?")
+    sp = cmd(orch, "receive", cmd_orch_receive, "set up a received orchestration from an intake item and launch "
+             "its lead to plan; you need not join", True)
+    sp.add_argument("--intake", required=True, help="the item's key, source:ref")
+    sp.add_argument("--title", required=True)
+    sp.add_argument("--description", required=True)
+    sp.add_argument("--lead", required=True, help="the lead's project (a repo)")
+    sp.add_argument("--member", action="append", help="another project it needs; the lead adds and briefs it")
+    sp = cmd(orch, "go", cmd_orch_go, "Sam's Start on a received orchestration: wakes its agents to do the work")
+    sp.add_argument("orch")
+
+    ik = sub.add_parser("intake", help="work from outside (tickets, PRs, channel posts) becoming received "
+                        "orchestrations").add_subparsers(dest="intake_cmd", metavar="<intake command>")
+    sp = cmd(ik, "add", cmd_intake_add, "a listener hands in an item as JSON on stdin (or --file): {source, kind, "
+             "ref, url, title, body, meta, project}; a list is fine", True)
+    sp.add_argument("--file")
+    sp.add_argument("--seed", action="store_true", help="record as already seen; launch nothing")
+    sp.add_argument("--dry-run", action="store_true", help="print what would happen; record nothing")
+    sp = cmd(ik, "show", cmd_intake_show, "an item's raw text and metadata", True)
+    sp.add_argument("key")
+    sp = cmd(ik, "list", cmd_intake_list, "items received (--all includes seeded ones)", True)
+    sp.add_argument("--all", action="store_true")
+    sp = cmd(ik, "receive", cmd_intake_receive, "bring in a seeded item by hand")
+    sp.add_argument("key")
+    sp = cmd(sub, "listen", cmd_listen, "run the listeners (hq/listeners/*.md) every 15 minutes; --once for one pass")
+    sp.add_argument("--source", action="append", help="only this listener; repeat for more")
+    sp.add_argument("--every", default="15m")
+    sp.add_argument("--once", action="store_true")
+    sp.add_argument("--seed", action="store_true", help="one pass recording everything as already seen (a new "
+                    "listener's first run)")
+    sp.add_argument("--dry-run", action="store_true", help="one pass that prints the items and records nothing")
+    sp.add_argument("--model", default="haiku")
 
     sp = cmd(sub, "orchs", cmd_orchs, "every active orchestration: progress, members, questions", True)
     sp.add_argument("--all", action="store_true", help="include finished ones")
     cmd(sub, "state", cmd_state, "the full state as JSON (what the cockpit reads)")
     cmd(sub, "sessions", cmd_sessions, "every live agent session on this Mac", True)
 
-    sp = cmd(sub, "progress", cmd_progress, "set your orchestration's gauge (0-100; it may go down)")
+    sp = cmd(sub, "progress", cmd_progress, "your own progress (0-100; it may go down); the orchestration's is the members' average")
     sp.add_argument("pct", type=int)
     sp.add_argument("note")
     sp = cmd(sub, "status", cmd_status, "the one line on your card")

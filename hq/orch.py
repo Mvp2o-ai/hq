@@ -1,4 +1,7 @@
-"""Orchestrations: a titled group of agents with one gauge, folded from the event log."""
+"""Orchestrations: a titled group of agents with one gauge, folded from the event log.
+
+Each member reports its own progress; the orchestration's gauge is their average, the lead included
+(a member that has not reported counts 0, one that is done counts 100)."""
 from __future__ import annotations
 
 import os
@@ -24,6 +27,7 @@ class Member:
     cwd: str | None = None
     status: str | None = None          # the one line on its card
     progress: int | None = None
+    progress_note: str | None = None
     paused: dict | None = None         # {"reason", "on", "ts"} while paused
     done: dict | None = None           # {"summary", "ts"} once stood down
     last_ts: float = 0.0
@@ -44,15 +48,30 @@ class Orch:
     started: float
     members: dict[str, Member] = field(default_factory=dict)
     progress: int = 0
-    progress_note: str | None = None
+    progress_note: str | None = None   # the latest progress note, from whichever member
+    progress_from: str | None = None
     history: list[tuple[float, int]] = field(default_factory=list)
     ended: dict | None = None
+    received: bool = False             # came in through intake: agents plan, nothing is built until Start
+    go: dict | None = None             # {"by", "ts"} once Sam pressed Start on a received one
+    intake: str | None = None          # the source:ref it came from
     closed: bool = False               # a finished orchestration Sam closed out
     last_ts: float = 0.0
 
     @property
     def active(self) -> bool:
         return self.ended is None
+
+    @property
+    def queued(self) -> bool:
+        """Received and waiting for Sam's Start."""
+        return self.received and self.go is None and self.active
+
+    def gauge(self) -> int:
+        if self.ended is not None:
+            return 100
+        pcts = [100 if m.done else (m.progress or 0) for m in self.members.values()]
+        return round(sum(pcts) / len(pcts)) if pcts else 0
 
 
 def fold(events: list[dict]) -> dict[str, Orch]:
@@ -62,7 +81,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
         ts = core.parse_iso(e["ts"])
         if kind == "orch.start":
             orchs[oid] = Orch(oid, e["title"], e.get("description", ""), e["accent"], e["lead"],
-                              e.get("max_wait", DEFAULT_MAX_WAIT), ts, last_ts=ts)
+                              e.get("max_wait", DEFAULT_MAX_WAIT), ts, last_ts=ts,
+                              received=bool(e.get("received")), intake=e.get("intake"))
             continue
         o = orchs.get(oid)
         if o is None:
@@ -82,17 +102,14 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             o.ended = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
         elif kind == "orch.reopen":
             o.ended = None
+        elif kind == "orch.go":
+            o.go = {"by": e.get("from"), "ts": ts}
         elif kind == "orch.closed":
             o.closed = True
         elif kind == "progress":
-            pct = int(e["pct"])
             if sender is not None:
-                sender.progress = pct
-            # The gauge follows the lead once the lead has reported; until then any member.
-            lead_reported = o.members.get(o.lead) is not None and o.members[o.lead].progress is not None
-            if e.get("from") == o.lead or not lead_reported:
-                o.progress, o.progress_note = pct, e.get("note")
-                o.history.append((ts, pct))
+                sender.progress, sender.progress_note = int(e["pct"]), e.get("note")
+                o.progress_note, o.progress_from = e.get("note"), sender.address
         elif kind == "status" and sender is not None:
             sender.status = e["note"]
         elif kind == "pause" and sender is not None:
@@ -107,6 +124,11 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             if target is not None:
                 target.done = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
                 target.paused = None
+        if kind in ("orch.member", "orch.end", "orch.reopen", "progress", "done"):
+            pct = o.gauge()
+            if pct != o.progress:
+                o.progress = pct
+                o.history.append((ts, pct))
     return orchs
 
 
@@ -272,10 +294,11 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
 
 
 def create(title: str, description: str, lead_project: str, by: str,
-           max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
-    """An orchestration whose lead is not the caller (the cockpit starts one and launches its lead)."""
+           max_wait: float = DEFAULT_MAX_WAIT, **extra) -> Orch:
+    """An orchestration whose lead is not the caller (the cockpit starts one and launches its lead;
+    a receiver sets one up from intake with received=True and intake=<key>)."""
     addr.validate(lead_project)
-    oid = _open(title, description, max_wait, by, lead_project)
+    oid = _open(title, description, max_wait, by, lead_project, **extra)
     lead = member_address(lead_project, oid)
     core.append(_member_event(oid, by, lead, "lead", None, None, None))
     return get(oid)

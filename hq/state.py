@@ -59,6 +59,8 @@ def member_state(snap: Snapshot, m: orchs_mod.Member) -> str:
 def health(snap: Snapshot, o: orchs_mod.Orch) -> str:
     if not o.active:
         return "finished"
+    if o.queued:
+        return "received"
     states = [member_state(snap, m) for m in o.members.values()]
     if "blocked" in states or any(a.get("orch") == o.id and a.get("blocking") for a in snap.asks):
         return "needs you"
@@ -74,20 +76,30 @@ def orch_json(snap: Snapshot, o: orchs_mod.Orch, at: float) -> dict:
     return {
         "id": o.id, "title": o.title, "description": o.description, "accent": o.accent,
         "lead": o.lead, "max_wait": o.max_wait, "health": health(snap, o),
-        "progress": o.progress, "note": o.progress_note,
+        "progress": o.progress, "note": o.progress_note, "note_from": o.progress_from,
         "history": [{"ts": core.iso(t), "pct": p} for t, p in o.history],
         "quiet_seconds": max(0, int(at - o.last_ts)), "started": core.iso(o.started),
         "ended": ({**o.ended, "ts": core.iso(o.ended["ts"])} if o.ended else None),
         "members": [{
             "address": m.address, "project": m.project, "role": m.role, "harness": m.harness,
             "session": m.session, "cwd": m.cwd, "state": member_state(snap, m),
-            "status": m.status, "progress": m.progress,
+            "status": m.status, "progress": m.progress, "progress_note": m.progress_note,
             "paused": ({**m.paused, "ts": core.iso(m.paused["ts"])} if m.paused else None),
             "done": ({**m.done, "ts": core.iso(m.done["ts"])} if m.done else None),
             "quiet_seconds": max(0, int(at - m.last_ts)) if m.last_ts else None,
         } for m in o.members.values()],
         "asks": [ask_json(a) for a in snap.asks if a.get("orch") == o.id],
+        "received": o.received, "go": ({**o.go, "ts": core.iso(o.go["ts"])} if o.go else None),
+        "intake": _intake(snap, o),
     }
+
+
+def _intake(snap: Snapshot, o: orchs_mod.Orch) -> dict | None:
+    if not o.intake:
+        return None
+    from . import intake                 # intake builds on state; imported here to keep the cycle out
+    known = intake.index(snap.events).get(o.intake)
+    return {"key": o.intake, **(known["summary"] if known else {})}
 
 
 def closed_sessions(events: list[dict]) -> dict[str, dict]:

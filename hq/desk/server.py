@@ -33,7 +33,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import awake, core, harness, human, launch, projects, state, terminal, verbs
+from .. import awake, core, harness, human, intake, launch, projects, state, terminal, verbs
 from ..core import HQError, parse_duration
 from . import commands as commands_mod
 from .terms import Terms
@@ -41,7 +41,8 @@ from .terms import Terms
 STATIC = Path(__file__).parent / "static"
 COOKIE = "hq_desk"
 PUSH_EVERY = 2.0
-TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.end"}
+TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.end",
+                  "orch.go"}
 
 
 def desk_file() -> Path:
@@ -175,6 +176,8 @@ class Desk:
             return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
         if name == "orch.reopen":
             return {"orch": human.orch_reopen(a["orch"]).id}
+        if name == "orch.go":
+            return {"notes": intake.go(a["orch"], addr.HUMAN)}
         if name == "member.done":
             human.member_done(a["orch"], a["member"])
             return {}
@@ -246,6 +249,8 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
             label, text = "JOINED", f"{e['address']} ({e.get('role')})"
         elif kind == "orch.end":
             label, text = "FINISHED", e.get("summary", "")
+        elif kind == "orch.go":
+            label, text = "STARTED", "Sam pressed Start"
         else:
             label = kind.upper()
             text = e.get("note") or e.get("question") or e.get("reason") or e.get("summary") or e.get("to", "")

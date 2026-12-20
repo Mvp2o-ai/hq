@@ -30,7 +30,8 @@ awareness only.
 ## As a member of an orchestration
 
 - Read your brief: `hq msg read`. Reply with `hq msg reply <seq> "<title>" "<body>"`.
-- Report: `hq status "<one line>"` and `hq progress <0-100> "<note>"`.
+- Report: `hq status "<one line>"` and `hq progress <0-100> "<note>"`. Progress is your own part's,
+  not the orchestration's: its gauge is the average of every member's (the lead's included).
 - Ask: `hq ask "<question>" [--blocking] [--choice …]`, to Sam unless `--to <address>`.
 - Wait for mail in the background: `hq wait`. It exits 0 with the mail, or 2 at the orchestration's
   max wait. When your only wait is Sam's answer, pause at once:
@@ -44,3 +45,17 @@ awareness only.
 
 Act only on your own orchestration. If your work touches a repo or deploy in another active one
 (`hq orchs`), tell your lead, never that orchestration's agents.
+
+## Work that arrives from outside (intake)
+
+Linear tickets labelled `agent-candidate`, open PRs in Mvp2o-ai, and posts in Slack `#agents-ready`
+arrive through listeners (`hq listen`) as new work for one project, with steps to follow.
+- **If you receive one**, you set the orchestration up; you do not do the work and need not be in it,
+  even if you are the wrong project. `hq intake show <key>`, pick the lead and the projects, then
+  `hq orch receive --intake <key> --title … --description … --lead <project> [--member <project> …]`,
+  then `hq unbind`.
+- **In a received orchestration** (your kickoff says RECEIVED): plan, ask Sam with `hq ask`, then
+  `hq pause "planned; waiting for Sam to start" --on sam`. No edits, commits, branches or deploys
+  until Sam's Start (`hq orch go <id>`) wakes you.
+- By hand: `hq intake add` takes an item as JSON (`--dry-run` to preview); `hq intake list --all`;
+  `hq intake receive <key>` brings in an item that was only seeded.

@@ -377,21 +377,21 @@ class Orchestrations(HQTest):
             self.hq("orch", "add", "studio", "--session", "cf-2")
         self.assertIn(f"studio/{other}", [m["address"] for m in self.as_json("orch", "show", other)["members"]])
 
-    def test_gauge_follows_the_lead_and_may_go_down(self):
+    def test_gauge_is_the_members_average_and_may_go_down(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "studio", "--session", "cf-s")
         with self.agent("studio", "cf-s"):
-            self.hq("progress", "30", "member before the lead reports")
-        self.assertEqual(self.as_json("orch", "show", oid)["progress"], 30)
+            self.assertIn(f"{oid}: 50%", self.hq("progress", "100", "my part is done"))
+        o = self.as_json("orch", "show", oid)
+        self.assertEqual((o["progress"], o["note"], o["note_from"]), (50, "my part is done", f"studio/{oid}"))
         with self.agent("hub", "lead-s"):
             self.hq("progress", "60", "lead")
-            self.hq("progress", "45", "found a bug")
-        with self.agent("studio", "cf-s"):
-            self.hq("progress", "90", "member's own")
+            self.hq("progress", "40", "found a bug")
         o = self.as_json("orch", "show", oid)
-        self.assertEqual((o["progress"], o["note"]), (45, "found a bug"))
-        self.assertEqual(o["members"][1]["progress"], 90)
+        self.assertEqual((o["progress"], o["note"]), (70, "found a bug"))
+        self.assertEqual([m["progress"] for m in o["members"]], [40, 100])
+        self.assertEqual([h["pct"] for h in o["history"]], [50, 80, 70])
 
     def test_single_agent_orchestration_reports_itself(self):
         oid = self.start_orch()
@@ -767,6 +767,105 @@ class TimedWakesAndLidMode(HQTest):
         self.assertGreater(awake.parse_at("07:00"), self.NOW)
         with self.assertRaises(HQError):
             awake.parse_at("tomorrowish")
+
+
+class Intake(HQTest):
+    """Sam: tickets, PRs and channel posts become orchestrations that are received, planned and asked,
+    and wait for his Start. Listeners are agnostic; any agent can receive, even the wrong one."""
+
+    def setUp(self):
+        super().setUp()
+        self.saved_dev = os.environ.get("HQ_DEV_DIR")
+        self.dev = Path(self.tmp.name) / "dev"
+        for repo in ("hub", "roadtrip", "mobile-app"):
+            (self.dev / repo).mkdir(parents=True)
+        os.environ["HQ_DEV_DIR"] = str(self.dev)
+
+    def tearDown(self):
+        if self.saved_dev is None:
+            os.environ.pop("HQ_DEV_DIR", None)
+        else:
+            os.environ["HQ_DEV_DIR"] = self.saved_dev
+        super().tearDown()
+
+    def add(self, *flags, code=0, **item):
+        item = {"source": "linear", "kind": "ticket", "ref": "MVP-412", "url": "https://linear.app/x/MVP-412",
+                "title": "Place card shows week hours", "body": "As a driver …", "meta": {"project": "Road Trip"},
+                **item}
+        path = Path(self.tmp.name) / "item.json"
+        path.write_text(json.dumps(item))
+        return self.hq("intake", "add", "--file", str(path), *flags, code=code)
+
+    def test_a_new_item_goes_to_the_named_repo_with_the_guidance_and_launches_a_receiver(self):
+        out = self.add(project="roadtrip")
+        self.assertIn("linear:MVP-412: received", out)
+        message = [e for e in core.events() if e.get("kind") == "message"][-1]
+        self.assertEqual((message["to"], message["from"]), ("roadtrip", "hq/intake"))
+        self.assertIn("hq orch receive --intake linear:MVP-412", message["body"])
+        self.assertIn("Do not change code", message["body"])
+        launched = self.fake.launched[-1]
+        self.assertEqual(launched["cwd"], str(self.dev / "roadtrip"))
+        self.assertNotIn("HQ_ADDRESS", launched["env"])        # unbound, so it can claim the work
+        self.assertIn(f"hq msg claim {message['seq']}", launched["prompt"])
+        self.assertIn("linear:MVP-412: unchanged", self.add(project="roadtrip"))
+        self.assertEqual(len(self.fake.launched), 1)
+
+    def test_a_source_name_that_is_not_a_repo_goes_to_one_mcp(self):
+        self.add(project="Road Trip")
+        self.assertEqual([e for e in core.events() if e.get("kind") == "message"][-1]["to"], "hub")
+
+    def test_seed_records_the_backlog_and_launches_nothing_until_received_by_hand(self):
+        self.assertIn("seeded", self.add("--seed"))
+        self.assertEqual(self.fake.launched, [])
+        self.assertIn("unchanged", self.add())
+        self.assertIn("Nothing received yet", self.hq("intake", "list"))
+        self.assertIn("received", self.hq("intake", "receive", "linear:MVP-412"))
+        self.assertEqual(len(self.fake.launched), 1)
+        self.assertIn("already received", self.hq("intake", "receive", "linear:MVP-412", code=1))
+
+    def test_dry_run_records_nothing(self):
+        self.assertIn("would-receive", self.add("--dry-run"))
+        self.assertEqual([e for e in core.events() if e.get("kind", "").startswith("intake")], [])
+
+    def test_bot_prs_and_hq_branches_are_not_reviewed(self):
+        pr = dict(source="github", kind="pr", ref="Mvp2o-ai/studio#88", project="studio")
+        self.assertIn("skipped", self.add(**pr, meta={"author": "dependabot[bot]", "branch": "deps/x"}))
+        self.assertIn("skipped", self.add(**pr, meta={"author": "tester", "branch": "worktree-hq-nav-07b4"}))
+        self.assertIn("received", self.add(**pr, meta={"author": "tester", "branch": "feature/x"}))
+
+    def test_received_orchestration_plans_queues_and_starts_on_ken(self):
+        self.add(project="hub")
+        seq = [e for e in core.events() if e.get("kind") == "message"][-1]["seq"]
+        with self.agent("hub", "recv-s"):                  # the receiver: the wrong project, as it happens
+            self.hq("msg", "claim", str(seq))
+            data = self.as_json("orch", "receive", "--intake", "linear:MVP-412", "--title", "Week hours",
+                                "--description", "Show week hours on the place card", "--lead", "roadtrip",
+                                "--member", "mobile-app")
+            self.hq("unbind")
+        oid = data["id"]
+        o = self.as_json("orch", "show", oid)
+        self.assertEqual((o["health"], o["received"], o["intake"]["ref"]), ("received", True, "MVP-412"))
+        self.assertEqual([m["address"] for m in o["members"]], [f"roadtrip/{oid}"])   # the receiver is not in it
+        lead_prompt = self.fake.launched[-1]["prompt"]
+        self.assertIn("RECEIVED, not started", lead_prompt)
+        self.assertIn("hq intake show linear:MVP-412", lead_prompt)
+        self.assertIn("mobile-app", lead_prompt)
+        lead_session = [s for s in self.fake.live if s.startswith("launched-")][-1]
+        with self.agent("roadtrip", lead_session):
+            self.hq("orch", "add", "mobile-app", "--cwd", str(self.dev / "mobile-app"), "--launch")
+            self.hq("ask", "Week starts Monday or Sunday?")
+            self.hq("pause", "planned; waiting for Sam to start", "--on", "sam")
+        self.assertIn("RECEIVED, not started", self.fake.launched[-1]["prompt"])
+        self.assertIn("received", self.add(project="hub", ref="MVP-413"))   # another item meanwhile
+        self.assertIn("updated", self.add(project="hub", body="As a driver, with holidays"))
+        update = [e for e in core.events() if e.get("kind") == "message"][-1]
+        self.assertEqual(update["to"], f"@{oid}")
+        self.fake.live[lead_session] = "idle"
+        self.assertIn(f"woke roadtrip/{oid}", self.hq("orch", "go", oid))
+        o = self.as_json("orch", "show", oid)
+        self.assertNotEqual(o["health"], "received")
+        self.assertIsNotNone(o["go"])
+        self.assertIn("not waiting to start", self.hq("orch", "go", oid, code=1))
 
 
 if __name__ == "__main__":

@@ -5,16 +5,28 @@ import os
 import time
 
 from . import address as addr
-from . import core, harness
+from . import core, harness, projects
 from . import orch as orch_mod
 from .core import HQError
 
 
+# A received orchestration is queued for Sam: its agents plan and ask, and build nothing until Start.
+PLAN_ONLY = ("It is RECEIVED, not started: Sam has not started the work. Until he presses Start, plan and "
+             "do not build: no edits, commits, branches, deploys, or replies in the source. Read the item "
+             "with `hq intake show {key}` and study your repo. Questions for Sam: `hq ask \"<question>\"`, "
+             "one each, with --choice where it helps; no questions is fine. When your plan is posted: "
+             "`hq status \"planned\"`, then `hq pause \"planned; waiting for Sam to start\" --on sam` and end "
+             "your turn. Start wakes you.")
+
+
 def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
-    return (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
+    text = (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
             f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
             f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
             f"replies with `hq wait` in the background. Act only on this orchestration.")
+    if o.queued:
+        text += " " + PLAN_ONLY.format(key=o.intake) + " Send your plan to the lead with `hq msg send`."
+    return text
 
 
 def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
@@ -26,6 +38,17 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
             f"pushback, peer review, sign-offs, decisions ledger) with hq for the mechanics instead of "
             f"agent-messages: `hq orch show`, `hq progress`, `hq status`, `hq ask --blocking` for Sam, "
             f"`hq wait` in the background, `hq done` once every member has stood down.")
+
+
+def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
+    listed = ", ".join(members) or "none named: decide whether you need any"
+    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}. It came in as {o.intake} and was "
+            f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
+            + PLAN_ONLY.format(key=o.intake) +
+            f" Add the members you need with `hq orch add <project> --cwd <path> --role <role> --brief-file "
+            f"<file> --launch` (repos are in {projects.dev_dir()}); "
+            f"they plan their parts too. Post the whole plan to the orchestration with "
+            f"`hq msg send @{o.id} \"Plan\" --file <file>` before you pause.")
 
 
 def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str = "claude",

@@ -4,7 +4,7 @@
 // voice (Needle) will call the same list. Only the focused window is a live terminal.
 
 const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Paused",done:"Stood down",stopped:"Stopped",unknown:"Unknown"};
-const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"]};
+const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
 const MODES=[["","Claude Code's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
 
@@ -141,10 +141,18 @@ function spark(h,z){
    <polyline points="${pts}" style="fill:none;stroke:${c};stroke-width:2;stroke-linejoin:round"/>
    <circle cx="${x(h.length-1)}" cy="${y(h[h.length-1])}" r="3.2" style="fill:${c}"/></svg>`;
 }
-const meter=o=>{const z=zone(o),h=[0,...o.history.map(p=>p.pct)];return `<div class="meter" data-zone="${z}"><div class="pct">${o.progress}<span>%</span></div>
+const meter=o=>{const z=zone(o),h=[0,...o.history.map(p=>p.pct)];return `<div class="meter" data-zone="${z}"><div class="pct">${o.progress}<span>%</span>${o.members.length>1?`<small>avg of ${o.members.length}</small>`:""}</div>
   <div class="track"><i style="width:${o.progress}%"></i><b style="left:40%" data-v="40"></b><b style="left:80%" data-v="80"></b></div>${spark(h.length>1?h:[0,0],z)}</div>`};
+// Received: came in from a ticket, PR or channel post; its agents plan and ask, and wait for Start.
+const intakeLine=o=>{const i=o.intake;return `<p class="src">${esc(i.source||"")} ${esc(i.kind||"")} ${i.url?`<a href="${esc(i.url)}" target="_blank" rel="noopener">${esc(i.ref||i.key)}</a>`:esc(i.ref||i.key)}</p>`};
+const queued=o=>{const planned=o.members.filter(m=>m.state==="paused"||m.state==="done").length,q=humanAsks(o).length;
+  return `<div class="queued"><span>${planned}/${o.members.length} planned · ${q} question${q===1?"":"s"} for you</span><button class="btn go" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button></div>`};
+// The gauge is the members' average; a note is one member's own, so it says whose.
+const noteOf=o=>{if(!o.note)return "No progress reported yet.";const m=o.members.find(x=>x.address===o.note_from);
+  return (m&&o.members.length>1?`<b>${esc(label(o,m))} ${m.progress}%:</b> `:"")+esc(o.note)};
+const own=m=>m.done?"":m.progress!=null?` · ${m.progress}%`:"";
 const healthPill=o=>{const h=HEALTH[o.health]||["active",o.health];return `<span class="health" data-h="${h[0]}">${h[1]}${o.health==="stalled"?" · quiet "+ago(o.quiet_seconds).replace(" ago",""):""}</span>`};
-const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}</span></button>`;
+const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}${own(m)}</span></button>`;
 const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.question)}</p>
   ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
   <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button></form></div>`;
@@ -152,8 +160,8 @@ const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">
 function card(o){
   return `<article class="card" style="--accent:${o.accent}">
     <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">✓ Mark done</button></div></div>
-    <div class="in"><p class="desc">${esc(o.description)}</p>${meter(o)}
-     <p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
+    <div class="in"><p class="desc">${esc(o.description)}</p>${o.intake?intakeLine(o):""}${o.health==="received"?queued(o):meter(o)}
+     <p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
      <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${humanAsks(o).map(askBox).join("")}</div></article>`;
 }
 function tile(s){
@@ -206,12 +214,15 @@ function build(){
 }
 
 function wallView(){
-  const orchs=D().orchestrations,fin=D().finished,loose=looseSessions(),shells=D().shells;
+  const all=D().orchestrations,queue=all.filter(o=>o.health==="received"),orchs=all.filter(o=>o.health!=="received"),
+    fin=D().finished,loose=looseSessions(),shells=D().shells;
   return{skel:`<div class="view" style="display:grid;gap:30px">
+    <section data-part="queue"></section>
     <section><h2 class="sec">Orchestrations</h2><div data-part="orchs"></div></section>
     <section data-part="finished"></section>
     <section><h2 class="sec">Sessions outside an orchestration</h2><div data-part="loose"></div></section></div>`,
    parts:{
+    queue:queue.length?`<h2 class="sec">Queue · ${queue.length}</h2><div class="grid">${queue.map(card).join("")}</div>`:"",
     orchs:orchs.length?`<div class="grid">${orchs.map(card).join("")}</div>`:`<p class="empty">No orchestrations running. Start one with New, or tell any agent “orchestrate this with …”.</p>`,
     finished:fin.length?`<p class="desc"><button class="back" style="margin:0" data-cmd="finished.toggle">${fin.length} finished · ${S.finished?"hide":"show"}</button></p>`+(S.finished?`<div class="rows">${fin.slice().reverse().map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.reopen" data-args="${A({orch:f.id})}">Reopen</button><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:""):"",
     loose:((loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`)+closedList()}};
@@ -241,8 +252,8 @@ function orchView(){
      <div class="side" data-part="side"></div></div></div>`,
    parts:{
     hero:`<div><button class="back" data-cmd="dashboard.show">← Wall</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
-      <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
-      <div class="inset">${meter(o)}<p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
+      <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health==="received"?` · <button class="back" style="margin:0" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
+      <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
     winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
       m.done||o.health==="finished"?null:["member.done",{orch:o.id,member:m.address},"Mark done"]),
@@ -342,6 +353,7 @@ const COMMANDS={
  "session.bring":{title:"Bring a Terminal session here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
  "orch.done":{title:"Mark an orchestration done (moves it to Finished; stops nothing)",args:[ORCH,arg("summary","string","A note for Finished",{optional:true})],async run(a){const r=await act("orch.done",a);if(r)toast("Marked done. Reopen is on its row under Finished.")}},
  "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
+ "orch.go":{title:"Start a received orchestration (its agents do the work they planned)",args:[ORCH],async run(a){const r=await act("orch.go",a);if(r)toast("Started. "+(r.notes||[]).join("; "))}},
  "member.done":{title:"Mark an agent in an orchestration done",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.done",a)}},
  "session.stop":{title:"Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.stop",a);if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}},
  "session.done":{title:"Done with one or more loose sessions: stop them and move them to Closed",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.done",a);if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}},

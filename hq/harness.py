@@ -6,6 +6,7 @@ plug in by registering another adapter. Nothing outside this module runs a harne
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
@@ -48,6 +49,7 @@ class Adapter(Protocol):
     def stop(self, session: Session) -> None: ...
     def remove(self, session: Session) -> None: ...
     def ring(self, session: Session, prompt: str) -> bool: ...
+    def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str: ...
 
 
 _BACKGROUNDED = re.compile(r"backgrounded · ([0-9a-f]{6,})")
@@ -138,6 +140,19 @@ class Claude:
         self.stop(session)
         self.resume(session.session, prompt, session.cwd or None)
         return True
+
+
+    def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str:
+        """One headless turn (a listener): only the named tools, nothing saved as a session to resume."""
+        args = ["-p", prompt, "--model", model, "--allowedTools", *tools, "--no-session-persistence"]
+        try:
+            out = subprocess.run(["claude", *args], cwd=cwd, capture_output=True, text=True, timeout=600,
+                                 env={**os.environ, **env})
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HQError(f"claude -p failed: {exc}") from exc
+        if out.returncode != 0:
+            raise HQError(f"claude -p exited {out.returncode}: {(out.stderr or out.stdout).strip()[:400]}")
+        return out.stdout
 
 
 ADAPTERS: dict[str, Adapter] = {"claude": Claude()}
