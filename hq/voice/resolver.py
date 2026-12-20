@@ -1,8 +1,10 @@
-"""Needle behind one call: the words of a cockpit command and the screen in, desk commands and confidence out.
+"""Needle, then a reasoner when Needle is unsure: the words of a cockpit command and the screen in, desk commands out.
 
 Runs the fine-tuned model from settings (default ~/.hq/voice/models/cockpit-v3-18L.cact) on this Mac. The agent
-is rebuilt only when the tools or facts change. Every resolution is appended to ~/.hq/voice.jsonl so misses can
-be replayed into the eval and the next fine-tune.
+is rebuilt only when the tools or facts change. When Needle would not act, `fallback()` asks the reasoner in
+settings (Haiku through `claude -p`) with the same words, tools and facts. Every resolution is appended to
+~/.hq/voice.jsonl with an id; what Sam did next comes back as an `outcome` record with the same id. Those pairs are
+the learning loop's training data (plans/VOICE-LOOP.md).
 """
 from __future__ import annotations
 
@@ -10,15 +12,18 @@ import json
 import os
 import threading
 import time
+import uuid
 
 from .. import core
+from . import reasoner as reasoner_mod
 from . import settings as settings_mod
 from .cockpit import Screen
 
-# Commands that only change what is on screen: a wrong one costs a "back to the wall". Everything else has an
-# effect (answers a question, wakes agents, submits or clears a prompt, lid mode, sleep) and needs more confidence.
+# Commands that are cheap to undo: moving around ("back to the wall") and clearing a prompt (Claude's Ctrl+Y brings
+# it back). Everything else has an effect (answers a question, wakes agents, submits a prompt, lid mode, sleep) and
+# needs more confidence.
 MOVES = {"dashboard.show", "orch.open", "window.focus", "session.open", "needs.next", "window.maximize",
-         "window.restore", "view.scroll", "mic.off"}
+         "window.restore", "view.scroll", "mic.off", "prompt.clear"}
 
 
 def needed(commands: list[list], s: dict) -> float:
@@ -47,7 +52,8 @@ class Resolver:
         return self.agent
 
     def resolve(self, text: str, data: dict, view: dict) -> dict:
-        """{"commands": [[name, args]...], "confidence", "act": bool, "notes", "reasoning", "ms"}"""
+        """{"id", "commands": [[name, args]...], "confidence", "act": bool, "by", "notes", "reasoning", "ms",
+        "fallback_due"}. The record keeps what `fallback()` needs; `public()` is what the page gets."""
         screen = Screen(data, view)
         tools, system = screen.tools(), screen.facts()
         t0 = time.perf_counter()
@@ -57,11 +63,51 @@ class Resolver:
         calls = r.get("function_calls") or []
         commands, notes = screen.commands(calls)
         conf = r.get("confidence")
-        out = {"said": text, "calls": calls, "commands": commands, "notes": notes, "confidence": conf,
-               "reasoning": r.get("reasoning"), "ms": ms,
-               "act": bool(commands) and not notes and conf is not None and conf >= needed(commands, self.s)}
+        act = bool(commands) and not notes and conf is not None and conf >= needed(commands, self.s)
+        out = {"id": uuid.uuid4().hex[:12], "said": text, "calls": calls, "commands": commands, "notes": notes,
+               "confidence": conf, "reasoning": r.get("reasoning"), "ms": ms, "act": act, "by": "needle",
+               "needle": {"calls": calls, "confidence": conf, "act": act},
+               # Needle unsure, or sure about a command with an effect: the reasoner answers or confirms.
+               "fallback_due": self.s.get("fallback", "claude") != "off"
+               and (not act or any(name not in MOVES for name, _ in commands))}
         self.log({**out, "facts": system, "tools": tools, "view": view})
+        out["_screen"], out["_tools"], out["_facts"] = screen, tools, system
         return out
+
+    def fallback(self, r: dict) -> dict:
+        """Ask the reasoner what Needle would not act on, or to confirm a command with an effect Needle would run.
+
+        Unsure Needle: the reasoner's answer runs when it names real commands. Sure Needle with an effect (submit,
+        answer, wake…): it runs only if the reasoner says the same; otherwise "Did you mean" offers the reasoner's
+        answer, or Needle's if the reasoner has none."""
+        rs = reasoner_mod.get(self.s.get("fallback", "claude"))
+        t0 = time.perf_counter()
+        calls = rs.calls(r["said"], r["_tools"], r["_facts"])
+        ms = round((time.perf_counter() - t0) * 1000)
+        commands, notes = r["_screen"].commands(calls)
+        if r["act"]:                                             # confirming Needle's effect
+            agree = commands == r["commands"]
+            out = {**r, "ms": r["ms"] + ms, "act": agree, "by": f"needle+{rs.name}" if agree else "needle",
+                   "fallback_due": False}
+            if not agree and commands:
+                out.update(calls=calls, commands=commands, notes=notes, confidence=None, reasoning=None, by=rs.name)
+            elif not agree:
+                out["notes"] = [*r["notes"], f"{rs.name} did not confirm it"]
+        else:
+            out = {**r, "calls": calls, "commands": commands, "notes": notes, "confidence": None, "reasoning": None,
+                   "ms": r["ms"] + ms, "act": bool(commands) and not notes, "by": rs.name, "fallback_due": False}
+        self.log({"id": r["id"], "fallback": {"by": rs.name, "calls": calls, "commands": commands, "notes": notes,
+                                              "ms": ms}})
+        return out
+
+    def outcome(self, rid: str, what: dict) -> None:
+        """What Sam did after a voice command: ran it, picked it, dismissed it, or ran something else (corrected)."""
+        if self.s.get("learn", True):
+            self.log({"id": rid, "outcome": what})
+
+    @staticmethod
+    def public(r: dict) -> dict:
+        return {k: v for k, v in r.items() if not k.startswith("_")}
 
     @staticmethod
     def log(rec: dict) -> None:

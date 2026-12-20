@@ -17,10 +17,12 @@ DEFAULTS = {
     "followup_window": 5.0,      # "again" / "a little more" repeat a scroll only this soon after it
     "hold_split": 1.0,           # a segment ending in the trigger's first word holds it back this long
     "threshold": 0.7,            # moving around (undone by "back to the wall") runs at or above this; below asks
-    "threshold_effects": 0.9,    # commands with effects (answer, wake, submit, clear, lid, sleep) need this
+    "threshold_effects": 0.9,    # commands with effects (answer, wake, submit, lid, sleep) need this
     "model": "",                 # path to the .cact; empty means ~/.hq/voice/models/cockpit-v3-18L.cact
     "deepgram": {"key": "", "model": "nova-3"},
     "sounds": False,             # a soft tick when a command runs, a low tone when nothing matched
+    "fallback": "claude",        # who answers when Needle is unsure (hq/voice/reasoner.py); "off" asks instead
+    "learn": True,               # keep what Sam did after each command, and retrain Needle from it (VOICE-LOOP.md)
 }
 SECRET = {("deepgram", "key")}
 
@@ -100,8 +102,13 @@ def update(s: dict, patch: dict) -> dict:
             if v not in PROVIDERS:
                 raise ValueError(f"provider: one of {', '.join(PROVIDERS)}")
             out[k] = v
-        elif k == "sounds":
+        elif k in ("sounds", "learn"):
             out[k] = bool(v)
+        elif k == "fallback":
+            from .reasoner import REASONERS
+            if v != "off" and v not in REASONERS:
+                raise ValueError(f"fallback: off or one of {', '.join(REASONERS)}")
+            out[k] = v
         elif k == "deepgram" and isinstance(v, dict):
             if "model" in v:
                 if v["model"] not in DEEPGRAM_MODELS:

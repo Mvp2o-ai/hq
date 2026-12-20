@@ -369,6 +369,7 @@ async function run(name,a={},via){
   let res;
   try{res=await c.run(a)}catch(e){res="failed: "+e.message}
   if(!/^(palette|overlay)\./.test(name))LOG.unshift((via==="voice"?"🎙 ":"")+name+" "+JSON.stringify(a)+" → "+(res||"ok"));
+  window.hq.onRun?.(name,a,via);       // voice learns from what Sam does right after a voice command
   render();
   if(name==="palette.open")$("#pal-input")?.focus();
   if(name==="orch.new")$("#new-title")?.focus();

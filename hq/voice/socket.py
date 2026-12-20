@@ -5,15 +5,17 @@ for now); this side segments them and sends back what to do.
        {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
        {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
+       {"type": "outcome", "id", "what", "command", "after"}  what Sam did after voice command `id` (ran, picked,
+                                                  dismissed, corrected with `command`): the loop's labels
        {"type": "settings.set", "settings": {...}}  changes from the popover; saved, applied to the next segment
   out: {"type": "settings", settings}             on connect and after a change (keys only as set / not set)
        {"type": "settings.error", "text"}         a change was refused; nothing was saved
        {"type": "lag", "ms"}                      Deepgram: the last word's end to its final text
        {"type": "dictate", "text"} | {"type": "submit"} | {"type": "mode", ...} | {"type": "note", "text"}
-       {"type": "resolving", "said"}
-       {"type": "calls", "said", "commands", "confidence", "ms", "act"}
+       {"type": "resolving", "said", "via"?}       via: the reasoner asked after Needle would not act
+       {"type": "calls", "id", "said", "commands", "confidence", "ms", "act", "by"}
            act true: run them now; false: show "Did you mean" with them, run on a click
-       {"type": "nomatch", "said", "notes"}
+       {"type": "nomatch", "id", "said", "notes", "by"}
 """
 from __future__ import annotations
 
@@ -62,13 +64,21 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
         except Exception as exc:                 # a model problem must not take the page's voice down
             await send({"type": "nomatch", "said": text, "notes": [f"resolver failed: {exc}"]})
             return
+        if r["fallback_due"]:                    # Needle would not act: the reasoner gets the same words and screen
+            await send({"type": "resolving", "said": text, "via": resolver.s.get("fallback")})
+            try:
+                r = await asyncio.to_thread(resolver.fallback, r)
+            except Exception as exc:             # keep Needle's answer (it asks "Did you mean") and say why
+                r = {**r, "notes": [*r["notes"], f"fallback failed: {exc}"]}
         if not r["commands"]:
-            await send({"type": "nomatch", "said": text, "notes": r["notes"], "confidence": r["confidence"]})
+            await send({"type": "nomatch", "id": r["id"], "said": text, "notes": r["notes"],
+                        "confidence": r["confidence"], "by": r["by"]})
             return
         scrolls = [a for n, a in r["commands"] if n == "view.scroll"]
         if scrolls and r["act"]:
             last_scroll = scrolls[-1]
-        await send({"type": "calls", **{k: r[k] for k in ("said", "commands", "notes", "confidence", "ms", "act", "reasoning")}})
+        await send({"type": "calls", **{k: r[k] for k in ("id", "said", "commands", "notes", "confidence", "ms", "act",
+                                                          "reasoning", "by")}})
 
     async def followup(which: str) -> None:
         nonlocal last_scroll
@@ -160,6 +170,8 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
                 await apply(seg.final(text, clock()) if d.get("final") else seg.interim(text, clock()))
             elif kind == "settings.set":
                 await set_settings(d.get("settings"))
+            elif kind == "outcome" and isinstance(d.get("id"), str):
+                resolver.outcome(d["id"], {k: d.get(k) for k in ("what", "command", "after")})
             elif kind == "ran":
                 if d.get("name") == "view.scroll":
                     seg.scrolled(clock())

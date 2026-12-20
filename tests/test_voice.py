@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -249,8 +250,90 @@ class ThresholdTest(unittest.TestCase):
         from hq.voice.resolver import needed
         self.assertEqual(needed([["orch.open", {}], ["window.maximize", {}]], S), 0.7)
         self.assertEqual(needed([["orch.open", {}], ["prompt.submit", {}]], S), 0.9)
-        for name in ("ask.answer", "orch.wake", "prompt.clear", "lid.set", "awake.sleep"):
+        for name in ("ask.answer", "orch.wake", "lid.set", "awake.sleep"):
             self.assertEqual(needed([[name, {}]], S), 0.9)
+        self.assertEqual(needed([["prompt.clear", {}]], S), 0.7, "Ctrl+Y undoes a clear")
+
+
+class FakeReasoner:
+    name = "fake"
+
+    def __init__(self, calls):
+        self.got, self.answer = None, calls
+
+    def calls(self, text, tools, facts):
+        self.got = (text, tools, facts)
+        return self.answer
+
+
+class FallbackTest(unittest.TestCase):
+    """What Needle would not act on goes to the reasoner with the same words, tools and screen."""
+
+    def setUp(self):
+        from hq.voice import reasoner
+        self.home = tempfile.mkdtemp()
+        os.environ["HQ_HOME"] = self.home
+        self.reasoners = reasoner.REASONERS
+        self.fake = FakeReasoner([{"name": "go_to", "arguments": {"place": "New billing tiers"}}])
+        reasoner.REASONERS = {**self.reasoners, "fake": self.fake}
+
+    def tearDown(self):
+        from hq.voice import reasoner
+        reasoner.REASONERS = self.reasoners
+        os.environ.pop("HQ_HOME", None)
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def needle_unsure(self, said):
+        from hq.voice.cockpit import Screen
+        screen = Screen(DATA, VIEW)
+        return {"id": "abc123", "said": said, "calls": [], "commands": [], "notes": [], "confidence": 0.4,
+                "reasoning": None, "ms": 30, "act": False, "by": "needle", "fallback_due": True,
+                "_screen": screen, "_tools": screen.tools(), "_facts": screen.facts()}
+
+    def records(self):
+        return [json.loads(line) for line in (Path(self.home) / "voice.jsonl").read_text().splitlines()]
+
+    def test_the_reasoner_answers_and_its_answer_runs(self):
+        from hq.voice.resolver import Resolver
+        r = Resolver({**S, "fallback": "fake"})
+        got = r.fallback(self.needle_unsure("reopen new billing tiers"))
+        self.assertEqual(got["commands"], [["orch.open", {"orch": "nbt"}]])
+        self.assertEqual((got["act"], got["by"], got["id"]), (True, "fake", "abc123"))
+        self.assertEqual(self.fake.got[0], "reopen new billing tiers")
+        self.assertIn("New billing tiers", self.fake.got[2])
+        self.assertNotIn("_screen", Resolver.public(got))
+        self.assertEqual(self.records()[0]["fallback"]["by"], "fake")
+
+    def test_a_reasoner_answer_that_names_nothing_on_screen_does_not_run(self):
+        from hq.voice.resolver import Resolver
+        self.fake.answer = [{"name": "go_to", "arguments": {"place": "Not on screen"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("open the zebra one"))
+        self.assertFalse(got["act"])
+
+    def test_an_effect_runs_only_when_the_reasoner_agrees(self):
+        from hq.voice.resolver import Resolver
+        r = Resolver({**S, "fallback": "fake"})
+        sure = {**self.needle_unsure("I'm done talking"), "commands": [["prompt.submit", {}]], "act": True,
+                "confidence": 0.92}
+        self.fake.answer = []
+        got = r.fallback(sure)
+        self.assertEqual((got["act"], got["commands"], got["by"]), (False, [["prompt.submit", {}]], "needle"),
+                         "offered, not run")
+        self.fake.answer = [{"name": "window", "arguments": {"action": "submit the prompt"}}]
+        got = r.fallback(sure)
+        self.assertEqual((got["act"], got["by"]), (True, "needle+fake"))
+
+    def test_outcomes_are_kept_only_while_learning_is_on(self):
+        from hq.voice.resolver import Resolver
+        Resolver({**S, "learn": True}).outcome("abc123", {"what": "corrected", "command": ["dashboard.show", {}]})
+        Resolver({**S, "learn": False}).outcome("abc123", {"what": "ran"})
+        self.assertEqual([r["outcome"]["what"] for r in self.records()], ["corrected"])
+
+    def test_learning_and_fallback_are_settings(self):
+        self.assertEqual((S["fallback"], S["learn"]), ("claude", True))
+        self.assertEqual(settings.update(S, {"fallback": "off", "learn": False})["fallback"], "off")
+        with self.assertRaises(ValueError):
+            settings.update(S, {"fallback": "gpt"})
 
 
 ROOT = Path(__file__).resolve().parents[1]

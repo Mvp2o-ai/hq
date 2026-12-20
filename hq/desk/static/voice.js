@@ -56,19 +56,31 @@ function onVoice(m){
   else if(m.type==="submit")COMMANDS["prompt.submit"].run({});
   else if(m.type==="mode"){V.mode=m.mode;V.words=m.words;V.interim=m.interim||""}
   else if(m.type==="note")V.status=m.text;
-  else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=""}
+  else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=m.via?`Asking ${who(m.via)}…`:""}
   else if(m.type==="nomatch"){                  // nothing is lost: the words wait in the strip, to type or drop
     V.mode="dictate";V.offer=null;V.status="No cockpit command matched"+(m.notes&&m.notes.length?" · "+m.notes.join("; "):"");
-    V.held=(V.held?V.held+" ":"")+"Hey cockpit, "+m.said;sound("miss")}
+    V.held=(V.held?V.held+" ":"")+"Hey cockpit, "+m.said;sound("miss");watch(m.id)}
   else if(m.type==="calls"){
     V.mode="dictate";
-    if(m.act)runVoice(m.commands,m.said,m.confidence,m.ms);
-    else{V.offer=m;V.status=""}
+    if(m.act)runVoice(m.commands,m.said,m.confidence,m.ms,m.id,m.by,"ran");
+    else{V.offer=m;V.status=(m.notes||[]).join("; ")}
   }
   strip();
 }
 
-async function runVoice(cmds,said,conf,ms){
+// Learning (plans/VOICE-LOOP.md): each voice command has an id; what Sam does next goes back as its outcome. A
+// command he runs by hand within 10 s of a voice command (or of a miss) is the right answer for it.
+const who=n=>({needle:"Needle",claude:"Haiku",cursor:"Cursor",codex:"Codex"})[n]||n;
+const LEARN_WINDOW=10000;
+function outcome(id,what,command){if(id)voiceSend({type:"outcome",id,what,command:command||null,after:V.last&&V.last.id===id?Date.now()-V.last.at:null})}
+function watch(id){V.last=id?{id,at:Date.now()}:null}
+window.hq.onRun=(name,args,via)=>{
+  if(via==="voice"||!V.last||/^(palette|overlay|voice|mic|closed)\./.test(name))return;
+  if(Date.now()-V.last.at<LEARN_WINDOW)outcome(V.last.id,"corrected",[name,args]);
+  V.last=null;
+};
+
+async function runVoice(cmds,said,conf,ms,id,by,what){
   V.offer=null;
   const wid=liveTerm()&&!isShell()?T.wid:null,from=wid&&where(),box=wid&&promptBox();
   for(const [name,args] of cmds){
@@ -76,8 +88,9 @@ async function runVoice(cmds,said,conf,ms){
     await run(name,args,"voice");
     voiceSend({type:"ran",name,args});
   }
+  outcome(id,what);watch(id);
   V.status=`Ran: ${cmds.map(([n,a])=>n+(Object.keys(a).length?" "+Object.values(a).join(" "):"")).join(" · ")}`+
-    (said?` ← “${said}”`:"")+(conf!=null?` · ${Math.round(conf*100)}%`:"")+(ms?` · ${ms} ms`:"");
+    (said?` ← “${said}”`:"")+(by&&by!=="needle"?` · by ${who(by)}`:"")+(conf!=null?` · ${Math.round(conf*100)}%`:"")+(ms?` · ${ms} ms`:"");
   if(box&&box.text&&T.wid!==wid){              // the words stay in that prompt; say so, so they aren't forgotten
     const n=box.text.split(/\s+/).length;V.status+=` · left ${n} word${n===1?"":"s"} unsent in ${from}`}
   sound("ran");strip();
@@ -228,7 +241,11 @@ function popover(){
    </fieldset>
    <fieldset><legend>Confidence <small>percent</small></legend>
     ${pct("threshold","Moving around","Below this, it asks first")}
-    ${pct("threshold_effects","Commands with effects","Submit, clear, answer, wake, lid, sleep")}
+    ${pct("threshold_effects","Commands with effects","Submit, answer, wake, lid, sleep")}
+   </fieldset>
+   <fieldset><legend>Learning</legend>
+    <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, 1–3 s)</small></label>
+    <label class="vinline"><input type="checkbox" name="learn" ${s.learn?"checked":""}> Learn from what I do next, and retrain Needle from it</label>
    </fieldset>
    <label class="vinline"><input type="checkbox" name="sounds" ${s.sounds?"checked":""}> A tick when a command runs, a low tone when none matched</label>
    ${V.popErr?`<p class="verr" role="alert">${esc(V.popErr)}</p>`:""}
@@ -245,7 +262,8 @@ function saveSettings(d){
   voiceSend({type:"settings.set",settings:{provider:d.get("provider"),deepgram,trigger:unlist(d.get("trigger")),
     submit:d.get("submit"),followups,command_pause:n("command_pause"),trigger_lapse:n("trigger_lapse"),
     submit_wait:n("submit_wait"),followup_window:n("followup_window"),threshold:n("threshold")/100,
-    threshold_effects:n("threshold_effects")/100,sounds:!!d.get("sounds")}});
+    threshold_effects:n("threshold_effects")/100,sounds:!!d.get("sounds"),
+    fallback:d.get("fallback")?(V.settings.fallback!=="off"?V.settings.fallback:"claude"):"off",learn:!!d.get("learn")}});
 }
 
 // ----- Commands voice adds (they also work from clicks, keys and the palette) --------------------------
@@ -288,8 +306,8 @@ Object.assign(COMMANDS,{
    if(!V.held)return"nothing held";if(!liveTerm())return"no window";
    const box=promptBox();if(!box){V.status=MENU+": answer it first.";strip();return"menu open"}
    typeInto(V.held,box);V.held="";V.status="";strip()}},
- "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms)}},
- "voice.dismiss":{title:"Dismiss what voice offered",run(){V.offer=null;V.status="Dismissed.";strip()}},
+ "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms,o.id,o.by,"picked")}},
+ "voice.dismiss":{title:"Dismiss what voice offered",run(){const o=V.offer;V.offer=null;V.status="Dismissed.";if(o){outcome(o.id,"dismissed");watch(o.id)}strip()}},
  "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
  "voice.settings":{title:"Voice settings",run(){V.pop=!V.pop;V.popErr="";if(V.pop)voiceSocket();popover()}},
  "voice.settings.close":{title:"Close voice settings",run(){V.pop=false;popover();if(!V.on&&V.ws){const w=V.ws;V.ws=null;w.close()}}},
