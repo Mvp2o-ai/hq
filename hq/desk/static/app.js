@@ -151,7 +151,7 @@ const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">
 
 function card(o){
   return `<article class="card" style="--accent:${o.accent}">
-    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">Done</button></div></div>
+    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">✓ Mark done</button></div></div>
     <div class="in"><p class="desc">${esc(o.description)}</p>${meter(o)}
      <p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
      <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${humanAsks(o).map(askBox).join("")}</div></article>`;
