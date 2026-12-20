@@ -9,7 +9,7 @@ website open in the browser could otherwise talk to this port.
   GET  /api/lines        the last lines of a background session's screen, for agent cards
   GET  /api/commands     the page's command list, typed, with live choices (?voice=1: only what voice may run)
   POST /api/act          Sam's actions: answer, lid mode, let the Mac sleep, resume, bring here, show in Terminal,
-                         start, close out, wake, open or close a shell
+                         done, stop, reopen, track, start, close out, wake, open or close a shell
   WS   /ws               state, pushed every 2 seconds; the page sends its command schema on connect
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
   WS   /ws/voice         voice: transcripts and the page's view in, dictation and commands out (hq/voice)
@@ -33,7 +33,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import awake, core, harness, launch, projects, state, terminal, verbs
+from .. import awake, core, harness, human, launch, projects, state, terminal, verbs
 from ..core import HQError, parse_duration
 from . import commands as commands_mod
 from .terms import Terms
@@ -171,6 +171,24 @@ class Desk:
             self.bringing[a["session"]] = {"since": time.time(), "cwd": a.get("cwd"),
                                            "harness": a.get("harness") or "claude"}
             return {"waiting": a["session"]}
+        if name == "orch.done":
+            return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
+        if name == "orch.reopen":
+            return {"orch": human.orch_reopen(a["orch"]).id}
+        if name == "member.done":
+            human.member_done(a["orch"], a["member"])
+            return {}
+        if name in ("session.stop", "session.done"):
+            ids = a.get("sessions") or ([a["session"]] if a.get("session") else [])
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise HQError("sessions is a list of session ids.")
+            return {"stopped": human.stop(ids)}
+        if name == "session.reopen":
+            human.reopen_session(a["session"])
+            return {"resumed": a["session"]}
+        if name == "session.track":
+            o = human.track(a["session"])
+            return {"orch": o.id, "lead": o.lead}
         if name == "session.show":
             sessions, _ = harness.all_sessions()
             live = next((s for s in sessions if s.session == a["session"]), None)

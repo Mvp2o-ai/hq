@@ -95,6 +95,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .tile .nm{font-weight:600;overflow-wrap:anywhere}
 .tile .meta{display:flex;gap:8px;align-items:center;font-size:13px;opacity:.9}
 .tile button{all:unset;cursor:pointer;font-size:12px;text-decoration:underline;opacity:.85;justify-self:start}
+.tile .acts{display:flex;gap:14px;flex-wrap:wrap}
 
 /* orchestration */
 .hero{background:var(--accent);color:var(--ground);border-radius:4px;padding:14px 16px 16px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,440px);align-items:end}

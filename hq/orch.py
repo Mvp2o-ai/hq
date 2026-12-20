@@ -80,6 +80,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             o.members[m.address] = m
         elif kind == "orch.end":
             o.ended = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
+        elif kind == "orch.reopen":
+            o.ended = None
         elif kind == "orch.closed":
             o.closed = True
         elif kind == "progress":
@@ -99,9 +101,12 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             target = o.members.get(e.get("to", ""))
             if target is not None:
                 target.paused = None
-        elif kind == "done" and sender is not None:
-            sender.done = {"summary": e.get("summary", ""), "ts": ts}
-            sender.paused = None
+        elif kind == "done":
+            # An agent stands itself down; Sam may mark any member done (`for`).
+            target = o.members.get(e.get("for", "")) if e.get("from") == addr.HUMAN else sender
+            if target is not None:
+                target.done = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
+                target.paused = None
     return orchs
 
 
@@ -233,7 +238,8 @@ def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | No
     addr.bind_session(session, address)
 
 
-def adopt(title: str, description: str, members: list[dict], max_wait: float = DEFAULT_MAX_WAIT) -> Orch:
+def adopt(title: str, description: str, members: list[dict], max_wait: float = DEFAULT_MAX_WAIT,
+          by: str | None = None) -> Orch:
     """Record sessions that already exist as one orchestration. Nothing is launched.
 
     members: [{"project", "session", "role", "harness", "cwd", "name"}]; the one with role "lead" leads,
@@ -241,7 +247,7 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
     """
     if not members:
         raise HQError("adopt needs at least one --member.")
-    me = addr.whoami()
+    sender = by or addr.whoami().address
     lead_index = next((i for i, m in enumerate(members) if m.get("role") == "lead"), 0)
     lead_project = members[lead_index]["project"]
     # Validate before anything is written. hq makes every address; a member gives at most a short name.
@@ -255,11 +261,11 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
     if len(set(sessions)) != len(sessions):
         raise HQError("one session is listed twice; a session is one agent.")
     check_free([], sessions)
-    oid = _open(title, description, max_wait, me.address, lead_project, adopted=True)
+    oid = _open(title, description, max_wait, sender, lead_project, adopted=True)
     addresses = [member_address(m["project"], oid, n) for m, n in zip(members, names)]
     for i, (m, a) in enumerate(zip(members, addresses)):
         role = "lead" if i == lead_index else (m.get("role") or "member")
-        core.append(_member_event(oid, me.address, a, role, m.get("harness") or "claude",
+        core.append(_member_event(oid, sender, a, role, m.get("harness") or "claude",
                                   m["session"], m.get("cwd")))
         addr.bind_session(m["session"], a)
     return get(oid)
@@ -275,10 +281,10 @@ def create(title: str, description: str, lead_project: str, by: str,
     return get(oid)
 
 
-def end(summary: str, oid: str | None = None) -> Orch:
-    me = addr.whoami()
+def end(summary: str, oid: str | None = None, by: str | None = None) -> Orch:
+    me = None if by else addr.whoami()
     o = get(oid) if oid else require(me)
     if not o.active:
         raise HQError(f"{o.id} has already ended.")
-    core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
+    core.append({"kind": "orch.end", "orch": o.id, "from": by or me.address, "summary": summary})
     return get(o.id)

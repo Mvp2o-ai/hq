@@ -86,6 +86,17 @@ def orch_json(snap: Snapshot, o: orchs_mod.Orch, at: float) -> dict:
     }
 
 
+def closed_sessions(events: list[dict]) -> dict[str, dict]:
+    """session id -> the session.hidden event, for loose sessions Sam closed and has not reopened."""
+    out: dict[str, dict] = {}
+    for e in events:
+        if e.get("kind") == "session.hidden":
+            out[e["session"]] = e
+        elif e.get("kind") == "session.shown":
+            out.pop(e["session"], None)
+    return out
+
+
 def ask_json(a: dict) -> dict:
     return {"id": a["seq"], "from": a["from"], "to": a.get("to", HUMAN), "orch": a.get("orch"),
             "question": a["question"], "choices": a.get("choices") or [],
@@ -96,6 +107,7 @@ def state(include_finished: bool = False, snap: Snapshot | None = None) -> dict:
     snap = snapshot() if snap is None else snap
     at = core.now()
     members = {m.session for o in snap.orchs.values() if o.active for m in o.members.values()}
+    closed = closed_sessions(snap.events)
     return {
         "at": core.iso(at),
         "orchestrations": [orch_json(snap, o, at) for o in
@@ -103,7 +115,9 @@ def state(include_finished: bool = False, snap: Snapshot | None = None) -> dict:
         "finished": [{"id": o.id, "title": o.title, "accent": o.accent, "ended": core.iso(o.ended["ts"]),
                       "summary": o.ended.get("summary"), "members": list(o.members)}
                      for o in snap.orchs.values() if include_finished and not o.active and not o.closed],
-        "sessions": [s.to_json() for s in snap.sessions if s.session not in members],
+        "sessions": [s.to_json() for s in snap.sessions if s.session not in members and s.session not in closed],
+        "closed": [{"session": sid, "name": e.get("name"), "cwd": e.get("cwd"), "harness": e.get("harness"),
+                    "ts": e["ts"]} for sid, e in closed.items()],
         "asks": [ask_json(a) for a in snap.asks],
         "awake": awake.status(),
         "errors": [f"{h}: {e}" for h, e in snap.errors.items()],

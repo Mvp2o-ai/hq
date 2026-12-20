@@ -142,6 +142,57 @@ class DeskTest(HQTest):
         self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
         self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
 
+    def test_ken_marks_an_orchestration_and_a_member_done_and_reopens(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live["cf-s"] = "busy"
+        self.keyed()
+        self.assertTrue(self.act("member.done", {"orch": oid, "member": f"studio/{oid}"})[1]["ok"])
+        o = self.get_json("/api/state")["orchestrations"][0]
+        cf = next(m for m in o["members"] if m["project"] == "studio")
+        self.assertEqual((cf["state"], cf["done"]["by"]), ("done", "sam"))
+        self.assertIn("cf-s", self.fake.live, "done is bookkeeping: the member's session keeps running")
+        self.assertTrue(self.act("orch.done", {"orch": oid})[1]["ok"])
+        data = self.get_json("/api/state")
+        self.assertEqual((data["orchestrations"], data["finished"][0]["ended"]["summary"]), ([], "marked done by Sam"))
+        self.assertTrue(self.act("orch.reopen", {"orch": oid})[1]["ok"])
+        self.assertEqual(self.get_json("/api/state")["orchestrations"][0]["id"], oid)
+
+    def test_stop_takes_a_list_and_a_closed_session_can_be_resumed(self):
+        self.fake.live.update({"loose-a": "idle", "loose-b": "busy"})
+        self.keyed()
+        status, body = self.act("session.stop", {"sessions": ["loose-a", "loose-b"]})
+        self.assertEqual(body["result"]["stopped"], ["loose-a", "loose-b"])
+        data = self.get_json("/api/state")
+        self.assertEqual(sorted(c["session"] for c in data["closed"]), ["loose-a", "loose-b"])
+        self.assertNotIn("loose-a", [s["session"] for s in data["sessions"]])
+        self.assertIn("not running", self.act("session.done", {"sessions": ["gone"]})[1]["error"])
+        self.assertTrue(self.act("session.reopen", {"session": "loose-a"})[1]["ok"])
+        self.assertEqual(self.fake.resumed[-1], ("loose-a", None))
+        data = self.get_json("/api/state")
+        self.assertEqual([c["session"] for c in data["closed"]], ["loose-b"])
+        self.assertIn("loose-a", [s["session"] for s in data["sessions"]])
+
+    def test_stopping_a_member_does_not_close_it(self):
+        oid = self.start_orch()
+        self.keyed()
+        self.assertTrue(self.act("session.stop", {"sessions": ["lead-s"]})[1]["ok"])
+        data = self.get_json("/api/state")
+        self.assertEqual(data["closed"], [])
+        self.assertEqual(data["orchestrations"][0]["members"][0]["state"], "stopped")
+
+    def test_track_makes_a_loose_session_a_one_agent_orchestration(self):
+        self.fake.live["loose-t"] = "idle"
+        self.keyed()
+        r = self.act("session.track", {"session": "loose-t"})[1]["result"]
+        data = self.get_json("/api/state")
+        o = next(x for x in data["orchestrations"] if x["id"] == r["orch"])
+        self.assertEqual([m["session"] for m in o["members"]], ["loose-t"])
+        self.assertEqual(o["lead"], r["lead"])
+        self.assertNotIn("loose-t", [s["session"] for s in data["sessions"]])
+        self.assertIn("already", self.act("session.track", {"session": "loose-t"})[1]["error"])
+
     def test_show_in_terminal_only_for_a_session_in_a_tab(self):
         from hq import terminal
         self.assertEqual(terminal.tty_path("ttys012\n"), "/dev/ttys012")

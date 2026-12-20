@@ -8,7 +8,7 @@ const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"pa
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
 const MODES=[["","Claude Code's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
 
-const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false};
+const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false,closed:false};
 const LOG=[];
 const LINES={};                       // session id -> {at, lines, busy}: last lines for agent cards
 let seenNotes=0;
@@ -158,11 +158,12 @@ function card(o){
 }
 function tile(s){
   const bringing=D().bringing.includes(s.session),bg=s.kind==="background";
-  const action=bg?`<button data-cmd="session.open" data-args="${A({session:s.session})}">Open</button>`
+  const one=A({session:s.session}),many=A({sessions:[s.session]});
+  const action=bg?`<button data-cmd="session.open" data-args="${one}">Open</button><button data-cmd="session.stop" data-args="${many}" title="Stops it; Resume under Closed brings it back">Stop</button><button data-cmd="session.track" data-args="${one}" title="Make it a one-agent orchestration: mail, waking, a gauge, done">Track it</button>`
     :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for /exit in Terminal · stop waiting</button>`
     :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`
      +`<button data-cmd="session.show" data-args="${A({session:s.session})}">Show in Terminal</button>`;
-  return `<div class="tile" style="${pc(s.project)}"><span class="nm">${esc(s.name||s.session.slice(0,8))}</span><span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span>${action}</div>`;
+  return `<div class="tile" style="${pc(s.project)}"><span class="nm">${esc(s.name||s.session.slice(0,8))}</span><span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span><span class="acts">${action}</span></div>`;
 }
 const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">Shell · ${esc(w.title)}</span><span class="meta">${esc(w.cwd)}${w.alive?"":" · ended"}</span><button data-cmd="shell.show" data-args="${A({window:w.window})}">Open</button></div>`;
 
@@ -212,8 +213,16 @@ function wallView(){
     <section><h2 class="sec">Sessions outside an orchestration</h2><div data-part="loose"></div></section></div>`,
    parts:{
     orchs:orchs.length?`<div class="grid">${orchs.map(card).join("")}</div>`:`<p class="empty">No orchestrations running. Start one with New, or tell any agent “orchestrate this with …”.</p>`,
-    finished:fin.length?`<h2 class="sec">Finished</h2><div class="rows">${fin.map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:"",
-    loose:(loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`}};
+    finished:fin.length?`<h2 class="sec">Finished</h2><div class="rows">${fin.map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.reopen" data-args="${A({orch:f.id})}">Reopen</button><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:"",
+    loose:((loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`)+closedList()}};
+}
+
+// Sessions Sam stopped or closed: off the wall, never deleted; Resume brings one back.
+function closedList(){
+  const c=D().closed||[];if(!c.length)return "";
+  const head=`<p class="desc" style="margin-top:12px"><button class="back" style="margin:0" data-cmd="closed.toggle">${c.length} closed · ${S.closed?"hide":"show"}</button></p>`;
+  if(!S.closed)return head;
+  return head+`<div class="rows">${c.slice().reverse().map(x=>`<div class="rowdone"><strong>${esc(x.name||x.session.slice(0,8))}</strong><span>${esc(x.cwd||"")} · closed ${clock(x.ts)}</span><span class="spacer"></span><button class="btn" data-cmd="session.reopen" data-args="${A({session:x.session})}">Resume</button></div>`).join("")}</div>`;
 }
 
 function orchView(){
@@ -232,10 +241,11 @@ function orchView(){
      <div class="side" data-part="side"></div></div></div>`,
    parts:{
     hero:`<div><button class="back" data-cmd="dashboard.show">← Wall</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
-      <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}</p></div>
+      <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
       <div class="inset">${meter(o)}<p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
-    winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state),
+    winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
+      m.done||o.health==="finished"?null:["member.done",{orch:o.id,member:m.address},"Mark done"]),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>
@@ -330,6 +340,14 @@ const COMMANDS={
  "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
  "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
  "session.bring":{title:"Bring a Terminal session here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
+ "orch.done":{title:"Mark an orchestration done (moves it to Finished; stops nothing)",args:[ORCH,arg("summary","string","A note for Finished",{optional:true})],async run(a){const r=await act("orch.done",a);if(r)toast("Marked done. Reopen is on its row under Finished.")}},
+ "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
+ "member.done":{title:"Mark an agent in an orchestration done",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.done",a)}},
+ "session.stop":{title:"Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.stop",a);if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}},
+ "session.done":{title:"Done with one or more loose sessions: stop them and move them to Closed",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.done",a);if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}},
+ "session.reopen":{title:"Resume a closed session",args:[arg("session","string","The closed session, by id",{choices:"closed"})],async run(a){const r=await act("session.reopen",a);if(r)toast("Resuming… it shows on the wall in a few seconds.")}},
+ "session.track":{title:"Track a loose session as a one-agent orchestration",args:[SESSION],async run(a){const r=await act("session.track",a);if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}},
+ "closed.toggle":{title:"Show or hide closed sessions",run(){S.closed=!S.closed}},
  "session.show":{title:"Show a session's Terminal tab (brings Terminal to the front)",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
@@ -363,7 +381,11 @@ function entries(){
   D().orchestrations.forEach(o=>e.push(["Open "+o.title,"orch.open",{orch:o.id}]));
   if(S.view==="orch"){const o=byId(S.orch);if(o){o.members.forEach(m=>e.push(["Focus "+label(o,m),"window.focus",{orch:o.id,member:m.address}]));e.push(["Wake "+o.title,"orch.wake",{orch:o.id}])}}
   if(S.view!=="wall")e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}]);
-  looseSessions().filter(s=>s.kind==="background").forEach(s=>e.push(["Open session "+(s.name||s.session.slice(0,8)),"session.open",{session:s.session}]));
+  looseSessions().filter(s=>s.kind==="background").forEach(s=>{const n=s.name||s.session.slice(0,8);e.push(["Open session "+n,"session.open",{session:s.session}],["Stop session "+n,"session.stop",{sessions:[s.session]}],["Track session "+n,"session.track",{session:s.session}])});
+  looseSessions().filter(s=>s.kind!=="background").forEach(s=>e.push(["Show in Terminal: "+(s.name||s.session.slice(0,8)),"session.show",{session:s.session}]));
+  (D().closed||[]).forEach(c=>e.push(["Resume closed session "+(c.name||c.session.slice(0,8)),"session.reopen",{session:c.session}]));
+  D().orchestrations.forEach(o=>e.push(["Mark "+o.title+" done","orch.done",{orch:o.id}]));
+  D().finished.forEach(o=>e.push(["Reopen "+o.title,"orch.reopen",{orch:o.id}]));
   D().projects.filter(p=>p.path).forEach(p=>e.push(["Open a shell in "+p.repo,"shell.open",{cwd:p.path}]));
   e.push([D().awake.lid_mode?"Turn lid mode off":"Turn lid mode on","lid.set",{on:!D().awake.lid_mode}],["Let the Mac sleep","awake.sleep",{}],[window.hq.voice&&window.hq.voice.on?"Turn the mic off":"Turn the mic on","mic.toggle",{}]);
   return e;

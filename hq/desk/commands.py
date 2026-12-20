@@ -28,6 +28,11 @@ def _sessions(data: dict) -> list[dict]:
              "state": s.get("state")} for s in data.get("sessions", [])]
 
 
+def _closed(data: dict) -> list[dict]:
+    return [{"value": c["session"], "label": c.get("name") or c["session"][:8], "cwd": c.get("cwd")}
+            for c in data.get("closed", [])]
+
+
 def _asks(data: dict) -> list[dict]:
     human = data.get("human")
     return [{"value": a["id"], "label": a["question"], "from": a["from"], "choices": a.get("choices") or [],
@@ -43,8 +48,8 @@ def _projects(data: dict) -> list[dict]:
     return [{"value": p["repo"], "label": p["repo"], "path": p.get("path")} for p in data.get("projects", [])]
 
 
-KINDS = {"orch": _orchs, "member": _members, "session": _sessions, "ask": _asks, "shell": _shells,
-         "project": _projects}
+KINDS = {"orch": _orchs, "member": _members, "session": _sessions, "closed": _closed, "ask": _asks,
+         "shell": _shells, "project": _projects}
 
 
 def clean(raw) -> list[dict]:
