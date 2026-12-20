@@ -44,7 +44,7 @@ class Resolver:
         self.key = None
 
     def _agent(self, tools: list[dict], system: str):
-        key = json.dumps([tools, system], sort_keys=True)
+        key = json.dumps([tools, system, str(settings_mod.model_path(self.s))], sort_keys=True)
         if self.agent is None or key != self.key:
             os.environ.setdefault("CACTUS_TELEMETRY", "0")
             import cactus                                   # loaded on the first command, not at desk start
@@ -61,7 +61,10 @@ class Resolver:
         """{"id", "commands": [[name, args]...], "confidence", "act": bool, "by", "notes", "reasoning", "ms",
         "fallback_due"}. The record keeps what `fallback()` needs; `public()` is what the page gets."""
         screen = Screen(data, view)
-        tools, system = screen.tools(), screen.facts()
+        learned = screen.tools(learned=True)
+        # A model from a learning round was trained on the full set; the platform's round 3 knows five tools.
+        tools = learned if self.s.get("model_tools") == "learned" else screen.tools()
+        system = screen.facts()
         t0 = time.perf_counter()
         with self.lock:
             r = self._agent(tools, system).complete(text)
@@ -77,8 +80,8 @@ class Resolver:
                # Needle unsure, or sure about a command with an effect: the reasoner answers or confirms.
                "fallback_due": self.s.get("fallback", "claude") != "off"
                and (not act or any(name not in MOVES for name, _ in commands))}
-        self.log({**out, "facts": system, "tools": tools, "view": view})
-        out["_screen"], out["_tools"], out["_facts"] = screen, screen.tools(learned=True), system
+        self.log({**out, "facts": system, "tools": tools, "tools_learned": learned, "view": view})
+        out["_screen"], out["_tools"], out["_facts"] = screen, learned, system
         return out
 
     def fallback(self, r: dict) -> dict:

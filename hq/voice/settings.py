@@ -23,6 +23,7 @@ DEFAULTS = {
     "sounds": False,             # a soft tick when a command runs, a low tone when nothing matched
     "fallback": "claude",        # who answers when Needle is unsure (hq/voice/reasoner.py); "off" asks instead
     "learn": True,               # keep what Sam did after each command, and retrain Needle from it (VOICE-LOOP.md)
+    "model_tools": "five",       # "learned" once a learning round's model (trained on done/stop/wrong) is promoted
 }
 SECRET = {("deepgram", "key")}
 

@@ -50,6 +50,27 @@ def _E(values, desc):
     return {"type": "string", "enum": list(values), "description": desc}
 
 
+def learned_tools(titles: list[str], sessions: list[str]) -> list[dict]:
+    """The functions Needle learns from the loop (wrong, done, stop), for the live screen and for training rows alike."""
+    out = [{"name": "wrong", "description": "Sam says the last voice command did the wrong thing "
+            "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if he says what he "
+            "meant, also call the tool that does it",
+            "parameters": {"type": "object", "properties": {"meant": {
+                "type": "string", "description": "what he meant, in his words, if he said"}}, "required": []}}]
+    if titles:
+        out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
+                    "is stopped). Reopening one is just going to it.",
+                    "parameters": {"type": "object", "properties": {
+                        "orchestration": _E(titles, "the orchestration")}, "required": ["orchestration"]}})
+    if sessions:
+        out.append({"name": "stop", "description": "Stop one or more sessions outside an orchestration "
+                    "(they move to Closed and can be resumed)",
+                    "parameters": {"type": "object", "properties": {"sessions": {
+                        "type": "array", "items": _E(sessions, "a session"),
+                        "description": "the sessions to stop"}}, "required": ["sessions"]}})
+    return out
+
+
 class Screen:
     """One command's view of the cockpit: names for Needle, ids for the desk."""
 
@@ -137,22 +158,7 @@ class Screen:
                  **({"orchestration": _E(titles, "the orchestration to wake")} if titles else {})}, "required": ["action"]}},
         ]
         if learned:
-            out.append({"name": "wrong", "description": "Sam says the last voice command did the wrong thing "
-                        "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if he says what he "
-                        "meant, also call the tool that does it",
-                        "parameters": {"type": "object", "properties": {"meant": {
-                            "type": "string", "description": "what he meant, in his words, if he said"}}, "required": []}})
-            if titles:
-                out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
-                            "is stopped). Reopening one is just going to it.",
-                            "parameters": {"type": "object", "properties": {
-                                "orchestration": _E(titles, "the orchestration")}, "required": ["orchestration"]}})
-            if self.every_session:
-                out.append({"name": "stop", "description": "Stop one or more sessions outside an orchestration "
-                            "(they move to Closed and can be resumed)",
-                            "parameters": {"type": "object", "properties": {"sessions": {
-                                "type": "array", "items": _E(self.every_session, "a session"),
-                                "description": "the sessions to stop"}}, "required": ["sessions"]}})
+            out += learned_tools(titles, list(self.every_session))
         if self.asks:
             choices = list(dict.fromkeys(c for a in self.asks for c in a["choices"]))
             out.append({"name": "answer", "description": "Answer the open question: " + "; ".join(self._ask_text(a) for a in self.asks),

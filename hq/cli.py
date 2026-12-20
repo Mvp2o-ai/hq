@@ -376,6 +376,30 @@ def cmd_admin_grant(args):
     print("done: hq can now schedule wakes and turn lid mode off. Turning it on always asks you.")
 
 
+def cmd_learn(args):
+    from .voice import learn
+    if args.action == "status":
+        st = learn.status()
+        w = st["week"]
+        out(args, st, f"{st['labelled']} commands labelled; {st['misses_since']} misses since the last round"
+            f"{' (a round is due)' if st['due'] else ''}.\nThis week: {w['commands']} commands, Needle alone on "
+            f"{w['needle_alone']}, asked the reasoner on {w['asked_reasoner']}, marked wrong {w['wrong']}.\n"
+            f"Model: {st['model']['model']} ({st['model']['tools']} tools); round: {st['round'].get('phase')}")
+    elif args.action == "run":
+        st = learn.run()
+        print(json.dumps(st, indent=1))
+    elif args.action == "start":
+        learn.start()
+        print("round started; `hq learn status` follows it.")
+    elif args.action == "revert":
+        prev = learn.revert()
+        print(f"back to {prev['model']}")
+    elif args.action == "versions":
+        out(args, learn.versions(), "\n".join(
+            f"{v['ts']}  " + (f"round {v['round']}: {v['model']}  ({v['gate'].get('why')})" if "round" in v
+                              else f"reverted to {v['model']}") for v in learn.versions()) or "no rounds yet")
+
+
 def cmd_desk(args):
     try:
         from .desk import server
@@ -530,6 +554,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq schedule wakes and turn lid mode off "
              "(asks for your password; --show prints the grant). Turning lid mode on is never granted")
     sp.add_argument("--show", action="store_true")
+    sp = cmd(sub, "learn", cmd_learn, "Needle's learning loop: status, run a round (spends one Cactus platform run), "
+             "versions, revert to the previous model", True)
+    sp.add_argument("action", choices=["status", "run", "start", "versions", "revert"])
     sp = cmd(sub, "desk", cmd_desk, "CLI Cockpit: the local page that shows every orchestration and session; "
              "runs until Ctrl+C (the work does not stop with it)")
     sp.add_argument("--port", type=int, default=4700)

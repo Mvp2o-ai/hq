@@ -43,8 +43,12 @@ function onVoice(m){
     if(V.on&&was!==JSON.stringify([m.settings.provider,m.settings.deepgram])){stopCapture();startCapture()}   // provider switched in place
     else if(V.on&&!V.rec&&!V.audio)startCapture();
     if(saved){V.pop=false;toast("Voice settings saved.")}
+    if(V.pop)voiceSend({type:"learn.status"});
     popover()}
   else if(m.type==="settings.error"){V.popErr=m.text;popover()}
+  else if(m.type==="learn"){V.learn=m;const el=$("#vlearn");if(el)el.innerHTML=learnStatus();
+    clearTimeout(V.learnPoll);                  // follow a running round while the settings are open
+    if(V.pop&&["starting","labelling","training","gating"].includes((m.round||{}).phase))V.learnPoll=setTimeout(()=>voiceSend({type:"learn.status"}),15000)}
   else if(m.type==="lag"){V.lag=m.ms}
   else if(m.type==="interim"){V.interim=m.text}
   else if(m.type==="dictate"){
@@ -247,6 +251,7 @@ function popover(){
    <fieldset><legend>Learning</legend>
     <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, 1–3 s)</small></label>
     <label class="vinline"><input type="checkbox" name="learn" ${s.learn?"checked":""}> Learn from what I do next, and retrain Needle from it</label>
+    <div id="vlearn">${learnStatus()}</div>
    </fieldset>
    <label class="vinline"><input type="checkbox" name="sounds" ${s.sounds?"checked":""}> A tick when a command runs, a low tone when none matched</label>
    ${V.popErr?`<p class="verr" role="alert">${esc(V.popErr)}</p>`:""}
@@ -254,6 +259,19 @@ function popover(){
   </form>`;
   $("#vform").onsubmit=e=>{e.preventDefault();saveSettings(new FormData(e.target))};
 }
+// The learning loop's status and its two actions. A round spends one Cactus platform run, so only this click starts one.
+function learnStatus(){
+  const l=V.learn;if(!l)return `<p class="vmuted">Loading learning status…</p>`;
+  const r=l.round||{},w=l.week||{},busy=["starting","labelling","training","gating"].includes(r.phase);
+  const last=r.phase==="done"?(r.promoted?`Round ${r.round}: promoted (${r.why}).`:`Round ${r.round}: kept the old model (${r.why}).`)
+    :r.phase==="failed"?`Round ${r.round} failed: ${r.error}`:busy?`Round ${r.round||""}: ${r.phase}…`:"";
+  return `<p class="vmuted">${l.labelled} commands labelled · ${l.misses_since} misses since the last round${l.due?" · <b>a round is due</b>":""}<br>
+   This week: ${w.commands||0} commands, Needle alone on ${w.needle_alone||0}, Haiku asked on ${w.asked_reasoner||0}, marked wrong ${w.wrong||0}<br>
+   Model: ${esc((l.model.model||"").split("/").pop())}${last?"<br>"+esc(last):""}${l.error?`<br><span class="verr">${esc(l.error)}</span>`:""}</p>
+   <div class="vactions" style="justify-content:flex-start"><button type="button" class="btn" data-cmd="learn.start" ${busy||!l.learn?"disabled":""} title="Trains on the Cactus platform: spends one run of your plan">Train a round now</button>
+   ${l.versions?`<button type="button" class="btn" data-cmd="learn.revert" title="Go back to the model before this one">Revert model</button>`:""}</div>`;
+}
+
 function saveSettings(d){
   const n=k=>Number(d.get(k)),followups={};
   for(const p of unlist(d.get("again")))followups[p]="again";
@@ -308,12 +326,14 @@ Object.assign(COMMANDS,{
    const box=promptBox();if(!box){V.status=MENU+": answer it first.";strip();return"menu open"}
    typeInto(V.held,box);V.held="";V.status="";strip()}},
  "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms,o.id,o.by,"picked")}},
+ "learn.start":{title:"Train a Needle round now (spends one Cactus platform run)",voice:false,run(){voiceSend({type:"learn.start"})}},
+ "learn.revert":{title:"Revert Needle to the previous model",voice:false,run(){voiceSend({type:"learn.revert"})}},
  "voice.wrong":{title:"The last voice command was wrong (records it so voice learns)",args:[{name:"meant",type:"string",description:"What you meant, in your words",optional:true}],run(a){
    if(!V.last){V.status="No voice command to mark wrong.";strip();return "nothing to mark"}
    outcome(V.last.id,"wrong",null,a.meant);V.wrongId=V.last.id;V.status=`Marked wrong: “${V.last.said||"the last command"}”. Thanks, voice learns from it.`;strip()}},
  "voice.dismiss":{title:"Dismiss what voice offered",run(){const o=V.offer;V.offer=null;V.status="Dismissed.";if(o){outcome(o.id,"dismissed");watch(o.id)}strip()}},
  "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
- "voice.settings":{title:"Voice settings",run(){V.pop=!V.pop;V.popErr="";if(V.pop)voiceSocket();popover()}},
+ "voice.settings":{title:"Voice settings",run(){V.pop=!V.pop;V.popErr="";if(V.pop){voiceSocket();voiceSend({type:"learn.status"})}popover()}},
  "voice.settings.close":{title:"Close voice settings",run(){V.pop=false;popover();if(!V.on&&V.ws){const w=V.ws;V.ws=null;w.close()}}},
 });
 window.hq.voice=V;

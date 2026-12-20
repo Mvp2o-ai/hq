@@ -25,6 +25,8 @@ import time
 
 from aiohttp import WSMsgType, web
 
+from ..core import HQError
+from . import learn
 from . import settings as settings_mod
 from .deepgram import Deepgram, keyterms
 from .resolver import Resolver
@@ -92,6 +94,18 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
             args = {"direction": args["direction"], "amount": "lines", "count": 5}
         await send({"type": "calls", "said": which, "commands": [["view.scroll", args]], "notes": [],
                     "confidence": None, "ms": 0, "act": True, "followup": True})
+
+    async def learning(kind: str) -> None:
+        """The Voice settings' Learning section: status, start a round (Sam's click spends a Cactus run), revert."""
+        try:
+            if kind == "learn.start":
+                await asyncio.to_thread(learn.start)
+            elif kind == "learn.revert":
+                await asyncio.to_thread(learn.revert)
+                resolver.s = settings_mod.load()
+            await send({"type": "learn", **await asyncio.to_thread(learn.status)})
+        except HQError as exc:
+            await send({"type": "learn", "error": str(exc), **await asyncio.to_thread(learn.status)})
 
     async def apply(actions: list[dict]) -> None:
         for a in actions:
@@ -170,6 +184,8 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
                 await apply(seg.final(text, clock()) if d.get("final") else seg.interim(text, clock()))
             elif kind == "settings.set":
                 await set_settings(d.get("settings"))
+            elif kind in ("learn.status", "learn.start", "learn.revert"):
+                await learning(kind)
             elif kind == "outcome" and isinstance(d.get("id"), str):
                 resolver.outcome(d["id"], {k: d.get(k) for k in ("what", "command", "after")})
             elif kind == "ran":

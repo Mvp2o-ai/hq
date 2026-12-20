@@ -364,6 +364,108 @@ class FallbackTest(unittest.TestCase):
             settings.update(S, {"fallback": "gpt"})
 
 
+class LearnTest(unittest.TestCase):
+    """The loop: what Sam did becomes labels and training rows; the gate decides; versions can be reverted."""
+
+    def setUp(self):
+        from hq.voice import reasoner
+        self.home = tempfile.mkdtemp()
+        os.environ["HQ_HOME"] = self.home
+        self.reasoners = reasoner.REASONERS
+        self.fake = FakeJudge()
+        reasoner.REASONERS = {**self.reasoners, "claude": self.fake}
+        screen = Screen(DATA, VIEW)
+        self.facts, self.tools = screen.facts(), screen.tools(learned=True)
+
+    def tearDown(self):
+        from hq.voice import reasoner
+        reasoner.REASONERS = self.reasoners
+        os.environ.pop("HQ_HOME", None)
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def log(self, *recs):
+        with open(Path(self.home) / "voice.jsonl", "a") as f:
+            for r in recs:
+                f.write(json.dumps({"ts": "2026-12-20T10:00:00Z", **r}) + "\n")
+
+    def command(self, rid, said, calls, *outcomes, fallback=None):
+        self.log({"id": rid, "said": said, "facts": self.facts, "tools": [], "tools_learned": self.tools,
+                  "calls": calls, "confidence": 0.8})
+        if fallback is not None:
+            self.log({"id": rid, "fallback": {"by": "claude", "calls": fallback, "commands": [["x", {}]] if fallback else []}})
+        for o in outcomes:
+            self.log({"id": rid, "outcome": o})
+
+    def test_what_ken_did_becomes_labels(self):
+        from hq.voice import learn
+        go = [{"name": "go_to", "arguments": {"place": "New billing tiers"}}]
+        restore = [{"name": "window", "arguments": {"action": "restore"}}]
+        self.command("ran1", "open new billing tiers", go, {"what": "ran"})
+        self.command("haiku", "reopen new billing tiers", restore, {"what": "ran"}, fallback=go)
+        self.command("wrong", "kill grafana", go, {"what": "ran"}, {"what": "wrong", "meant": "stop it"})
+        self.command("unclear", "hmm", restore, {"what": "ran"}, {"what": "dismissed"})
+        self.command("quiet", "nothing after", [])
+        self.fake.verdicts = {"kill grafana": ("wrong", []), "hmm": ("unclear", [])}
+        labs = {x["id"]: x for x in learn.labels()}
+        self.assertEqual(set(labs), {"ran1", "haiku", "wrong"})
+        self.assertEqual(labs["haiku"]["calls"], go, "the reasoner's answer that ran and was kept")
+        self.assertTrue(labs["haiku"]["miss"], "Needle had it wrong")
+        self.assertEqual((labs["wrong"]["calls"], labs["wrong"]["source"]), ([], "judge"))
+        self.assertIn("stop it", self.fake.seen["kill grafana"], "the judge sees what Sam meant")
+        learn.labels()
+        self.assertEqual(self.fake.count, 2, "judgments are cached, not asked again")
+        self.assertEqual(learn.labels()[0]["test"], learn.labels()[0]["test"], "the test split is fixed by id")
+
+    def test_base_rows_get_the_learned_tools_from_their_own_screen(self):
+        from hq.voice import learn
+        row = {"system": "view: the wall; orchestration Billing: not on screen; agents: A (red); "
+                         "sessions: grafana panel (blue), iam policy (teal)", "query": "q", "answers": [],
+               "tools": [{"name": "go_to"}]}
+        tools = {t["name"]: t for t in learn.augment(row)["tools"]}
+        self.assertEqual(tools["done"]["parameters"]["properties"]["orchestration"]["enum"], ["Billing"])
+        self.assertEqual(tools["stop"]["parameters"]["properties"]["sessions"]["items"]["enum"],
+                         ["grafana panel", "iam policy"])
+        self.assertIn("wrong", tools)
+
+    def test_the_gate_and_versions(self):
+        from hq.voice import learn
+        d = Path(self.home) / "round"
+        learn._write(d / "validation.jsonl", [{"system": "", "query": "q", "tools": [], "answers": []}] * 100)
+        learn._write(d / "ken_test.jsonl", [{"system": "", "query": "k", "tools": [], "answers": []}] * 10)
+        scores = {}
+        real = learn.score
+        learn.score = lambda w, rows, tools: scores[(w, len(rows))]
+        self.addCleanup(setattr, learn, "score", real)
+        cur = learn.current()["model"]
+        scores.update({("new", 100): {"right": 90, "risky": 0}, (cur, 100): {"right": 91, "risky": 0},
+                       ("new", 10): {"right": 8, "risky": 0}, (cur, 10): {"right": 6, "risky": 0}})
+        self.assertTrue(learn.gate("new", d)["pass"])
+        scores[("new", 100)] = {"right": 80, "risky": 0}
+        self.assertEqual(learn.gate("new", d)["why"], "worse on validation")
+        scores[("new", 100)], scores[("new", 10)] = {"right": 91, "risky": 1}, {"right": 8, "risky": 0}
+        self.assertEqual(learn.gate("new", d)["why"], "more confident wrong effects")
+        model = Path(self.home) / "new.cact"
+        model.write_bytes(b"x")
+        dest = learn.promote(model, 4, {"pass": True, "why": "better"}, None)
+        self.assertEqual(learn.current(), {"model": str(dest), "tools": "learned"})
+        self.assertEqual(learn.revert()["model"], cur)
+        self.assertEqual(learn.current(), {"model": cur, "tools": "five"})
+
+
+class FakeJudge:
+    name = "claude"
+
+    def __init__(self):
+        self.verdicts, self.seen, self.count = {}, {}, 0
+
+    def complete(self, system, text, schema):
+        self.count += 1
+        case = json.loads(text)
+        self.seen[case["said"]] = text
+        verdict, calls = self.verdicts[case["said"]]
+        return {"verdict": verdict, "calls": calls, "reasoning": "r"}
+
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
