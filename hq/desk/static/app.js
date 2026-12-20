@@ -45,7 +45,7 @@ async function act(name,args){
 
 function connectState(){
   const ws=new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen=()=>{S.online=true;render()};
+  ws.onopen=()=>{S.online=true;ws.send(JSON.stringify({type:"commands",commands:schema()}));render()};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type!=="state")return;
     if(S.build&&m.state.build!==S.build){location.reload();return}      // hq was updated: load the new page
     S.build=m.state.build;S.data=m.state;showNotes();render()};
@@ -293,41 +293,56 @@ function topbar(){
 
 // ----- Commands ---------------------------------------------------------------------------
 
+// Typed arguments. `choices` names the kind of thing an argument picks (orch, member, session, ask, shell,
+// project); the server fills in the live choices for GET /api/commands. voice:false keeps a command that is hard
+// to undo off voice: one misheard utterance must not run it.
+const arg=(name,type,description,more)=>({name,type,description,...more});
+const ORCH=arg("orch","string","The orchestration, by id",{choices:"orch"});
+const SESSION=arg("session","string","The session, by id",{choices:"session"});
+const SHELL=arg("window","string","The shell window",{choices:"shell"});
+
 const COMMANDS={
  "dashboard.show":{title:"Show the wall",run(){S.view="wall";S.max=false}},
- "orch.open":{title:"Open an orchestration",args:["orch"],run(a){const o=byId(a.orch);if(!o)return"no orchestration "+a.orch;
+ "orch.open":{title:"Open an orchestration",args:[ORCH],run(a){const o=byId(a.orch);if(!o)return"no orchestration "+a.orch;
    S.view="orch";S.orch=o.id;S.max=false;const b=o.members.find(m=>m.state==="blocked");S.focus=(b||o.members.find(m=>m.address===o.lead)||o.members[0]).address}},
- "window.focus":{title:"Focus an agent's window",args:["orch","member"],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
+ "window.focus":{title:"Focus an agent's window",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
  "window.maximize":{title:"Maximize the focused window",run(){S.max=true}},
  "window.restore":{title:"Restore the focused window",run(){S.max=false}},
  "window.reattach":{title:"Reattach the focused window",run(){if(T.term){termMsg(null);connectTerm()}}},
- "session.open":{title:"Open a session's window",args:["session"],run(a){S.view="session";S.session=a.session;S.window=null;S.max=true}},
- "shell.open":{title:"Open a shell",args:["cwd"],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
- "shell.show":{title:"Show a shell",args:["window"],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
- "window.close":{title:"Close a shell",args:["window"],async run(a){await act("window.close",a);S.view="wall";S.window=null}},
- "ask.answer":{title:"Answer a question",args:["ask","text"],async run(a){const r=await act("ask.answer",a);return r?"answered; message "+r.message:"failed"}},
+ "session.open":{title:"Open a session's window",args:[SESSION],run(a){S.view="session";S.session=a.session;S.window=null;S.max=true}},
+ "shell.open":{title:"Open a shell",args:[arg("cwd","string","The folder to start in; empty means home",{optional:true})],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
+ "shell.show":{title:"Show a shell",args:[SHELL],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
+ "window.close":{title:"Close a shell",voice:false,args:[SHELL],async run(a){await act("window.close",a);S.view="wall";S.window=null}},
+ "ask.answer":{title:"Answer a question",args:[arg("ask","integer","The question",{choices:"ask"}),arg("text","string","The answer: one of its choices, or free text")],async run(a){const r=await act("ask.answer",a);return r?"answered; message "+r.message:"failed"}},
  "needs.next":{title:"Go to the next thing that needs you",run(){
    for(const o of D().orchestrations){const m=o.members.find(x=>x.state==="blocked")||o.members.find(x=>humanAsks(o).some(q=>q.blocking&&q.from===x.address));
      if(m){S.view="orch";S.orch=o.id;S.focus=m.address;S.max=false;return}}
    const s=D().sessions.find(x=>x.state==="blocked");if(s)return COMMANDS["session.open"].run({session:s.session})}},
  "orch.new":{title:"New orchestration",run(){S.dlg=true;S.pal=false}},
- "orch.start":{title:"Start an orchestration",args:["title","description","lead","members","maxWait","permissionMode"],async run(a){
+ "orch.start":{title:"Start an orchestration",voice:false,args:[arg("title","string","A short title"),
+   arg("description","string","What it is for"),arg("lead","string","The lead's project",{choices:"project"}),
+   arg("members","array","The other projects",{choices:"project"}),arg("maxWait","string","How long an agent waits for an answer, like 30m",{optional:true}),
+   arg("permissionMode","string","Permission mode for the agents",{enum:MODES.map(m=>m[0]),optional:true})],async run(a){
    toast("Starting the lead in "+a.lead+"…");const r=await act("orch.start",a);if(!r)return"failed";
    S.dlg=false;S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}},
- "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:["orch"],async run(a){await act("orch.wake",a)}},
- "orch.closeout":{title:"Close out a finished orchestration",args:["orch"],async run(a){await act("orch.closeout",a)}},
- "session.resume":{title:"Resume a stopped session",args:["session"],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
- "session.bring":{title:"Bring a Terminal session here",args:["session"],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
- "session.bring.cancel":{title:"Stop waiting to bring a session here",args:["session"],async run(a){await act("session.bring.cancel",a)}},
+ "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:[ORCH],async run(a){await act("orch.wake",a)}},
+ "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
+ "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
+ "session.bring":{title:"Bring a Terminal session here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
+ "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
- "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:["on"],async run(a){
+ "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:[arg("on","boolean","On (true) or off (false)")],async run(a){
    if(a.on)toast("Approve lid mode with your fingerprint on the Mac…");
    const r=await act("lid.set",{on:!!a.on});if(r)toast(a.on?"Lid mode on: the lid can close while agents hold the Mac awake.":"Lid mode off.")}},
  "awake.sleep":{title:"Let the Mac sleep (drop every hold and timed wake)",async run(){const r=await act("awake.sleep",{});if(r)toast(r.released.length?"Released: "+r.released.join(", "):"Nothing was holding the Mac awake.")}},
  "palette.open":{title:"Open the command list",run(){S.pal=true;S.dlg=false}},
  "overlay.close":{title:"Close",run(){S.pal=false;S.dlg=false}},
 };
-window.hq={commands:COMMANDS,run,state:()=>S.data};      // for WebMCP; voice.js adds the mic commands
+window.hq={commands:COMMANDS,run,state:()=>S.data,schema};   // for WebMCP; voice.js adds the mic commands
+
+function schema(){            // what GET /api/commands serves (the server adds live choices)
+  return Object.entries(COMMANDS).map(([name,c])=>({name,title:c.title,voice:c.voice!==false,args:c.args||[]}));
+}
 
 async function run(name,a={},via){
   const c=COMMANDS[name];if(!c)return;

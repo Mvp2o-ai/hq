@@ -303,6 +303,52 @@ class VoiceSocketTest(test_desk.DeskTest):
         got = self.run_(talk())
         self.assertEqual(got, [{"type": "dictate", "text": "hello there"}, {"type": "submit"}])
 
+    def test_the_command_list_comes_from_the_page_with_live_choices(self):
+        self.keyed()
+        self.assertEqual(self.run_(self.client.get("/api/commands")).status, 503)     # no page yet
+        page = [
+            {"name": "orch.open", "title": "Open an orchestration", "voice": True,
+             "args": [{"name": "orch", "type": "string", "description": "The orchestration", "choices": "orch"}]},
+            {"name": "ask.answer", "title": "Answer a question",
+             "args": [{"name": "ask", "type": "integer", "description": "", "choices": "ask"},
+                      {"name": "text", "type": "string", "description": "The answer"}]},
+            {"name": "orch.closeout", "title": "Close out", "voice": False,
+             "args": [{"name": "orch", "type": "string", "choices": "orch"}]},
+            {"name": "view.scroll", "args": [{"name": "direction", "type": "string", "enum": ["up", "down"]},
+                                             {"name": "evil", "type": "function"}, {"name": "x", "type": "string", "choices": "secrets"}]},
+            "not a command",
+        ]
+
+        async def connect():
+            ws = await self.client.ws_connect("/ws", headers={"Origin": self.origin})
+            await ws.receive()                                    # the first state push
+            await ws.send_str(json.dumps({"type": "commands", "commands": page}))
+            for _ in range(50):
+                if self.desk.commands is not None:
+                    break
+                await asyncio.sleep(0.02)
+            await ws.close()
+        self.run_(connect())
+        self.desk.last_state = {
+            "human": "sam", "orchestrations": [{"id": "nbo-3f2a", "title": "New button", "description": "the button",
+                                               "members": []}],
+            "finished": [{"id": "old-1", "title": "Old work"}],
+            "asks": [{"id": 7, "to": "sam", "from": "hub", "question": "Ship it?", "choices": ["yes", "no"]},
+                     {"id": 8, "to": "hub", "from": "hq", "question": "not for Sam"}],
+            "sessions": [], "shells": [], "projects": []}
+        got = {c["name"]: c for c in self.get_json("/api/commands")["commands"]}
+        self.assertEqual([c["value"] for c in got["orch.open"]["args"][0]["choices"]], ["nbo-3f2a", "old-1"])
+        self.assertEqual(got["orch.open"]["args"][0]["choices"][0]["label"], "New button")
+        self.assertEqual([(c["value"], c["choices"]) for c in got["ask.answer"]["args"][0]["choices"]],
+                         [(7, ["yes", "no"])])
+        self.assertTrue(got["ask.answer"]["voice"])                           # voice unless the page says not
+        self.assertEqual(got["view.scroll"]["args"], [{"name": "direction", "type": "string", "description": "",
+                                                       "enum": ["up", "down"]},
+                                                      {"name": "x", "type": "string", "description": ""}])
+        voice = [c["name"] for c in self.get_json("/api/commands?voice=1")["commands"]]
+        self.assertNotIn("orch.closeout", voice)
+        self.assertIn("orch.open", voice)
+
     def test_the_voice_socket_needs_the_key(self):
         async def try_it():
             r = await self.client.get("/ws/voice")

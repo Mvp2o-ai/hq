@@ -63,6 +63,7 @@ function onVoice(m){
 async function runVoice(cmds,said,conf,ms){
   V.offer=null;
   for(const [name,args] of cmds){
+    if(COMMANDS[name]&&COMMANDS[name].voice===false){V.status=`Not by voice: ${name}. Use a click or the palette.`;strip();return}
     await run(name,args,"voice");
     voiceSend({type:"ran",name,args});
   }
@@ -179,7 +180,8 @@ Object.assign(COMMANDS,{
  "mic.on":{title:"Turn the mic on",run(){micOn()}},
  "mic.off":{title:"Turn the mic off",run(){micOff()}},
  "mic.toggle":{title:"Turn the mic on or off",run(){V.on?micOff():micOn()}},
- "view.scroll":{title:"Scroll the focused terminal, or the page",args:["direction","amount","count"],run(a){
+ "view.scroll":{title:"Scroll the focused terminal, or the page",args:[arg("direction","string","Which way",{enum:["up","down","top","bottom"]}),
+   arg("amount","string","Pages or lines",{enum:["pages","lines"],optional:true}),arg("count","integer","How many; 1 if left out",{optional:true})],run(a){
    if(!["up","down","top","bottom"].includes(a.direction))return"no direction";
    liveTerm()?scrollTerm(a):scrollPage(a)}},
  "prompt.submit":{title:"Submit the focused window's prompt (Enter)",run(){

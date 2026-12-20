@@ -7,9 +7,10 @@ website open in the browser could otherwise talk to this port.
   GET  /                 the page
   GET  /api/state        everything the page shows (the same state as `hq state`, plus colors and windows)
   GET  /api/lines        the last lines of a background session's screen, for agent cards
+  GET  /api/commands     the page's command list, typed, with live choices (?voice=1: only what voice may run)
   POST /api/act          Sam's actions: answer, lid mode, let the Mac sleep, resume, bring here,
                          start, close out, wake, open or close a shell
-  WS   /ws               state, pushed every 2 seconds
+  WS   /ws               state, pushed every 2 seconds; the page sends its command schema on connect
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
   WS   /ws/voice         voice: transcripts and the page's view in, dictation and commands out (hq/voice)
 
@@ -34,6 +35,7 @@ from aiohttp import WSMsgType, web
 from .. import address as addr
 from .. import awake, core, harness, launch, projects, state, verbs
 from ..core import HQError, parse_duration
+from . import commands as commands_mod
 from .terms import Terms
 
 STATIC = Path(__file__).parent / "static"
@@ -84,6 +86,7 @@ class Desk:
         self.sessions: list[harness.Session] = []
         self.last_state: dict | None = None         # the latest state built, for voice commands
         self.voice = None                           # hq.voice Resolver, made on the first voice socket
+        self.commands: list[dict] | None = None     # the page's command schema, sent when it connects
         # The page's files as served by this server; a page holding older ones reloads itself.
         self.build = hashlib.sha1(b"".join(p.read_bytes() for p in sorted(STATIC.rglob("*")) if p.is_file())).hexdigest()[:12]
 
@@ -299,11 +302,26 @@ def make_app(desk: Desk) -> web.Application:
         desk.watchers.add(ws)
         try:
             await ws.send_str(json.dumps({"type": "state", "state": await asyncio.to_thread(desk.build_state)}))
-            async for _ in ws:
-                pass
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    d = json.loads(msg.data)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("type") == "commands":
+                    desk.commands = commands_mod.clean(d.get("commands"))
         finally:
             desk.watchers.discard(ws)
         return ws
+
+    async def api_commands(request):
+        if desk.commands is None:
+            return web.json_response({"ok": False, "error": "the command list comes from the page: open the cockpit once"},
+                                     status=503)
+        data = desk.last_state or await asyncio.to_thread(desk.build_state)
+        voice_only = request.query.get("voice") in ("1", "true")
+        return web.json_response({"ok": True, "commands": commands_mod.expand(desk.commands, data, voice_only)})
 
     async def ws_term(request):
         wid = request.query.get("window", "")
@@ -344,6 +362,7 @@ def make_app(desk: Desk) -> web.Application:
     app.router.add_get("/api/state", api_state)
     app.router.add_get("/api/lines", api_lines)
     app.router.add_post("/api/act", api_act)
+    app.router.add_get("/api/commands", api_commands)
     app.router.add_get("/ws", ws_state)
     app.router.add_get("/ws/term", ws_term)
     app.router.add_get("/ws/voice", ws_voice)
