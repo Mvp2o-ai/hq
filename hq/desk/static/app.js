@@ -8,7 +8,7 @@ const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"pa
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
 const MODES=[["","Claude Code's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
 
-const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false,closed:false};
+const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false,closed:false,finished:false};
 const LOG=[];
 const LINES={};                       // session id -> {at, lines, busy}: last lines for agent cards
 let seenNotes=0;
@@ -151,7 +151,7 @@ const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">
 
 function card(o){
   return `<article class="card" style="--accent:${o.accent}">
-    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div>${healthPill(o)}</div>
+    <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">Done</button></div></div>
     <div class="in"><p class="desc">${esc(o.description)}</p>${meter(o)}
      <p class="note">${esc(o.note||"No progress reported yet.")} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
      <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${humanAsks(o).map(askBox).join("")}</div></article>`;
@@ -213,7 +213,7 @@ function wallView(){
     <section><h2 class="sec">Sessions outside an orchestration</h2><div data-part="loose"></div></section></div>`,
    parts:{
     orchs:orchs.length?`<div class="grid">${orchs.map(card).join("")}</div>`:`<p class="empty">No orchestrations running. Start one with New, or tell any agent “orchestrate this with …”.</p>`,
-    finished:fin.length?`<h2 class="sec">Finished</h2><div class="rows">${fin.map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.reopen" data-args="${A({orch:f.id})}">Reopen</button><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:"",
+    finished:fin.length?`<p class="desc"><button class="back" style="margin:0" data-cmd="finished.toggle">${fin.length} finished · ${S.finished?"hide":"show"}</button></p>`+(S.finished?`<div class="rows">${fin.slice().reverse().map(f=>`<div class="rowdone" style="--accent:${f.accent}"><strong><button class="back" style="margin:0;font:inherit" data-cmd="orch.open" data-args="${A({orch:f.id})}">${esc(f.title)}</button></strong><span>100% · finished ${clock(f.ended.ts)} · ${esc(f.members.map(m=>m.project).filter((v,i,x)=>x.indexOf(v)===i).join(", "))}</span><span>${esc(f.ended.summary||"")}</span><span class="spacer"></span><button class="btn" data-cmd="orch.reopen" data-args="${A({orch:f.id})}">Reopen</button><button class="btn" data-cmd="orch.closeout" data-args="${A({orch:f.id})}" title="Stops its background sessions and removes clean worktrees">Close out</button></div>`).join("")}</div>`:""):"",
     loose:((loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`)+closedList()}};
 }
 
@@ -348,6 +348,7 @@ const COMMANDS={
  "session.reopen":{title:"Resume a closed session",args:[arg("session","string","The closed session, by id",{choices:"closed"})],async run(a){const r=await act("session.reopen",a);if(r)toast("Resuming… it shows on the wall in a few seconds.")}},
  "session.track":{title:"Track a loose session as a one-agent orchestration",args:[SESSION],async run(a){const r=await act("session.track",a);if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}},
  "closed.toggle":{title:"Show or hide closed sessions",run(){S.closed=!S.closed}},
+ "finished.toggle":{title:"Show or hide finished orchestrations",voice:false,run(){S.finished=!S.finished}},
  "session.show":{title:"Show a session's Terminal tab (brings Terminal to the front)",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
