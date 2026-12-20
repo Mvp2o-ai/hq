@@ -7,6 +7,7 @@ real model when ~/.hq/voice/models has it; the rest need only the standard libra
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import shutil
@@ -275,6 +276,7 @@ MODEL = settings.model_path(settings.load())
 
 
 @unittest.skipUnless(MODEL.exists(), f"no voice model at {MODEL}")
+@unittest.skipUnless(importlib.util.find_spec("cactus"), "cactus-compute is not installed (requirements.txt)")
 class ResolverTest(unittest.TestCase):
     def test_the_model_resolves_spoken_commands_on_the_desk(self):
         from hq.voice.resolver import Resolver
