@@ -13,18 +13,32 @@ from .core import HQError
 SHOW = """on run argv
   set want to item 1 of argv
   tell application "Terminal"
+    set wid to missing value
     repeat with w in windows
+      set i to 0
       repeat with t in tabs of w
+        set i to i + 1
         if tty of t is want then
-          set selected of t to true
-          set index of w to 1
-          activate
-          return "shown"
+          set wid to id of w
+          set ti to i
+          exit repeat
         end if
       end repeat
+      if wid is not missing value then exit repeat
     end repeat
+    if wid is missing value then return "none"
+    -- By window id: raising a window reorders `windows`, so index-based references would point elsewhere.
+    set miniaturized of window id wid to false
+    set selected tab of window id wid to tab ti of window id wid
+    set frontmost of window id wid to true
+    activate
+    -- Terminal raises the window a moment later; read back what is really in front.
+    repeat 10 times
+      if tty of selected tab of front window is want then exit repeat
+      delay 0.1
+    end repeat
+    return tty of selected tab of front window
   end tell
-  return "none"
 end run"""
 
 
@@ -58,5 +72,8 @@ def show(pid: int | str) -> None:
     if out.returncode != 0:
         raise HQError("Terminal did not answer. If macOS asked, allow hq to control Terminal "
                       f"(System Settings → Privacy & Security → Automation). {out.stderr.strip()[:200]}")
-    if out.stdout.strip() != "shown":
+    got = out.stdout.strip()
+    if got == "none":
         raise HQError(f"no Terminal tab is on {tty}. It may be in iTerm, Warp or an editor's terminal.")
+    if got != tty:
+        raise HQError(f"Terminal brought {got} to the front instead of {tty}.")
