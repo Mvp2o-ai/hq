@@ -151,8 +151,11 @@ class DeskTest(HQTest):
         self.assertTrue(self.act("member.done", {"orch": oid, "member": f"studio/{oid}"})[1]["ok"])
         o = self.get_json("/api/state")["orchestrations"][0]
         cf = next(m for m in o["members"] if m["project"] == "studio")
-        self.assertEqual((cf["state"], cf["done"]["by"]), ("done", "sam"))
+        self.assertEqual((cf["state"], cf["done"]["by"]), ("working", "sam"), "a busy session shows working, stood down or not")
         self.assertIn("cf-s", self.fake.live, "done is bookkeeping: the member's session keeps running")
+        self.fake.live["cf-s"] = "idle"
+        cf = next(m for m in self.get_json("/api/state")["orchestrations"][0]["members"] if m["project"] == "studio")
+        self.assertEqual(cf["state"], "done", "once it stops working it shows stood down")
         self.assertTrue(self.act("orch.done", {"orch": oid})[1]["ok"])
         data = self.get_json("/api/state")
         self.assertEqual((data["orchestrations"], data["finished"][0]["ended"]["summary"]), ([], "marked done by Sam"))

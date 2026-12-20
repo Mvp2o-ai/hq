@@ -454,6 +454,8 @@ class StateAndQuestions(HQTest):
         with self.agent("studio", "cf-s"):
             ask = self.hq("ask", "Which bucket?", "--blocking", "--choice", "shared", "--choice", "new").split()[1]
         self.assertEqual(self.as_json("orch", "show", oid)["health"], "needs you")
+        self.assertEqual(self.member(oid, "studio")["state"], "working", "still running after asking: working")
+        self.fake.live["cf-s"] = "idle"
         self.assertEqual(self.member(oid, "studio")["state"], "blocked")
         blocking = self.as_json("asks", "--blocking")
         self.assertEqual([a["id"] for a in blocking], [int(ask)])

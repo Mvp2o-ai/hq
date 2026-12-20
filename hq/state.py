@@ -40,13 +40,17 @@ def snapshot(events: list[dict] | None = None) -> Snapshot:
 
 
 def member_state(snap: Snapshot, m: orchs_mod.Member) -> str:
+    """A session that is working is working, whatever the member said about itself (stood down,
+    paused, asked Sam): those are bookkeeping, the harness is what is happening now."""
+    live = snap.session(m.session)
+    if live and live.state == "working":
+        return "working"
     if m.done:
         return "done"
     if m.paused:
         return "paused"
     if any(a["from"] == m.address and a.get("blocking") for a in snap.asks):
         return "blocked"
-    live = snap.session(m.session)
     if live:
         return live.state
     return "unknown" if (m.harness or "claude") in snap.errors else "stopped"

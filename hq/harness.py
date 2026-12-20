@@ -56,7 +56,10 @@ _BACKGROUNDED = re.compile(r"backgrounded · ([0-9a-f]{6,})")
 def _activity(row: dict) -> str:
     """Claude rows: `status` is what the process is doing now (busy, idle, waiting); a background
     row's `state` is its task's outcome (working, blocked, done) and can say working while the
-    process sits idle. Blocked wins; otherwise the live status; else the state."""
+    process sits idle. A busy process is working; otherwise blocked wins; then the live status;
+    else the state."""
+    if row.get("status") == "busy":
+        return "busy"
     if row.get("state") == "blocked":
         return "blocked"
     return row.get("status") or row.get("state") or ""
