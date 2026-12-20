@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -230,6 +232,25 @@ class ThresholdTest(unittest.TestCase):
         self.assertEqual(needed([["orch.open", {}], ["prompt.submit", {}]], S), 0.9)
         for name in ("ask.answer", "orch.wake", "prompt.clear", "lid.set", "awake.sleep"):
             self.assertEqual(needed([[name, {}]], S), 0.9)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("node"), "no node to run the page's screen.js")
+class PromptBoxTest(unittest.TestCase):
+    def test_real_claude_screens_show_the_input_box_only_when_words_are_safe_to_type(self):
+        """Screens captured from `claude attach`: menus, questions and panels have no box (typed words would be
+        hotkeys, Enter would pick an option); idle, working and slash-autocomplete screens do."""
+        script = ("const {claudeBox}=require(process.argv[1]);const f=require(process.argv[2]);"
+                  "const out={};for(const [k,s] of Object.entries(f.screens)){const b=claudeBox(s.lines);out[k]=b&&b.text}"
+                  "console.log(JSON.stringify(out))")
+        fixtures = ROOT / "tests/fixtures/claude_screens.json"
+        got = json.loads(subprocess.run(["node", "-e", script, str(ROOT / "hq/desk/static/screen.js"), str(fixtures)],
+                                        capture_output=True, text=True, check=True).stdout)
+        want = {k: s["box"] for k, s in json.loads(fixtures.read_text())["screens"].items()}
+        self.assertEqual(got, want)
+        self.assertIsNone(want["question"])
 
 
 MODEL = settings.model_path(settings.load())

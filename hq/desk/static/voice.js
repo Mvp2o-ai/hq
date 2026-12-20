@@ -2,7 +2,8 @@
 // Cockpit CLI voice, the page's half. The mic runs here: raw audio streams to the server for Deepgram, or Chrome's
 // speech recognizer turns it into text here when Deepgram is not set up. /ws/voice segments
 // what was said and answers with dictation for the focused window or commands from Needle, which run through
-// the same run() as clicks. Loaded after app.js (uses S, T, send, run, render, toast, COMMANDS).
+// the same run() as clicks. Loaded after app.js and screen.js (uses S, T, send, run, render, toast, COMMANDS,
+// claudeBox).
 
 const V={on:false,ws:null,rec:null,audio:null,settings:null,mode:"dictate",words:"",interim:"",held:"",said:"",status:"",
   offer:null,typed:{},lastView:""};
@@ -12,14 +13,26 @@ const isShell=()=>!!T.wid&&!T.wid.startsWith("claude:");
 const where=()=>{if(!liveTerm())return"";if(isShell())return"shell";
   const o=S.view==="orch"&&byId(S.orch),m=o&&o.members.find(x=>x.address===S.focus);return m?label(o,m)+" · "+o.id:"this session"};
 
+// A Claude window's input box as it is on screen now: {text}, or null while Claude shows a menu, a question or
+// a panel (where typed words are hotkeys and Enter picks an option). Shells always take words.
+function promptBox(){
+  if(isShell())return{text:""};
+  const t=T.term,b=t.buffer.active,lines=[];
+  for(let i=0;i<t.rows;i++){const l=b.getLine(b.baseY+i);lines.push(l?l.translateToString(true):"")}
+  const box=claudeBox(lines);
+  if(box&&box.text){const c=b.getLine(b.baseY+box.row).getCell(2);if(c&&c.isDim())box.text=""}   // the placeholder
+  return box;
+}
+const MENU="Claude is showing a menu or a question";
+
 function voiceSend(m){if(V.ws&&V.ws.readyState===1)V.ws.send(JSON.stringify(m))}
 function voiceView(){                       // called from render(): Needle resolves against what is on screen
   const v=JSON.stringify({view:S.view,orch:S.orch,focus:S.focus,session:S.session,window:S.window,max:S.max});
   if(v!==V.lastView){V.lastView=v;voiceSend({type:"view",...JSON.parse(v)})}
 }
 
-function typeInto(text){                    // plain keys, never bracketed paste (Claude folds pastes into a chip)
-  const sp=V.typed[T.wid]?" ":"";
+function typeInto(text,box){                // plain keys, never bracketed paste (Claude folds pastes into a chip)
+  const sp=V.typed[T.wid]||box.text?" ":"";
   send({t:"in",d:sp+text});V.typed[T.wid]=true;
 }
 
@@ -27,9 +40,10 @@ function onVoice(m){
   if(m.type==="settings"){V.settings=m.settings;if(V.on&&!V.rec&&!V.audio)startCapture()}
   else if(m.type==="interim"){V.interim=m.text}
   else if(m.type==="dictate"){
-    if(liveTerm())typeInto(m.text);
-    else V.held=(V.held?V.held+" ":"")+m.text;          // the wall: words wait in the strip for Sam
-    V.status="";
+    const box=liveTerm()&&promptBox();
+    if(box){typeInto(m.text,box);V.status=""}
+    else{V.held=(V.held?V.held+" ":"")+m.text;          // the wall, or a menu: words wait in the strip for Sam
+      V.status=liveTerm()?MENU+": words wait here.":""}
   }
   else if(m.type==="submit")COMMANDS["prompt.submit"].run({});
   else if(m.type==="mode"){V.mode=m.mode;V.words=m.words;V.interim=m.interim||""}
@@ -64,7 +78,7 @@ function strip(){
   if(!V.on)return;
   const chip=V.mode==="command"?`<span class="vchip cmd">Cockpit…</span>`
     :V.mode==="resolving"?`<span class="vchip cmd">Resolving “${esc(V.said)}”</span>`
-    :`<span class="vchip">${where()?"Dictating → "+esc(where()):"Listening · words wait here"}</span>`;
+    :`<span class="vchip">${!where()?"Listening · words wait here":promptBox()?"Dictating → "+esc(where()):"Menu open in "+esc(where())+" · words wait here"}</span>`;
   const words=V.mode==="command"?`<span class="vw">${esc(V.words)}</span> <span class="vi">${esc(V.interim)}</span>`:`<span class="vi">${esc(V.interim)}</span>`;
   const offer=V.offer?`<span class="voffer">Did you mean: ${esc(V.offer.commands.map(([n,a])=>n+" "+Object.values(a).join(" ")).join(" · "))}`+
     `${V.offer.confidence!=null?" ("+Math.round(V.offer.confidence*100)+"%)":""} <button data-cmd="voice.accept">Run</button> <button data-cmd="voice.dismiss">No</button></span>`:"";
@@ -171,11 +185,16 @@ Object.assign(COMMANDS,{
  "prompt.submit":{title:"Submit the focused window's prompt (Enter)",run(){
    if(!liveTerm()){V.status="No window to submit to.";strip();return"no window"}
    if(isShell()){V.status="Speech never runs a shell command: press Enter yourself.";strip();return"not in a shell"}
+   if(!promptBox()){V.status=MENU+": answer it yourself.";strip();return"menu open"}
    send({t:"in",d:"\r"});V.typed[T.wid]=false}},
- "prompt.clear":{title:"Clear the focused window's prompt (Ctrl+U)",run(){
-   if(!liveTerm())return"no window";send({t:"in",d:"\x15"});V.typed[T.wid]=false}},
+ "prompt.clear":{title:"Clear the focused window's prompt (Ctrl+U; Claude's Ctrl+Y brings it back)",run(){
+   if(!liveTerm())return"no window";
+   if(!promptBox()){V.status=MENU+": nothing cleared.";strip();return"menu open"}
+   send({t:"in",d:"\x15".repeat(40)});V.typed[T.wid]=false}},       // one Ctrl+U clears one wrapped row
  "prompt.paste":{title:"Type the words held in the strip into the focused window",run(){
-   if(!V.held)return"nothing held";if(!liveTerm())return"no window";typeInto(V.held);V.held="";strip()}},
+   if(!V.held)return"nothing held";if(!liveTerm())return"no window";
+   const box=promptBox();if(!box){V.status=MENU+": answer it first.";strip();return"menu open"}
+   typeInto(V.held,box);V.held="";V.status="";strip()}},
  "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms)}},
  "voice.dismiss":{title:"Dismiss what voice offered",run(){V.offer=null;V.status="Dismissed.";strip()}},
  "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
