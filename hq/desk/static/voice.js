@@ -249,7 +249,7 @@ function popover(){
     ${pct("threshold_effects","Commands with effects","Submit, answer, wake, lid, sleep")}
    </fieldset>
    <fieldset><legend>Learning</legend>
-    <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, 1–3 s)</small></label>
+    <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, about 5 s)</small></label>
     <label class="vinline"><input type="checkbox" name="learn" ${s.learn?"checked":""}> Learn from what I do next, and retrain Needle from it</label>
     <div id="vlearn">${learnStatus()}</div>
    </fieldset>
