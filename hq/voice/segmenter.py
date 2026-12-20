@@ -1,8 +1,9 @@
 """Transcript segments in, what to do with them out. Pure: the caller passes the time (seconds).
 
-Everything said is dictation to the focused window unless a segment starts with the trigger ("cockpit command").
+Everything said is dictation to the focused window unless a sentence starts with the trigger ("hey cockpit").
 The rules (plans/VOICE.md, "The two kinds of speech"):
-  - the trigger counts only as a segment's first words; inside a sentence it is dictated;
+  - the trigger counts only at the start of a segment or of a sentence in it (after . ! ?), so "Sounds good. Hey
+    cockpit, go back" dictates "Sounds good." and runs the rest; inside a sentence it is dictated;
   - a segment ending in the trigger's first word(s) holds them back until the next segment or `hold_split`, so a
     trigger split across two segments never lands in a prompt;
   - after the trigger, the command ends `command_pause` after its last word (interim words count), or at once
@@ -80,8 +81,11 @@ class Segmenter:
             which = self.followups.get(tuple(w for w in map(norm, tokens) if w))
             if which:
                 return out + [{"type": "followup", "which": which}]
-        rest = self._after_trigger(tokens)
-        if rest is not None:
+        at = self._trigger_at_sentence_start(tokens)
+        if at is not None:
+            start, rest = at
+            if start:
+                out.append({"type": "dictate", "text": " ".join(tokens[:start])})
             self.mode, self.cmd, self.cmd_start, self.last_word = "command", rest, t, t
             return out + [self._mode()] + self._maybe_fast_fire()
         k = self._trigger_prefix_at_end(tokens)
@@ -148,11 +152,15 @@ class Segmenter:
         self.pending = None
         return [{"type": "dictate", "text": " ".join(tokens)}]
 
-    def _after_trigger(self, tokens: list[str]) -> list[str] | None:
-        for trig in self.triggers:
-            n = self._count_head(tokens, trig)
-            if n:
-                return tokens[n:]
+    def _trigger_at_sentence_start(self, tokens: list[str]) -> tuple[int, list[str]] | None:
+        """(where the trigger starts, the words after it), for the first sentence that starts with it."""
+        for i in range(len(tokens)):
+            if i and not tokens[i - 1].endswith((".", "!", "?")):
+                continue
+            for trig in self.triggers:
+                n = self._count_head(tokens[i:], trig)
+                if n:
+                    return i, tokens[i + n:]
         return None
 
     def _trigger_prefix_at_end(self, tokens: list[str]) -> int:

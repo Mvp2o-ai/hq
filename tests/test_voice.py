@@ -39,33 +39,37 @@ class SegmenterTest(unittest.TestCase):
         self.assertEqual(types(self.g.tick(400)), [])
 
     def test_trigger_starts_a_command_that_fires_after_the_pause(self):
-        self.assertEqual(types(self.g.final("Cockpit command, open billing tiers", 1)), [])
+        self.assertEqual(types(self.g.final("Hey cockpit, open billing tiers", 1)), [])
         self.assertEqual(types(self.g.tick(3.9)), [])
         self.assertEqual(types(self.g.tick(4.0)), [("command", "open billing tiers")])
         self.assertEqual(self.g.mode, "dictate")
 
     def test_interim_words_keep_a_command_open(self):
-        self.g.final("cockpit command open", 1)
+        self.g.final("hey cockpit open", 1)
         self.g.interim("billing", 3.5)
         self.assertEqual(types(self.g.tick(5)), [])
         self.g.final("billing tiers", 5.5)
         self.assertEqual(types(self.g.tick(8.5)), [("command", "open billing tiers")])
 
     def test_trigger_mid_sentence_is_dictated(self):
-        self.assertEqual(types(self.g.final("the cockpit command list should be shorter", 1)),
-                         [("dictate", "the cockpit command list should be shorter")])
+        self.assertEqual(types(self.g.final("we should say hey cockpit less often", 1)),
+                         [("dictate", "we should say hey cockpit less often")])
 
     def test_trigger_split_across_segments(self):
-        self.assertEqual(types(self.g.final("okay cockpit", 1)), [("dictate", "okay")])
-        self.assertEqual(types(self.g.final("command maximize", 1.5)), [])
+        self.assertEqual(types(self.g.final("okay hey", 1)), [("dictate", "okay")])
+        self.assertEqual(types(self.g.final("cockpit maximize", 1.5)), [])
         self.assertEqual(types(self.g.tick(5)), [("command", "maximize")])
 
+    def test_the_trigger_counts_at_the_start_of_a_later_sentence(self):
+        self.assertEqual(types(self.g.final("Sounds good. Hey, cockpit. Go back to the wall.", 1)), [("dictate", "Sounds good.")])
+        self.assertEqual(types(self.g.tick(4)), [("command", "Go back to the wall.")])
+
     def test_a_held_trigger_word_is_dictated_when_nothing_completes_it(self):
-        self.g.final("ship the cockpit", 1)
-        self.assertEqual(types(self.g.tick(2.1)), [("dictate", "cockpit")])
+        self.g.final("ship it hey", 1)
+        self.assertEqual(types(self.g.tick(2.1)), [("dictate", "hey")])
 
     def test_trigger_with_nothing_after_it_lapses(self):
-        self.g.final("cockpit command", 1)
+        self.g.final("hey cockpit", 1)
         self.assertEqual(types(self.g.tick(10.9)), [])
         out = types(self.g.tick(11))
         self.assertEqual(out[0][0], "note")
@@ -89,7 +93,7 @@ class SegmenterTest(unittest.TestCase):
         self.assertEqual(types(self.g.final("make submit now send Enter", 1)), [("dictate", "make submit now send Enter")])
 
     def test_submit_now_fires_a_command_at_once(self):
-        self.g.final("cockpit command scroll down", 1)
+        self.g.final("hey cockpit scroll down", 1)
         self.assertEqual(types(self.g.final("submit now", 1.5)), [("command", "scroll down")])
 
     def test_control_characters_never_reach_the_window(self):

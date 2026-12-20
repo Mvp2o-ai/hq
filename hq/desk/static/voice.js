@@ -1,9 +1,10 @@
 "use strict";
-// Cockpit CLI voice, the page's half. The mic and Chrome's speech recognizer run here; /ws/voice segments
+// Cockpit CLI voice, the page's half. The mic runs here: raw audio streams to the server for Deepgram, or Chrome's
+// speech recognizer turns it into text here when Deepgram is not set up. /ws/voice segments
 // what was said and answers with dictation for the focused window or commands from Needle, which run through
 // the same run() as clicks. Loaded after app.js (uses S, T, send, run, render, toast, COMMANDS).
 
-const V={on:false,ws:null,rec:null,settings:null,mode:"dictate",words:"",interim:"",held:"",said:"",status:"",
+const V={on:false,ws:null,rec:null,audio:null,settings:null,mode:"dictate",words:"",interim:"",held:"",said:"",status:"",
   offer:null,typed:{},lastView:""};
 
 const liveTerm=()=>!!(T.term&&T.ws&&T.ws.readyState===1&&S.view!=="wall"&&T.wid);
@@ -23,7 +24,8 @@ function typeInto(text){                    // plain keys, never bracketed paste
 }
 
 function onVoice(m){
-  if(m.type==="settings"){V.settings=m.settings}
+  if(m.type==="settings"){V.settings=m.settings;if(V.on&&!V.rec&&!V.audio)startCapture()}
+  else if(m.type==="interim"){V.interim=m.text}
   else if(m.type==="dictate"){
     if(liveTerm())typeInto(m.text);
     else V.held=(V.held?V.held+" ":"")+m.text;          // the wall: words wait in the strip for Sam
@@ -33,7 +35,9 @@ function onVoice(m){
   else if(m.type==="mode"){V.mode=m.mode;V.words=m.words;V.interim=m.interim||""}
   else if(m.type==="note")V.status=m.text;
   else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=""}
-  else if(m.type==="nomatch"){V.mode="dictate";V.offer=null;V.status=`No cockpit command matched: “${m.said}”`+(m.notes&&m.notes.length?" · "+m.notes.join("; "):"")}
+  else if(m.type==="nomatch"){                  // nothing is lost: the words wait in the strip, to type or drop
+    V.mode="dictate";V.offer=null;V.status="No cockpit command matched"+(m.notes&&m.notes.length?" · "+m.notes.join("; "):"");
+    V.held=(V.held?V.held+" ":"")+"Hey cockpit, "+m.said}
   else if(m.type==="calls"){
     V.mode="dictate";
     if(m.act)runVoice(m.commands,m.said,m.confidence,m.ms);
@@ -65,10 +69,40 @@ function strip(){
   const offer=V.offer?`<span class="voffer">Did you mean: ${esc(V.offer.commands.map(([n,a])=>n+" "+Object.values(a).join(" ")).join(" · "))}`+
     `${V.offer.confidence!=null?" ("+Math.round(V.offer.confidence*100)+"%)":""} <button data-cmd="voice.accept">Run</button> <button data-cmd="voice.dismiss">No</button></span>`:"";
   const held=V.held?`<span class="vheld">Held: “${esc(V.held)}” <button data-cmd="prompt.paste">Type it here</button> <button data-cmd="voice.drop">Drop</button></span>`:"";
-  el.innerHTML=`<div class="wrap vrow">${chip}${words}${offer}${held}<span class="spacer"></span><span class="vstatus">${esc(V.status)}</span><span class="vprov">Chrome speech</span></div>`;
+  el.innerHTML=`<div class="wrap vrow">${chip}${words}${offer}${held}<span class="spacer"></span><span class="vstatus">${esc(V.status)}</span><span class="vprov">${esc(provName())}</span></div>`;
 }
 
-// ----- Chrome's speech recognizer ---------------------------------------------------------------
+const useDeepgram=()=>!!(V.settings&&V.settings.provider==="deepgram"&&V.settings.deepgram&&V.settings.deepgram.key);
+const provName=()=>V.audio?"Deepgram "+(V.settings.deepgram.model||""):V.rec?"Chrome speech":"";
+function startCapture(){(useDeepgram()?startAudio():Promise.resolve(startRec())).then(()=>strip())}
+
+// ----- Raw mic audio for Deepgram: 16 kHz mono PCM16 in ~100 ms frames ------------------------------
+
+const WORKLET=`class Pcm extends AudioWorkletProcessor{constructor(){super();this.b=new Int16Array(1600);this.n=0}
+ process(ins){const c=ins[0]&&ins[0][0];if(!c)return true;
+  for(let i=0;i<c.length;i++){const v=Math.max(-1,Math.min(1,c[i]));this.b[this.n++]=v<0?v*0x8000:v*0x7fff;
+   if(this.n===this.b.length){this.port.postMessage(this.b.buffer.slice(0));this.n=0}}
+  return true}}
+registerProcessor("pcm",Pcm)`;
+
+async function startAudio(){
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});
+    const ctx=new AudioContext({sampleRate:16000});
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET],{type:"text/javascript"})));
+    const node=new AudioWorkletNode(ctx,"pcm");
+    node.port.onmessage=e=>{if(V.ws&&V.ws.readyState===1)V.ws.send(e.data)};
+    ctx.createMediaStreamSource(stream).connect(node);
+    V.audio={stream,ctx,node};
+  }catch(e){toast("The mic did not start: "+e.message,true);micOff()}
+}
+function stopAudio(){
+  if(!V.audio)return;
+  const a=V.audio;V.audio=null;
+  a.stream.getTracks().forEach(t=>t.stop());a.node.disconnect();a.ctx.close();
+}
+
+// ----- Chrome's speech recognizer (when Deepgram is not set up) ------------------------------------
 
 function startRec(){
   const R=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -97,13 +131,13 @@ function micOn(){
   ws.onopen=()=>voiceView();
   ws.onmessage=e=>onVoice(JSON.parse(e.data));
   ws.onclose=()=>{if(V.ws===ws&&V.on){V.status="Voice server disconnected; reconnecting…";strip();V.on=false;setTimeout(micOn,1500)}};
-  V.on=true;
-  if(!startRec()){V.on=false;ws.close()}
+  V.on=true;                                 // capture starts when the server's settings arrive
   strip();
 }
 function micOff(){
   V.on=false;
   if(V.rec){const r=V.rec;V.rec=null;try{r.stop()}catch(_){}}
+  stopAudio();
   if(V.ws){const w=V.ws;V.ws=null;w.close()}
   V.mode="dictate";V.interim="";V.offer=null;strip();
 }

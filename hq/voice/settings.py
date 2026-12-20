@@ -8,7 +8,7 @@ from .. import core
 
 DEFAULTS = {
     "provider": "webspeech",
-    "trigger": ["cockpit command", "cockpit commands", "cock pit command", "cockpit comand"],
+    "trigger": ["hey cockpit", "hey cock pit", "hi cockpit"],   # Deepgram streams it reliably; no prompt starts with it
     "submit": "submit now",
     "followups": {"again": "again", "a little more": "more"},
     "command_pause": 3.0,        # a cockpit command ends after this long with no new words

@@ -1,7 +1,8 @@
 """WS /ws/voice: one per page. The page sends its view and transcript segments (from Chrome's speech recognizer
 for now); this side segments them and sends back what to do.
 
-  in:  {"type": "view", view, orch, focus, session, window, max}
+  in:  binary frames: 16 kHz PCM16 mic audio, streamed to Deepgram when it is the provider
+       {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
        {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
   out: {"type": "settings", settings}             on connect (keys only as set / not set)
@@ -20,6 +21,7 @@ import time
 from aiohttp import WSMsgType, web
 
 from . import settings as settings_mod
+from .deepgram import Deepgram, keyterms
 from .resolver import Resolver
 from .segmenter import Segmenter
 
@@ -42,6 +44,7 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
     view: dict = {"view": "wall"}
     last_scroll: dict | None = None
     clock = time.monotonic
+    dg: Deepgram | None = None
 
     async def send(msg: dict) -> None:
         if not ws.closed:
@@ -91,10 +94,31 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
             await apply(seg.tick(clock()))
             await asyncio.sleep(TICK)
 
+    async def heard(text: str, final: bool) -> None:
+        await apply(seg.final(text, clock()) if final else seg.interim(text, clock()))
+        if not final:
+            await send({"type": "interim", "text": text})
+
+    async def audio(pcm: bytes) -> None:
+        nonlocal dg
+        if dg is None:
+            if s["provider"] != "deepgram" or not s["deepgram"].get("key"):
+                return
+            dg = Deepgram(s["deepgram"]["key"], s["deepgram"].get("model"), keyterms(s, getattr(desk, "last_state", None)), heard)
+            try:
+                await dg.start()
+            except Exception as exc:
+                await send({"type": "note", "text": f"Deepgram did not connect: {exc}"})
+                return
+        await dg.feed(pcm)
+
     await send({"type": "settings", "settings": settings_mod.public(s)})
     task = asyncio.create_task(ticker())
     try:
         async for msg in ws:
+            if msg.type == WSMsgType.BINARY:
+                await audio(msg.data)
+                continue
             if msg.type != WSMsgType.TEXT:
                 continue
             try:
@@ -116,4 +140,6 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
                     seg.cancel_followups()
     finally:
         task.cancel()
+        if dg is not None:
+            await dg.stop()
     return ws
