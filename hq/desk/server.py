@@ -8,7 +8,7 @@ website open in the browser could otherwise talk to this port.
   GET  /api/state        everything the page shows (the same state as `hq state`, plus colors and windows)
   GET  /api/lines        the last lines of a background session's screen, for agent cards
   GET  /api/commands     the page's command list, typed, with live choices (?voice=1: only what voice may run)
-  POST /api/act          Sam's actions: answer, lid mode, let the Mac sleep, resume, bring here,
+  POST /api/act          Sam's actions: answer, lid mode, let the Mac sleep, resume, bring here, show in Terminal,
                          start, close out, wake, open or close a shell
   WS   /ws               state, pushed every 2 seconds; the page sends its command schema on connect
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
@@ -33,7 +33,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import awake, core, harness, launch, projects, state, verbs
+from .. import awake, core, harness, launch, projects, state, terminal, verbs
 from ..core import HQError, parse_duration
 from . import commands as commands_mod
 from .terms import Terms
@@ -171,6 +171,13 @@ class Desk:
             self.bringing[a["session"]] = {"since": time.time(), "cwd": a.get("cwd"),
                                            "harness": a.get("harness") or "claude"}
             return {"waiting": a["session"]}
+        if name == "session.show":
+            sessions, _ = harness.all_sessions()
+            live = next((s for s in sessions if s.session == a["session"]), None)
+            if live is None or live.kind == "background":
+                raise HQError("that session is not open in a Terminal tab.")
+            terminal.show(live.handle)                              # an interactive session's handle is its pid
+            return {"shown": a["session"]}
         if name == "session.bring.cancel":
             self.bringing.pop(a["session"], None)
             return {}

@@ -160,7 +160,8 @@ function tile(s){
   const bringing=D().bringing.includes(s.session),bg=s.kind==="background";
   const action=bg?`<button data-cmd="session.open" data-args="${A({session:s.session})}">Open</button>`
     :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for /exit in Terminal · stop waiting</button>`
-    :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`;
+    :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`
+     +`<button data-cmd="session.show" data-args="${A({session:s.session})}">Show in Terminal</button>`;
   return `<div class="tile" style="${pc(s.project)}"><span class="nm">${esc(s.name||s.session.slice(0,8))}</span><span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span>${action}</div>`;
 }
 const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">Shell · ${esc(w.title)}</span><span class="meta">${esc(w.cwd)}${w.alive?"":" · ended"}</span><button data-cmd="shell.show" data-args="${A({window:w.window})}">Open</button></div>`;
@@ -173,14 +174,14 @@ function windowOf(m){
   if(live){
     const waiting=D().bringing.includes(m.session);
     return{title:"Open in a Terminal tab",text:waiting?"Waiting for it to exit there. Type /exit in that tab and it continues here.":"Its session is open in Terminal, where only that tab can type to it. Bring it here: type /exit in that tab and it continues in this window.",
-      cmd:waiting?["session.bring.cancel","Stop waiting"]:["session.bring","Bring here"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
+      cmd:waiting?["session.bring.cancel","Stop waiting"]:["session.bring","Bring here"],args:{session:m.session,cwd:m.cwd,harness:m.harness},show:m.session};
   }
   if(m.state==="unknown")return{title:"Sessions could not be listed",text:(D().errors||[]).join("; ")};
   if(!m.session)return{title:"Not launched yet",text:"The lead launches it with `hq orch add … --launch`."};
   const why=m.paused?"Paused: "+m.paused.reason:m.done?"Stood down: "+m.done.summary:"Its session is not running.";
   return{title:STATE_LABEL[m.state]||m.state,text:why,cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
 }
-const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}</div>`;
+const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}${w.show?` <button class="btn" data-cmd="session.show" data-args="${A({session:w.show})}">Show in Terminal</button>`:""}</div>`;
 const winbar=(name,sub,state,closeCmd,single)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
   ${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
 
@@ -252,7 +253,7 @@ function singleView(){
     const s=D().sessions.find(x=>x.session===S.session);
     if(!s)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
     name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":"Terminal"}`;state=s.state;theme=colorOf(s.project);
-    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in a Terminal tab",text:"Type /exit in that tab and Bring it here.",cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness}};
+    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in a Terminal tab",text:"Type /exit in that tab and Bring it here.",cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session};
   }
   return{wid:w.wid,theme,big:S.max,
    skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn" data-cmd="dashboard.show">← Wall</button></div>
@@ -329,6 +330,7 @@ const COMMANDS={
  "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
  "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
  "session.bring":{title:"Bring a Terminal session here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
+ "session.show":{title:"Show a session's Terminal tab (brings Terminal to the front)",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
  "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:[arg("on","boolean","On (true) or off (false)")],async run(a){

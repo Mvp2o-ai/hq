@@ -142,6 +142,18 @@ class DeskTest(HQTest):
         self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
         self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
 
+    def test_show_in_terminal_only_for_a_session_in_a_tab(self):
+        from hq import terminal
+        self.assertEqual(terminal.tty_path("ttys012\n"), "/dev/ttys012")
+        self.assertIsNone(terminal.tty_path("??"))
+        self.assertIsNone(terminal.tty_path(""))
+        self.fake.live["bg-s"] = "idle"
+        self.keyed()
+        for sid in ("bg-s", "gone"):
+            status, body = self.act("session.show", {"session": sid})
+            self.assertEqual((status, body["ok"]), (200, False), sid)
+            self.assertIn("not open in a Terminal tab", body["error"])
+
     def test_a_terminal_for_a_session_that_is_not_running_says_so(self):
         self.keyed()
 
