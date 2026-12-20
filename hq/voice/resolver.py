@@ -24,6 +24,12 @@ from .cockpit import Screen
 # needs more confidence.
 MOVES = {"dashboard.show", "orch.open", "window.focus", "session.open", "needs.next", "window.maximize",
          "window.restore", "view.scroll", "mic.off", "prompt.clear"}
+# By voice these always ask first ("Did you mean"): a misheard one would interrupt an agent at work.
+ALWAYS_ASK = {"session.stop", "session.done"}
+
+
+def asks_first(commands: list[list]) -> bool:
+    return any(name in ALWAYS_ASK for name, _ in commands)
 
 
 def needed(commands: list[list], s: dict) -> float:
@@ -63,7 +69,8 @@ class Resolver:
         calls = r.get("function_calls") or []
         commands, notes = screen.commands(calls)
         conf = r.get("confidence")
-        act = bool(commands) and not notes and conf is not None and conf >= needed(commands, self.s)
+        act = bool(commands) and not notes and conf is not None and conf >= needed(commands, self.s) \
+            and not asks_first(commands)
         out = {"id": uuid.uuid4().hex[:12], "said": text, "calls": calls, "commands": commands, "notes": notes,
                "confidence": conf, "reasoning": r.get("reasoning"), "ms": ms, "act": act, "by": "needle",
                "needle": {"calls": calls, "confidence": conf, "act": act},
@@ -71,7 +78,7 @@ class Resolver:
                "fallback_due": self.s.get("fallback", "claude") != "off"
                and (not act or any(name not in MOVES for name, _ in commands))}
         self.log({**out, "facts": system, "tools": tools, "view": view})
-        out["_screen"], out["_tools"], out["_facts"] = screen, tools, system
+        out["_screen"], out["_tools"], out["_facts"] = screen, screen.tools(learned=True), system
         return out
 
     def fallback(self, r: dict) -> dict:
@@ -95,7 +102,8 @@ class Resolver:
                 out["notes"] = [*r["notes"], f"{rs.name} did not confirm it"]
         else:
             out = {**r, "calls": calls, "commands": commands, "notes": notes, "confidence": None, "reasoning": None,
-                   "ms": r["ms"] + ms, "act": bool(commands) and not notes, "by": rs.name, "fallback_due": False}
+                   "ms": r["ms"] + ms, "act": bool(commands) and not notes and not asks_first(commands),
+                   "by": rs.name, "fallback_due": False}
         self.log({"id": r["id"], "fallback": {"by": rs.name, "calls": calls, "commands": commands, "notes": notes,
                                               "ms": ms}})
         return out

@@ -80,6 +80,10 @@ class Screen:
             if name in self.sessions:
                 name = f"{name} {s['session'][:4]}"
             self.sessions[name] = {**s, "color": col(s.get("project", ""))}
+        self.every_session: dict[str, dict] = {}              # every loose session by its name, for stop
+        for s in data.get("sessions", []):
+            name = (s.get("name") or s["session"][:8]).strip()
+            self.every_session[name if name not in self.every_session else f"{name} {s['session'][:4]}"] = s
         self.asks = [a for o in data.get("orchestrations", []) for a in o.get("asks", [])
                      if a.get("to") == data.get("human") and a.get("choices")]
         self.current = None
@@ -101,7 +105,9 @@ class Screen:
             return [(n, self.agent_color[(oid, n)]) for n in self.agents[oid]]
         return [(n, s["color"]) for n, s in self.sessions.items()]
 
-    def tools(self) -> list[dict]:
+    def tools(self, learned: bool = False) -> list[dict]:
+        """Needle's five trained tools (plus answer); `learned` adds the functions the reasoner has and Needle does not
+        yet (done, stop). Needle gets them when a learning round passes the gate with them (plans/VOICE-LOOP.md)."""
         titles = list(self.orchs)
         places = titles + list(self.sessions) + [WALL, NEEDS]
         names = list(dict.fromkeys(n for names in self.agents.values() for n in names))
@@ -130,6 +136,18 @@ class Screen:
                  "action": _E(list(CONTROL) + ["wake"], "what to do"),
                  **({"orchestration": _E(titles, "the orchestration to wake")} if titles else {})}, "required": ["action"]}},
         ]
+        if learned:
+            if titles:
+                out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
+                            "is stopped). Reopening one is just going to it.",
+                            "parameters": {"type": "object", "properties": {
+                                "orchestration": _E(titles, "the orchestration")}, "required": ["orchestration"]}})
+            if self.every_session:
+                out.append({"name": "stop", "description": "Stop one or more sessions outside an orchestration "
+                            "(they move to Closed and can be resumed)",
+                            "parameters": {"type": "object", "properties": {"sessions": {
+                                "type": "array", "items": _E(self.every_session, "a session"),
+                                "description": "the sessions to stop"}}, "required": ["sessions"]}})
         if self.asks:
             choices = list(dict.fromkeys(c for a in self.asks for c in a["choices"]))
             out.append({"name": "answer", "description": "Answer the open question: " + "; ".join(self._ask_text(a) for a in self.asks),
@@ -209,6 +227,16 @@ class Screen:
         if isinstance(a.get("count"), int) and 1 <= a["count"] <= 50:
             args["count"] = a["count"]
         return [["view.scroll", args]]
+
+    def _done(self, a: dict) -> list[list] | None:
+        o = self.orchs.get(a.get("orchestration"))
+        return [["orch.done", {"orch": o["id"]}]] if o else None
+
+    def _stop(self, a: dict) -> list[list] | None:
+        names = a.get("sessions")
+        if not isinstance(names, list) or not names or any(n not in self.every_session for n in names):
+            return None
+        return [["session.stop", {"sessions": list(dict.fromkeys(self.every_session[n]["session"] for n in names))}]]
 
     def _control(self, a: dict) -> list[list] | None:
         act = a.get("action")

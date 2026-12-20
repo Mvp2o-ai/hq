@@ -323,6 +323,23 @@ class FallbackTest(unittest.TestCase):
         got = r.fallback(sure)
         self.assertEqual((got["act"], got["by"]), (True, "needle+fake"))
 
+    def test_the_reasoner_has_done_and_stop_and_stop_always_asks(self):
+        from hq.voice.resolver import Resolver
+        data = {**DATA, "sessions": [{"session": "s-aaaa", "name": "studio-9e", "project": "studio"},
+                                     {"session": "s-bbbb", "name": "studio-fd", "project": "studio"}]}
+        screen = Screen(data, VIEW)
+        self.assertNotIn("stop", [t["name"] for t in screen.tools()], "Needle keeps its trained tools")
+        self.assertEqual({"done", "stop"} - {t["name"] for t in screen.tools(learned=True)}, set())
+        r = {**self.needle_unsure("stop the two studio sessions"), "_screen": screen,
+             "_tools": screen.tools(learned=True)}
+        self.fake.answer = [{"name": "stop", "arguments": {"sessions": ["studio-9e", "studio-fd"]}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(r)
+        self.assertEqual(got["commands"], [["session.stop", {"sessions": ["s-aaaa", "s-bbbb"]}]])
+        self.assertFalse(got["act"], "stopping by voice is offered, never run outright")
+        self.fake.answer = [{"name": "done", "arguments": {"orchestration": "New billing tiers"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("mark new billing tiers done"))
+        self.assertEqual((got["commands"], got["act"]), ([["orch.done", {"orch": "nbt"}]], True))
+
     def test_outcomes_are_kept_only_while_learning_is_on(self):
         from hq.voice.resolver import Resolver
         Resolver({**S, "learn": True}).outcome("abc123", {"what": "corrected", "command": ["dashboard.show", {}]})
