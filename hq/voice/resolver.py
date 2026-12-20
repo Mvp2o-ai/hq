@@ -23,7 +23,7 @@ from .cockpit import Screen
 # it back). Everything else has an effect (answers a question, wakes agents, submits a prompt, lid mode, sleep) and
 # needs more confidence.
 MOVES = {"dashboard.show", "orch.open", "window.focus", "session.open", "needs.next", "window.maximize",
-         "window.restore", "view.scroll", "mic.off", "prompt.clear"}
+         "window.restore", "view.scroll", "mic.off", "prompt.clear", "voice.wrong"}
 # By voice these always ask first ("Did you mean"): a misheard one would interrupt an agent at work.
 ALWAYS_ASK = {"session.stop", "session.done"}
 

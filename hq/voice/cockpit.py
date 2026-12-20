@@ -137,6 +137,11 @@ class Screen:
                  **({"orchestration": _E(titles, "the orchestration to wake")} if titles else {})}, "required": ["action"]}},
         ]
         if learned:
+            out.append({"name": "wrong", "description": "Sam says the last voice command did the wrong thing "
+                        "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if he says what he "
+                        "meant, also call the tool that does it",
+                        "parameters": {"type": "object", "properties": {"meant": {
+                            "type": "string", "description": "what he meant, in his words, if he said"}}, "required": []}})
             if titles:
                 out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
                             "is stopped). Reopening one is just going to it.",
@@ -227,6 +232,10 @@ class Screen:
         if isinstance(a.get("count"), int) and 1 <= a["count"] <= 50:
             args["count"] = a["count"]
         return [["view.scroll", args]]
+
+    def _wrong(self, a: dict) -> list[list] | None:
+        meant = a.get("meant")
+        return [["voice.wrong", {"meant": meant} if isinstance(meant, str) and meant.strip() else {}]]
 
     def _done(self, a: dict) -> list[list] | None:
         o = self.orchs.get(a.get("orchestration"))

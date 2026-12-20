@@ -340,6 +340,17 @@ class FallbackTest(unittest.TestCase):
         got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("mark new billing tiers done"))
         self.assertEqual((got["commands"], got["act"]), ([["orch.done", {"orch": "nbt"}]], True))
 
+    def test_the_reasoner_can_record_that_the_last_command_was_wrong(self):
+        from hq.voice.resolver import Resolver, needed
+        screen = Screen(DATA, VIEW)
+        self.assertIn("wrong", [t["name"] for t in screen.tools(learned=True)])
+        self.fake.answer = [{"name": "wrong", "arguments": {"meant": "new billing tiers"}},
+                            {"name": "go_to", "arguments": {"place": "New billing tiers"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("wrong one, I meant new billing tiers"))
+        self.assertEqual(got["commands"], [["voice.wrong", {"meant": "new billing tiers"}], ["orch.open", {"orch": "nbt"}]])
+        self.assertTrue(got["act"])
+        self.assertEqual(needed([["voice.wrong", {}]], S), 0.7, "recording a miss changes nothing on screen")
+
     def test_outcomes_are_kept_only_while_learning_is_on(self):
         from hq.voice.resolver import Resolver
         Resolver({**S, "learn": True}).outcome("abc123", {"what": "corrected", "command": ["dashboard.show", {}]})

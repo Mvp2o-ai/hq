@@ -68,16 +68,17 @@ function onVoice(m){
   strip();
 }
 
-// Learning (plans/VOICE-LOOP.md): each voice command has an id; what Sam does next goes back as its outcome. A
-// command he runs by hand within 10 s of a voice command (or of a miss) is the right answer for it.
+// Learning (plans/VOICE-LOOP.md): each voice command has an id; what happened to it goes back as its outcome: ran,
+// picked or dismissed from "Did you mean", or wrong ("that was wrong", or the strip's "wrong?"). What Sam does by
+// hand in the next minute is kept as raw context ("followed"); a round's judge reads it, no rule here decides it.
 const who=n=>({needle:"Needle",claude:"Haiku",cursor:"Cursor",codex:"Codex"})[n]||n;
-const LEARN_WINDOW=10000;
-function outcome(id,what,command){if(id)voiceSend({type:"outcome",id,what,command:command||null,after:V.last&&V.last.id===id?Date.now()-V.last.at:null})}
-function watch(id){V.last=id?{id,at:Date.now()}:null}
+const FOLLOW_WINDOW=60000;
+function outcome(id,what,command,meant){if(id)voiceSend({type:"outcome",id,what,command:command||null,meant:meant||null,
+  after:V.last&&V.last.id===id?Date.now()-V.last.at:null})}
+function watch(id){V.last=id?{id,at:Date.now(),said:V.said}:null}
 window.hq.onRun=(name,args,via)=>{
   if(via==="voice"||!V.last||/^(palette|overlay|voice|mic|closed)\./.test(name))return;
-  if(Date.now()-V.last.at<LEARN_WINDOW)outcome(V.last.id,"corrected",[name,args]);
-  V.last=null;
+  if(Date.now()-V.last.at<FOLLOW_WINDOW)outcome(V.last.id,"followed",[name,args]);
 };
 
 async function runVoice(cmds,said,conf,ms,id,by,what){
@@ -112,7 +113,7 @@ function strip(){
   const offer=V.offer?`<span class="voffer">Did you mean: ${esc(V.offer.commands.map(([n,a])=>n+" "+Object.values(a).join(" ")).join(" · "))}`+
     `${V.offer.confidence!=null?" ("+Math.round(V.offer.confidence*100)+"%)":""} <button data-cmd="voice.accept">Run</button> <button data-cmd="voice.dismiss">No</button></span>`:"";
   const held=V.held?`<span class="vheld">Held: “${esc(V.held)}” <button data-cmd="prompt.paste">Type it here</button> <button data-cmd="voice.drop">Drop</button></span>`:"";
-  el.innerHTML=`<div class="wrap vrow">${chip}${words}${offer}${held}<span class="spacer"></span><span class="vstatus">${esc(V.status)}</span><span class="vprov">${esc(provName())}</span></div>`;
+  el.innerHTML=`<div class="wrap vrow">${chip}${words}${offer}${held}<span class="spacer"></span><span class="vstatus">${esc(V.status)}</span>${V.last&&V.wrongId!==V.last.id&&/^Ran:/.test(V.status)?` <button class="vwrong" data-cmd="voice.wrong" title="Mark the last voice command wrong, so voice learns">wrong?</button>`:""}<span class="vprov">${esc(provName())}</span></div>`;
 }
 
 const useDeepgram=()=>!!(V.settings&&V.settings.provider==="deepgram"&&V.settings.deepgram&&V.settings.deepgram.key);
@@ -307,6 +308,9 @@ Object.assign(COMMANDS,{
    const box=promptBox();if(!box){V.status=MENU+": answer it first.";strip();return"menu open"}
    typeInto(V.held,box);V.held="";V.status="";strip()}},
  "voice.accept":{title:"Run what voice offered",run(){const o=V.offer;if(o)runVoice(o.commands,o.said,o.confidence,o.ms,o.id,o.by,"picked")}},
+ "voice.wrong":{title:"The last voice command was wrong (records it so voice learns)",args:[{name:"meant",type:"string",description:"What you meant, in your words",optional:true}],run(a){
+   if(!V.last){V.status="No voice command to mark wrong.";strip();return "nothing to mark"}
+   outcome(V.last.id,"wrong",null,a.meant);V.wrongId=V.last.id;V.status=`Marked wrong: “${V.last.said||"the last command"}”. Thanks, voice learns from it.`;strip()}},
  "voice.dismiss":{title:"Dismiss what voice offered",run(){const o=V.offer;V.offer=null;V.status="Dismissed.";if(o){outcome(o.id,"dismissed");watch(o.id)}strip()}},
  "voice.drop":{title:"Drop the words held in the strip",run(){V.held="";strip()}},
  "voice.settings":{title:"Voice settings",run(){V.pop=!V.pop;V.popErr="";if(V.pop)voiceSocket();popover()}},

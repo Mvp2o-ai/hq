@@ -170,6 +170,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .voffer,.vheld{display:inline-flex;gap:6px;align-items:center;border:1px solid var(--warn);border-radius:6px;padding:2px 8px}
 .vheld{border-color:var(--line)}
 .voffer button,.vheld button{font:inherit;color:var(--text);background:var(--raised);border:1px solid var(--line);border-radius:4px;padding:1px 8px;cursor:pointer}
+.vwrong{all:unset;cursor:pointer;font-size:12px;text-decoration:underline;opacity:.8}
 .vstatus{color:var(--muted);overflow-wrap:anywhere}
 .vprov{font:11px var(--mono);color:var(--quiet)}
 .vring{width:13px;height:13px;margin-right:6px;vertical-align:-2px;transform:rotate(-90deg)}
