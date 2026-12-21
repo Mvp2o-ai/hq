@@ -16,6 +16,7 @@ Logs: ~/.hq/logs/<job>.log. The backend is launchd on a Mac (hq/launchd.py).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from dataclasses import dataclass
@@ -50,7 +51,15 @@ def jobs() -> dict[str, Job]:
 
 
 def label(name: str) -> str:
-    return f"hq.{name}"
+    """hq.<job> for the account's own ~/.hq; another home (HQ_HOME, a second install) gets its own
+    labels, so it never sees or stops this account's jobs."""
+    try:
+        import pwd                        # the account's home, whatever HOME says
+        own = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hq"
+    except ImportError:
+        own = Path.home() / ".hq"
+    home = core.home().resolve()
+    return f"hq.{name}" if home == own.resolve() else f"hq.{name}.{hashlib.sha1(str(home).encode()).hexdigest()[:8]}"
 
 
 def spec(name: str, **options) -> dict:

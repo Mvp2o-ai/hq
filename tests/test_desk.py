@@ -268,7 +268,7 @@ class DeskStart(HQTest):
         self.launchd.on_load = lambda job: server.desk_file().write_text(
             json.dumps({"pid": os.getpid(), "url": "http://127.0.0.1:4700/?t=k"}))
         out = self.hq("desk")
-        self.assertIn("hq.desk", self.launchd.loaded)
+        self.assertIn(self.service.label("desk"), self.launchd.loaded)
         self.assertIn("http://127.0.0.1:4700/?t=k", out)
         self.assertEqual(self.opened, ["http://127.0.0.1:4700/?t=k"])
 

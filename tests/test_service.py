@@ -72,7 +72,7 @@ class DeskJob(ServiceTest):
 
     def test_the_desk_is_kept_alive_but_never_loaded_at_login(self):
         self.hq("service", "start", "desk")
-        job = self.launchd.loaded["hq.desk"]
+        job = self.launchd.loaded[service.label("desk")]
         plist = plistlib.loads(Path(job["path"]).read_bytes())
         self.assertTrue(plist["KeepAlive"])
         self.assertNotIn("StartInterval", plist)
@@ -87,7 +87,7 @@ class DeskJob(ServiceTest):
                 self.hq("service", "start", "desk")
             finally:
                 os.environ.pop("HQ_ADDRESS")
-        env = self.launchd.loaded["hq.desk"]["env"]
+        env = self.launchd.loaded[service.label("desk")]["env"]
         for name in ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID"):
             self.assertNotIn(name, env)
         self.assertEqual(env["HQ_HOME"], self.tmp.name)
@@ -95,27 +95,31 @@ class DeskJob(ServiceTest):
     def test_the_port_comes_from_config(self):
         self.config("[desk]\nport = 4711\n")
         self.hq("service", "start", "desk")
-        self.assertEqual(self.launchd.loaded["hq.desk"]["argv"][-1], "4711")
+        self.assertEqual(self.launchd.loaded[service.label("desk")]["argv"][-1], "4711")
 
     def test_stop_stays_stopped_and_removes_the_file(self):
         self.hq("service", "start", "desk")
-        path = Path(self.launchd.loaded["hq.desk"]["path"])
+        path = Path(self.launchd.loaded[service.label("desk")]["path"])
         self.assertIn("stays down", self.hq("service", "stop", "desk"))
-        self.assertNotIn("hq.desk", self.launchd.loaded)
+        self.assertNotIn(service.label("desk"), self.launchd.loaded)
         self.assertFalse(path.exists())
 
     def test_restart_kicks_a_loaded_job_and_starts_one_that_is_not(self):
         self.hq("service", "restart", "desk")
-        self.assertIn("hq.desk", self.launchd.loaded)
+        self.assertIn(service.label("desk"), self.launchd.loaded)
         self.assertEqual(self.launchd.restarted, [])
         self.hq("service", "restart", "desk")
-        self.assertEqual(self.launchd.restarted, ["hq.desk"])
+        self.assertEqual(self.launchd.restarted, [service.label("desk")])
+
+    def test_a_second_hq_home_has_its_own_jobs(self):
+        self.assertTrue(service.label("desk").startswith("hq.desk."), "HQ_HOME is not the account's ~/.hq")
+        self.assertNotEqual(service.label("desk"), "hq.desk")
 
     def test_a_desk_started_by_hand_is_not_doubled(self):
         Path(self.tmp.name, "desk.json").write_text(json.dumps({"pid": os.getpid(), "url": "u"}))
         out = self.hq("service", "start", "desk", code=1)
         self.assertIn(f"pid {os.getpid()}", out)
-        self.assertNotIn("hq.desk", self.launchd.loaded)
+        self.assertNotIn(service.label("desk"), self.launchd.loaded)
 
 
 class ListenJob(ServiceTest):
@@ -124,7 +128,7 @@ class ListenJob(ServiceTest):
     def test_listen_runs_every_interval_and_comes_back_at_login(self):
         self.config('[intake]\nevery = "30m"\n')
         self.hq("service", "start", "listen")
-        job = self.launchd.loaded["hq.listen"]
+        job = self.launchd.loaded[service.label("listen")]
         plist = plistlib.loads(Path(job["path"]).read_bytes())
         self.assertEqual(plist["StartInterval"], 1800)
         self.assertNotIn("KeepAlive", plist)
@@ -134,7 +138,7 @@ class ListenJob(ServiceTest):
 
     def test_stop_removes_what_start_placed(self):
         self.hq("service", "start", "listen")
-        path = Path(self.launchd.loaded["hq.listen"]["path"])
+        path = Path(self.launchd.loaded[service.label("listen")]["path"])
         self.hq("service", "stop", "listen")
         self.assertFalse(path.exists())
         self.assertEqual(self.installed(), {})
