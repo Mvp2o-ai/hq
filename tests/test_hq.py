@@ -17,8 +17,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+# The tests' person is sam, read before hq loads: never from the real ~/.hq/config.toml.
+REAL_HOME = Path(os.environ.get("HQ_HOME") or Path.home() / ".hq")     # read-only: the voice model test
+os.environ["HQ_HUMAN"] = "sam"
+os.environ["HQ_HOME"] = tempfile.mkdtemp(prefix="hq-tests-")
 
-from hq import awake, cli, core, harness, mac  # noqa: E402
+from hq import awake, cli, core, harness, intake, mac, projects  # noqa: E402
 from hq.core import HQError  # noqa: E402
 from hq.harness import Session  # noqa: E402
 
@@ -780,6 +784,7 @@ class Intake(HQTest):
         for repo in ("hub", "roadtrip", "mobile-app"):
             (self.dev / repo).mkdir(parents=True)
         os.environ["HQ_DEV_DIR"] = str(self.dev)
+        Path(self.tmp.name, "config.toml").write_text('[intake]\nreceiver = "hub"\n')
 
     def tearDown(self):
         if self.saved_dev is None:
@@ -866,6 +871,54 @@ class Intake(HQTest):
         self.assertNotEqual(o["health"], "received")
         self.assertIsNotNone(o["go"])
         self.assertIn("not waiting to start", self.hq("orch", "go", oid, code=1))
+
+
+class PersonalSettings(HQTest):
+    """Sam: nothing of mine is written into hq; my org, channels and repos are settings."""
+
+    def config(self, text: str):
+        Path(self.tmp.name, "config.toml").write_text(text)
+
+    def test_intake_without_a_receiver_says_what_to_set(self):
+        path = Path(self.tmp.name) / "item.json"
+        path.write_text(json.dumps({"source": "linear", "kind": "ticket", "ref": "X-1", "url": "u",
+                                    "title": "t", "body": "b"}))
+        self.assertIn("set intake.receiver", self.hq("intake", "add", "--file", str(path), code=1))
+
+    def test_a_listener_takes_its_settings_from_config(self):
+        self.config('[listeners.github]\norg = "Acme"\n')
+        found = intake.listeners()
+        self.assertIn("`Acme` organization", found["github"]["prompt"])
+        self.assertIn("`agent-candidate`", found["linear"]["prompt"], "a shipped default")
+        self.assertEqual(found["slack"]["missing"], ["channel"])
+
+    def test_a_listener_with_a_setting_missing_is_not_run(self):
+        ran = []
+        self.fake.run_turn = lambda *a: ran.append(a) or "ok"
+        said = intake.listen_once(["slack"], "dry")
+        self.assertEqual(ran, [])
+        self.assertIn("set listeners.slack.channel", said["slack"])
+
+    def test_a_listener_in_hq_home_adds_or_replaces_a_shipped_one(self):
+        folder = Path(self.tmp.name, "listeners")
+        folder.mkdir()
+        (folder / "jira.md").write_text("---\ntools: jira\nproject: OPS\n---\nRead {{project}}.")
+        (folder / "linear.md").write_text("Mine.")
+        found = intake.listeners()
+        self.assertEqual(found["jira"]["prompt"], "Read OPS.")
+        self.assertEqual(found["linear"]["prompt"], "Mine.")
+        self.assertIn("github", found)
+
+    def test_project_colors_and_folder_come_from_config(self):
+        os.environ.pop("HQ_DEV_DIR", None)
+        os.environ["HQ_ZSHRC"] = str(Path(self.tmp.name, "no-zshrc"))
+        try:
+            self.config('[projects]\nroot = "~/code"\n[projects.colors]\nacme = { bg = "#101010", fg = "#fafafa" }\n')
+            self.assertEqual(projects.dev_dir(), Path.home() / "code")
+            self.assertEqual(projects.colors()["acme"]["bg"], "#101010")
+            self.assertEqual(projects.colors()["acme"]["cursor"], "#fafafa")
+        finally:
+            os.environ.pop("HQ_ZSHRC")
 
 
 class AgentSeat(HQTest):

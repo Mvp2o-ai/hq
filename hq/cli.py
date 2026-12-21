@@ -185,7 +185,7 @@ def cmd_orch_adopt(args):
 def cmd_orch_receive(args):
     o = intake.setup(args.intake, args.title, args.description, args.lead, args.member or [])
     out(args, {"id": o.id, "lead": o.lead},
-        f"received {o.id}: {o.title}\n  lead {o.lead} launched to plan; it is queued for Sam's Start.\n"
+        f"received {o.id}: {o.title}\n  lead {o.lead} launched to plan; it is queued for {addr.NAME}'s Start.\n"
         "  You are not in it: run `hq unbind` and end your turn.")
 
 
@@ -463,9 +463,9 @@ def typed_at_a_terminal() -> bool:
 
 def cmd_lid(args):
     if args.mode == "on" and not typed_at_a_terminal():
-        # The fingerprint dialog is the lock; this only keeps agents from raising it on Sam's screen.
-        raise HQError("lid mode is Sam's switch: he turns it on from the cockpit or by typing `hq lid on` "
-                      "in a terminal, with his fingerprint. Agents may turn it off.")
+        # The fingerprint dialog is the lock; this only keeps agents from raising it on the person's screen.
+        raise HQError(f"lid mode is {addr.NAME}'s switch, turned on from the cockpit or by typing `hq lid on` "
+                      "in a terminal, with a fingerprint. Agents may turn it off.")
     s = awake.set_lid(args.mode == "on", addr.HUMAN if args.mode == "on" else addr.whoami().address)
     print(fmt_awake(s).splitlines()[-1] if not s.get("problem") else fmt_awake(s))
 
@@ -599,7 +599,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--description", required=True)
     sp.add_argument("--lead", required=True, help="the lead's project (a repo)")
     sp.add_argument("--member", action="append", help="another project it needs; the lead adds and briefs it")
-    sp = cmd(orch, "go", cmd_orch_go, "Sam's Start on a received orchestration: wakes its agents to do the work")
+    sp = cmd(orch, "go", cmd_orch_go, f"{addr.NAME}'s Start on a received orchestration: wakes its agents to do the work")
     sp.add_argument("orch")
 
     ik = sub.add_parser("intake", help="work from outside (tickets, PRs, channel posts) becoming received "
@@ -672,7 +672,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--release", action="store_true", help="drop your hold and your timed wakes")
     sp.add_argument("--status", action="store_true")
     sp = cmd(sub, "lid", cmd_lid, "lid mode: while on, closing the lid does not stop the work. On takes "
-             "Sam's fingerprint each time; anyone may turn it off; it turns itself off after 10 minutes "
+             f"{addr.NAME}'s fingerprint each time; anyone may turn it off; it turns itself off after 10 minutes "
              "with no agent holding the Mac awake")
     sp.add_argument("mode", choices=["on", "off"])
     sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq schedule wakes and turn lid mode off "

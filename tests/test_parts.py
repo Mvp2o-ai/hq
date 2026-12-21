@@ -11,7 +11,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import test_hq  # noqa: E402,F401  (first: it sets the tests' person before hq loads)
 from hq import parts, service  # noqa: E402
 from hq.cli import build_parser  # noqa: E402
 

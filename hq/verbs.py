@@ -58,7 +58,7 @@ def answer(ask_id: int, text: str) -> tuple[dict, list[str]]:
 
 def pause(reason: str, on: str | None) -> orch_mod.Orch:
     if not reason.strip():
-        raise HQError("say why: hq pause \"waiting on Sam's answer to question 412\"")
+        raise HQError(f"say why: hq pause \"waiting on {addr.NAME}'s answer to question 412\"")
     me = addr.whoami()
     o = orch_mod.require(me)
     core.append({"kind": "pause", "orch": o.id, "from": me.address, "reason": reason.strip(),

@@ -257,7 +257,7 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
         elif kind == "orch.end":
             label, text = "FINISHED", e.get("summary", "")
         elif kind == "orch.go":
-            label, text = "STARTED", "Sam pressed Start"
+            label, text = "STARTED", f"{addr.NAME} pressed Start"
         else:
             label = kind.upper()
             text = e.get("note") or e.get("question") or e.get("reason") or e.get("summary") or e.get("to", "")

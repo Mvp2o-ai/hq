@@ -1,10 +1,9 @@
-"""Projects and their colors, read from where Sam already keeps them.
+"""Projects and their colors.
 
-- Which Terminal profile a repo uses: the `case` in the project-labels block of ~/.zshrc (the one
-  list; adding a project there colors it here too).
-- The colors: that Terminal.app profile's background, text and cursor.
-- Where a repo lives: HQ_DEV_DIR (default ~/Documents/dev) / <repo>.
-A repo with no profile gets the neutral look.
+- Where a repo lives: HQ_DEV_DIR, else projects.root in config.toml (default ~/Documents/dev) / <repo>.
+- Colors: [projects.colors] in config.toml. On a Mac with the project-labels block in ~/.zshrc, each
+  repo's Terminal.app profile (background, text, cursor) counts too; config wins for the same repo.
+A repo with no colors gets the neutral look.
 """
 from __future__ import annotations
 
@@ -16,13 +15,14 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import address as addr
+from . import config
 
 NEUTRAL = {"bg": "#1b2331", "fg": "#e8edf4", "cursor": "#e8edf4"}
 _CASE = re.compile(r'^\s*([A-Za-z0-9._-]+)\)\s*profile="([^"]+)"\s*;;', re.M)
 
 
 def dev_dir() -> Path:
-    return Path(os.environ.get("HQ_DEV_DIR") or Path.home() / "Documents" / "dev")
+    return Path(os.environ.get("HQ_DEV_DIR") or config.get("projects.root")).expanduser()
 
 
 def zshrc() -> Path:
@@ -80,13 +80,18 @@ def _profiles(_mtime: float) -> dict[str, dict]:
 
 def colors() -> dict[str, dict]:
     """repo -> {bg, fg, cursor, profile}. Recolor a profile in Terminal and this follows."""
-    profiles = _profiles(_terminal_prefs_mtime())
-    return {repo: {**profiles.get(profile, NEUTRAL), "profile": profile}
-            for repo, profile in profile_map().items()}
+    out = {}
+    terminal = profile_map()
+    if terminal:
+        profiles = _profiles(_terminal_prefs_mtime())
+        out = {repo: {**profiles.get(profile, NEUTRAL), "profile": profile} for repo, profile in terminal.items()}
+    for repo, c in (config.get("projects.colors") or {}).items():
+        out[repo] = {**NEUTRAL, "cursor": c.get("fg", NEUTRAL["fg"]), **c, "profile": None}
+    return out
 
 
 def known() -> list[dict]:
-    """Projects Sam has colored, with the folder each lives in (for starting new work there)."""
+    """Projects with colors, with the folder each lives in (for starting new work there)."""
     out = []
     for repo, c in sorted(colors().items()):
         path = dev_dir() / repo

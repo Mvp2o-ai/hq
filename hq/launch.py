@@ -11,12 +11,12 @@ from .core import HQError
 
 
 # A received orchestration is queued for Sam: its agents plan and ask, and build nothing until Start.
-PLAN_ONLY = ("It is RECEIVED, not started: Sam has not started the work. Until he presses Start, plan and "
-             "do not build: no edits, commits, branches, deploys, or replies in the source. Read the item "
-             "with `hq intake show {key}` and study your repo. Questions for Sam: `hq ask \"<question>\"`, "
+PLAN_ONLY = ("It is RECEIVED, not started: {name} has not started the work. Until {name} presses Start, plan "
+             "and do not build: no edits, commits, branches, deploys, or replies in the source. Read the item "
+             "with `hq intake show {key}` and study your repo. Questions for {name}: `hq ask \"<question>\"`, "
              "one each, with --choice where it helps; no questions is fine. When your plan is posted: "
-             "`hq status \"planned\"`, then `hq pause \"planned; waiting for Sam to start\" --on sam` and end "
-             "your turn. Start wakes you.")
+             "`hq status \"planned\"`, then `hq pause \"planned; waiting for {name} to start\" --on {handle}` and "
+             "end your turn. Start wakes you.")
 
 
 def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
@@ -25,18 +25,19 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
             f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
             f"replies with `hq wait` in the background. Act only on this orchestration.")
     if o.queued:
-        text += " " + PLAN_ONLY.format(key=o.intake) + " Send your plan to the lead with `hq msg send`."
+        text += (" " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
+                 + " Send your plan to the lead with `hq msg send`.")
     return text
 
 
 def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
     listed = "; ".join(f"{p['repo']} ({p['path']})" for p in members) or "none chosen: decide whether you need any"
-    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by Sam from the "
-            f"CLI Cockpit. Goal: {o.description} Members Sam chose: {listed}. Plan the work, then brief "
+    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {addr.NAME} from the "
+            f"CLI Cockpit. Goal: {o.description} Members {addr.NAME} chose: {listed}. Plan the work, then brief "
             f"and launch each member with `hq orch add <project> --cwd <path> --role <role> --brief-file "
             f"<file> --launch` (each gets its own worktree). Use the orchestrate skill's judgment (roles, "
             f"pushback, peer review, sign-offs, decisions ledger) with hq for the mechanics instead of "
-            f"agent-messages: `hq orch show`, `hq progress`, `hq status`, `hq ask --blocking` for Sam, "
+            f"agent-messages: `hq orch show`, `hq progress`, `hq status`, `hq ask --blocking` for {addr.NAME}, "
             f"`hq wait` in the background, `hq done` once every member has stood down.")
 
 
@@ -44,7 +45,7 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
     listed = ", ".join(members) or "none named: decide whether you need any"
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}. It came in as {o.intake} and was "
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
-            + PLAN_ONLY.format(key=o.intake) +
+            + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
             f" Add the members you need with `hq orch add <project> --cwd <path> --role <role> --brief-file "
             f"<file> --launch` (repos are in {projects.dev_dir()}); "
             f"they plan their parts too. Post the whole plan to the orchestration with "

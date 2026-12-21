@@ -1,11 +1,25 @@
 """The person's settings: ~/.hq/config.toml. Optional; every key has a default.
 
+    [human]
+    handle = "sam"               # their address on the bus
+    name = "Sam"                 # what prompts and the page call them
+
+    [projects]
+    root = "~/Documents/dev"     # where repos live
+    [projects.colors]            # the cockpit's colors per repo; on a Mac, Terminal profiles also count
+    hub = { bg = "#16324f", fg = "#e8edf4" }
+
     [desk]
     port = 4700                  # where the cockpit listens
 
     [intake]
     sources = ["linear"]         # which listeners `hq listen` runs; unset runs every listener
     every = "15m"                # how often the listen job runs
+    receiver = "hub"         # the repo whose agent sets up each new item
+    harness = "claude"           # which agent CLI runs the listeners
+
+    [listeners.github]           # a listener's settings ({{org}} in hq/listeners/github.md)
+    org = "Mvp2o-ai"
 """
 from __future__ import annotations
 
@@ -16,9 +30,15 @@ from .core import HQError
 
 FILE = "config.toml"
 DEFAULTS = {
+    "human.handle": None,      # their address on the bus; else HQ_HUMAN, else the login name
+    "human.name": None,        # what prompts and the page call them; else the handle, capitalized
     "desk.port": 4700,
+    "projects.root": "~/Documents/dev",
+    "projects.colors": {},
     "intake.sources": None,
     "intake.every": "15m",
+    "intake.receiver": None,   # the repo whose agent sets up each new item; required for intake
+    "intake.harness": "claude",
 }
 
 

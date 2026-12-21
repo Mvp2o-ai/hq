@@ -15,6 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import test_hq  # noqa: E402,F401  (first: it sets the tests' person before hq loads)
+
 try:
     from aiohttp.test_utils import TestClient, TestServer
     from hq.desk import server

@@ -9,6 +9,7 @@ With none of these the agent is unbound and its address is the bare project.
 """
 from __future__ import annotations
 
+import getpass
 import hashlib
 import json
 import os
@@ -17,10 +18,11 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import core
+from . import config, core
 from .core import HQError
 
-HUMAN = os.environ.get("HQ_HUMAN", "sam")
+HUMAN = os.environ.get("HQ_HUMAN") or config.get("human.handle") or getpass.getuser().lower()
+NAME = config.get("human.name") or HUMAN.capitalize()      # what prompts and the page call the person
 BROADCAST = "all"
 
 # Environment variables that carry a harness's session id, checked in order.

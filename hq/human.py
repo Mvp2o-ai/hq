@@ -12,11 +12,9 @@ from . import core, harness, projects, state
 from . import orch as orch_mod
 from .core import HQError
 
-SAM = addr.HUMAN
-
 
 def orch_done(oid: str, summary: str = "") -> orch_mod.Orch:
-    return orch_mod.end(summary.strip() or "marked done by Sam", oid, by=SAM)
+    return orch_mod.end(summary.strip() or f"marked done by {addr.NAME}", oid, by=addr.HUMAN)
 
 
 def orch_reopen(oid: str) -> orch_mod.Orch:
@@ -26,7 +24,7 @@ def orch_reopen(oid: str) -> orch_mod.Orch:
     if o.closed:
         raise HQError(f"{oid} was closed out (its sessions are removed); start a new one instead.")
     orch_mod.check_free(list(o.members), [m.session for m in o.members.values()], oid)
-    core.append({"kind": "orch.reopen", "orch": oid, "from": SAM})
+    core.append({"kind": "orch.reopen", "orch": oid, "from": addr.HUMAN})
     return orch_mod.get(oid)
 
 
@@ -36,8 +34,8 @@ def member_done(oid: str, address: str, summary: str = "") -> orch_mod.Orch:
         raise HQError(f"{address} is not in {oid}.")
     if not o.active:
         raise HQError(f"{oid} has ended.")
-    core.append({"kind": "done", "orch": oid, "from": SAM, "for": address,
-                 "summary": summary.strip() or "marked done by Sam"})
+    core.append({"kind": "done", "orch": oid, "from": addr.HUMAN, "for": address,
+                 "summary": summary.strip() or f"marked done by {addr.NAME}"})
     return orch_mod.get(oid)
 
 
@@ -67,7 +65,7 @@ def stop(session_ids: list[str]) -> list[str]:
     for s in live:
         harness.adapter(s.harness).stop(s)
         if s.session not in members:
-            core.append({"kind": "session.hidden", "from": SAM, "session": s.session, "harness": s.harness,
+            core.append({"kind": "session.hidden", "from": addr.HUMAN, "session": s.session, "harness": s.harness,
                          "name": s.name, "cwd": s.cwd})
     return [s.session for s in live]
 
@@ -78,7 +76,7 @@ def reopen_session(session_id: str) -> None:
     if c is None:
         raise HQError(f"{session_id[:8]} is not a closed session.")
     harness.adapter(c.get("harness") or "claude").resume(session_id, None, c.get("cwd") or None)
-    core.append({"kind": "session.shown", "from": SAM, "session": session_id})
+    core.append({"kind": "session.shown", "from": addr.HUMAN, "session": session_id})
 
 
 def track(session_id: str) -> orch_mod.Orch:
@@ -93,4 +91,4 @@ def track(session_id: str) -> orch_mod.Orch:
     title = s.name or f"{project} session"
     return orch_mod.adopt(title, f"Tracked from the cockpit: {title} ({s.cwd}).",
                           [{"project": addr.slug(project, 40), "session": s.session, "role": "lead",
-                            "harness": s.harness, "cwd": s.cwd}], by=SAM)
+                            "harness": s.harness, "cwd": s.cwd}], by=addr.HUMAN)

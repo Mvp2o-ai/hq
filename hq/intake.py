@@ -17,13 +17,12 @@ import re
 from pathlib import Path
 
 from . import address as addr
-from . import core, doorbell, harness, launch, projects, state
+from . import config, core, doorbell, harness, launch, projects, state
 from . import orch as orch_mod
 from .core import HQError
 from .service import Job
 
 SENDER = "hq/intake"
-DEFAULT_RECEIVER = "hub"
 MODES = ("live", "seed", "dry")       # seed: record as seen, launch nothing; dry: print only
 KINDS = ("ticket", "pr", "thread", "message")
 JOBS = [Job("listen", "intake: `hq listen --once` every intake.every; on across logins until stopped",
@@ -105,12 +104,16 @@ def receiver_for(project: str | None) -> str:
     """The project named, when it is a repo here; else the default. Nothing maps a source's own names."""
     if project and addr.slug(project, 40) == project and (projects.dev_dir() / project).is_dir():
         return project
-    return os.environ.get("HQ_INTAKE_DEFAULT") or DEFAULT_RECEIVER
+    receiver = os.environ.get("HQ_INTAKE_DEFAULT") or config.get("intake.receiver")
+    if not receiver:
+        raise HQError(f"no receiver for new work: set intake.receiver (a repo in {projects.dev_dir()}) in "
+                      f"{core.home() / config.FILE}.")
+    return receiver
 
 
 def guidance(key: str, item: dict) -> str:
     what = {"pr": "a pull request to review. Set up an orchestrated review: who reviews which part of the diff, "
-                  "in which repo. The review itself starts when Sam presses Start.",
+                  f"in which repo. The review itself starts when {addr.NAME} presses Start.",
             "ticket": "a ticket. Set up the orchestration that will do it.",
             }.get(item["kind"], "a request. Set up the orchestration that will handle it.")
     return f"""New work from {item['source']} ({item['kind']} {item['ref']}): {item['title']}
@@ -125,8 +128,8 @@ You may be the wrong project for this; that is fine, you decide who leads.
 2. Decide the lead project and any other projects it needs. If the metadata names a project, start
    there; repos are in {projects.dev_dir()}. `hq orchs` shows what is already running.
 3. Set it up: `hq orch receive --intake {key} --title "<short title>" --description "<the goal>"
-   --lead <project> [--member <project> ...]`. It is created as received (queued for Sam) and its lead
-   is launched to plan with the members it needs. Nothing is built until Sam presses Start.
+   --lead <project> [--member <project> ...]`. It is created as received (queued for {addr.NAME}) and its lead
+   is launched to plan with the members it needs. Nothing is built until {addr.NAME} presses Start.
 4. Stand down: `hq unbind`, and end your turn.
 
 Do not change code, make branches, deploy, or reply in {item['source']}.
@@ -263,30 +266,51 @@ def go(oid: str, by: str) -> list[str]:
     snap = state.snapshot()
     o = snap.orchs[oid]
     return doorbell.wake(snap, [(o, m) for m in o.members.values()], by,
-                         f"hq: Sam started \"{o.title}\" ({oid}). You are {{address}}. Run `hq msg read` for his "
-                         "answers, then do the work you planned. Report with `hq progress` and `hq status`; "
+                         f"hq: {addr.NAME} started \"{o.title}\" ({oid}). You are {{address}}. Run `hq msg read` for "
+                         f"{addr.NAME}'s answers, then do the work you planned. Report with `hq progress` and `hq status`; "
                          "`hq done` when your part has shipped.") or ["nobody to wake"]
 
 
 # ----- Listeners -----------------------------------------------------------------------------------------
 
 
-def listener_dir() -> Path:
-    return Path(__file__).parent / "listeners"
+_SETTING = re.compile(r"\{\{([a-z_]+)\}\}")
+
+
+def listener_dirs() -> list[Path]:
+    """Where listeners come from, in order: the shipped ones, then the person's (~/.hq/listeners), which
+    add a listener or replace a shipped one of the same name."""
+    return [Path(__file__).parent / "listeners", core.home() / "listeners"]
 
 
 def listeners() -> dict[str, dict]:
-    """name -> {"tools": [...], "prompt": str}, from listeners/<name>.md (a `tools:` line in front matter)."""
+    """name -> {"tools": [...], "prompt": str, "missing": [...]}, from <name>.md.
+
+    Front matter: `tools:` names the tools the turn may use; any other `key: value` line is a setting
+    with its default (empty means the person must set it). The text says {{key}}; the person's values
+    come from [listeners.<name>] in config.toml.
+    """
+    files = {p.stem: p for d in listener_dirs() for p in sorted(d.glob("*.md"))}
     out = {}
-    for path in sorted(listener_dir().glob("*.md")):
+    for name, path in sorted(files.items()):
         text = path.read_text()
         tools: list[str] = []
+        settings: dict[str, str] = {}
         if text.startswith("---\n"):
             head, _, text = text[4:].partition("\n---\n")
             for line in head.splitlines():
-                if line.startswith("tools:"):
-                    tools = [t.strip() for t in line[6:].split(",") if t.strip()]
-        out[path.stem] = {"tools": tools, "prompt": text.strip()}
+                key, sep, value = line.partition(":")
+                if not sep:
+                    continue
+                if key.strip() == "tools":
+                    tools = [t.strip() for t in value.split(",") if t.strip()]
+                else:
+                    settings[key.strip()] = value.strip()
+        mine = (config.load().get("listeners") or {}).get(name) or {}
+        settings.update({k: str(v) for k, v in mine.items()})
+        missing = sorted({k for k in _SETTING.findall(text) if not settings.get(k)})
+        prompt = _SETTING.sub(lambda m: settings.get(m.group(1)) or m.group(0), text)
+        out[name] = {"tools": tools, "prompt": prompt.strip(), "missing": missing}
     return out
 
 
@@ -299,8 +323,12 @@ def listen_once(names: list[str] | None, mode: str, model: str = "haiku") -> dic
     out = {}
     for name in names or list(found):
         spec = found[name]
+        if spec["missing"]:
+            out[name] = ("not run: set " + ", ".join(f"listeners.{name}.{k}" for k in spec["missing"])
+                         + f" in {core.home() / config.FILE}")
+            continue
         try:
-            text = harness.adapter("claude").run_turn(
+            text = harness.adapter(config.get("intake.harness")).run_turn(
                 spec["prompt"], str(core.home()), model, [*spec["tools"], "Bash(hq intake add:*)"],
                 {"HQ_INTAKE_MODE": mode})
         except HQError as exc:

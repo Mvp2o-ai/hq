@@ -20,6 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import test_hq  # noqa: E402,F401  (first: it sets the tests' person before hq loads)
 from hq.voice import settings  # noqa: E402
 from hq.voice.cockpit import Screen, color_name  # noqa: E402
 from hq.voice.segmenter import Segmenter  # noqa: E402
@@ -485,7 +486,7 @@ class PromptBoxTest(unittest.TestCase):
         self.assertIsNone(want["question"])
 
 
-MODEL = settings.model_path(settings.load())
+MODEL = test_hq.REAL_HOME / "voice" / "models" / "cockpit-v3-18L.cact"     # the real one, if trained here
 
 
 @unittest.skipUnless(MODEL.exists(), f"no voice model at {MODEL}")
