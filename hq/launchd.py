@@ -15,6 +15,8 @@ from pathlib import Path
 
 from .core import HQError
 
+UNLOAD_WAIT = 30            # seconds to wait for a replaced job to finish stopping
+
 
 def _target(label: str = "") -> str:
     return f"gui/{os.getuid()}" + (f"/{label}" if label else "")
@@ -56,7 +58,10 @@ def load(job: dict) -> None:
     with path.open("wb") as f:
         plistlib.dump(plist(job), f)
     unload(job["label"])
-    for _ in range(10):                  # bootout finishes a moment after it returns
+    deadline = time.monotonic() + UNLOAD_WAIT
+    while info(job["label"]) is not None and time.monotonic() < deadline:
+        time.sleep(0.25)                 # a running job takes a moment to stop after bootout returns
+    for _ in range(10):
         done = _launchctl("bootstrap", _target(), str(path))
         if done.returncode == 0:
             return
