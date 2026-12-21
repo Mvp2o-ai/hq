@@ -489,7 +489,7 @@ MODEL = settings.model_path(settings.load())
 
 
 @unittest.skipUnless(MODEL.exists(), f"no voice model at {MODEL}")
-@unittest.skipUnless(importlib.util.find_spec("cactus"), "cactus-compute is not installed (requirements.txt)")
+@unittest.skipUnless(importlib.util.find_spec("cactus"), "cactus-compute is not installed (hq[voice])")
 class ResolverTest(unittest.TestCase):
     def test_the_model_resolves_spoken_commands_on_the_desk(self):
         from hq.voice.resolver import Resolver

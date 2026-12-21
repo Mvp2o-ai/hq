@@ -4,7 +4,19 @@ Local agent HQ for this Mac: the message bus (addressed `project/task`), orchest
 pause and wake, keep-awake, and the state the CLI Cockpit shows. See `plans/PLAN.md` (local) and
 `hq --help`.
 
-    python3 -m unittest discover -s tests
+## Install
+
+    uv tool install "hq[desk] @ git+ssh://git@github.com/Mvp2o-ai/hq.git"     # [voice] adds voice
+    uv tool upgrade hq
+
+The core is standard library only (Python 3.11+); `desk` adds the cockpit's packages, `voice` adds
+Cactus. Settings live in `~/.hq/config.toml` (see `hq/config.py`).
+
+## Working on hq
+
+    uv tool install --editable ".[voice]" --force    # `hq` on PATH runs this checkout
+    uv venv && uv pip install -e ".[voice]"          # the .venv the tests use
+    .venv/bin/python -m unittest discover -s tests   # without the extras, the desk and voice tests skip
 
 ## Background jobs
 

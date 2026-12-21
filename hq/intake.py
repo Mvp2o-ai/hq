@@ -20,11 +20,14 @@ from . import address as addr
 from . import core, doorbell, harness, launch, projects, state
 from . import orch as orch_mod
 from .core import HQError
+from .service import Job
 
 SENDER = "hq/intake"
 DEFAULT_RECEIVER = "hub"
 MODES = ("live", "seed", "dry")       # seed: record as seen, launch nothing; dry: print only
 KINDS = ("ticket", "pr", "thread", "message")
+JOBS = [Job("listen", "intake: `hq listen --once` every intake.every; on across logins until stopped",
+            lambda options: ["listen", "--once"], every="intake.every", at_login=True)]
 _BOT = re.compile(r"(\[bot\]|^dependabot|^renovate|^github-actions)", re.I)
 
 

@@ -1,0 +1,24 @@
+[project]
+name = "hq"
+description = "Local agent HQ: the message bus, orchestrations, questions, keep-awake and the CLI Cockpit for every agent CLI on this machine"
+readme = "README.md"
+requires-python = ">=3.11"
+dynamic = ["version"]
+dependencies = []                       # the core is standard library only
+
+[project.optional-dependencies]
+desk = ["aiohttp>=3.14", "pyte>=0.8"]   # the CLI Cockpit (`hq desk`)
+voice = ["hq[desk]", "cactus-compute>=4.4"]
+
+[project.scripts]
+hq = "hq.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "hq/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hq"]

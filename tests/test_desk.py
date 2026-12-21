@@ -236,9 +236,10 @@ class DeskStart(HQTest):
 
     def setUp(self):
         super().setUp()
-        from hq import cli, service
+        from hq import service
+        from hq.desk import part
         from test_service import FakeLaunchd
-        self.service, self.cli = service, cli
+        self.service, self.part = service, part
         self.launchd = FakeLaunchd(Path(self.tmp.name, "agents"))
         self.saved_desk = (service.backend, server.open_in_browser)
         service.backend = self.launchd
@@ -270,11 +271,11 @@ class DeskStart(HQTest):
         self.assertEqual(self.opened, ["http://127.0.0.1:4700/?t=k"])
 
     def test_hq_desk_says_where_to_look_when_the_job_never_comes_up(self):
-        self.cli.DESK_START_WAIT = 0.5
+        self.part.START_WAIT = 0.5
         try:
             out = self.hq("desk", "--no-open", code=1)
         finally:
-            self.cli.DESK_START_WAIT = 20
+            self.part.START_WAIT = 20
         self.assertIn("desk.log", out)
         self.assertEqual(self.opened, [])
 

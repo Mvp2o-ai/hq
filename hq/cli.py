@@ -13,12 +13,11 @@ import sys
 import time
 from pathlib import Path
 
+from . import __version__
 from . import address as addr
-from . import awake, bus, config, core, harness, intake, launch, mac, service, state, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, parts, service, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
-
-DESK_START_WAIT = 20        # seconds `hq desk` waits for the cockpit's job to come up
 
 
 def out(args, data, text: str) -> None:
@@ -480,64 +479,6 @@ def cmd_admin_grant(args):
     print("done: hq can now schedule wakes and turn lid mode off. Turning it on always asks you.")
 
 
-def cmd_learn(args):
-    from .voice import learn
-    if args.action == "status":
-        st = learn.status()
-        w = st["week"]
-        out(args, st, f"{st['labelled']} commands labelled; {st['misses_since']} misses since the last round"
-            f"{' (a round is due)' if st['due'] else ''}.\nThis week: {w['commands']} commands, Needle alone on "
-            f"{w['needle_alone']}, asked the reasoner on {w['asked_reasoner']}, marked wrong {w['wrong']}.\n"
-            f"Model: {st['model']['model']} ({st['model']['tools']} tools); round: {st['round'].get('phase')}")
-    elif args.action == "run":
-        st = learn.run()
-        print(json.dumps(st, indent=1))
-    elif args.action == "start":
-        learn.start()
-        print("round started; `hq learn status` follows it.")
-    elif args.action == "revert":
-        prev = learn.revert()
-        print(f"back to {prev['model']}")
-    elif args.action == "versions":
-        out(args, learn.versions(), "\n".join(
-            f"{v['ts']}  " + (f"round {v['round']}: {v['model']}  ({v['gate'].get('why')})" if "round" in v
-                              else f"reverted to {v['model']}") for v in learn.versions()) or "no rounds yet")
-
-
-def cmd_desk(args):
-    try:
-        from .desk import server
-    except ImportError as exc:
-        here = Path(__file__).resolve().parents[1]
-        raise HQError(f"the cockpit needs its packages ({exc.name}). Once: cd {here} && python3 -m venv .venv "
-                      "&& .venv/bin/pip install -r requirements.txt") from exc
-    if args.serve:
-        server.serve(args.port or config.get("desk.port"))
-        return
-    current = server.running()
-    if current:
-        if args.url:
-            print(current["url"])
-            return
-        print(f"CLI Cockpit is already running: {current['url']}")
-        if not args.no_open:
-            server.open_in_browser(current["url"])
-        return
-    if args.url:
-        raise HQError("CLI Cockpit is not running. Start it with `hq desk`.")
-    job = service.start("desk", args.port)
-    deadline = time.monotonic() + DESK_START_WAIT
-    while not (current := server.running()):
-        if time.monotonic() > deadline:
-            raise HQError(f"the cockpit did not come up in {DESK_START_WAIT}s; see {job['log']}. "
-                          "`hq service stop desk` stops it trying again.")
-        time.sleep(0.25)
-    print(f"CLI Cockpit: {current['url']}\nIt runs in the background and restarts if it crashes. "
-          "Stop it with `hq service stop desk`.")
-    if not args.no_open:
-        server.open_in_browser(current["url"])
-
-
 def cmd_service(args):
     names = [args.job] if args.job else None
     if args.action == "status":
@@ -546,13 +487,13 @@ def cmd_service(args):
         for r in rows:
             state = (f"running (pid {r['pid']})" if r["running"] else "on, waiting" if r["on"] else "off")
             plan = (f"every {fmt_duration(r['every'])}" if r["every"] else "kept alive")
-            plan += ", at login" if r["at_login"] else ", started by `hq desk`"
+            plan += ", at login" if r["at_login"] else ", not at login"
             last = f", last exit {r['last_exit']}" if r["on"] and r["last_exit"] else ""
             lines.append(f"{r['job']:<7} {state}{last}  ·  {plan}  ·  log {r['log']}")
         out(args, rows, "\n".join(lines))
         return
     if not args.job:
-        raise HQError(f"name the job: {', '.join(service.JOBS)}.")
+        raise HQError(f"name the job: {', '.join(service.jobs())}.")
     if args.action == "start":
         service.start(args.job)
         print(f"{args.job}: started")
@@ -574,6 +515,7 @@ def cmd_awake_holder(args):
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="hq", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--version", action="version", version=f"hq {__version__}")
     sub = p.add_subparsers(dest="command", metavar="<command>")
 
     def cmd(parent, name, fn, help, json_flag=False):
@@ -736,20 +678,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "admin-grant", cmd_admin_grant, "one-time: let hq schedule wakes and turn lid mode off "
              "(asks for your password; --show prints the grant). Turning lid mode on is never granted")
     sp.add_argument("--show", action="store_true")
-    sp = cmd(sub, "learn", cmd_learn, "Needle's learning loop: status, run a round (spends one Cactus platform run), "
-             "versions, revert to the previous model", True)
-    sp.add_argument("action", choices=["status", "run", "start", "versions", "revert"])
-    sp = cmd(sub, "desk", cmd_desk, "CLI Cockpit: the local page that shows every orchestration and session. "
-             "Starts its server as a background job (restarted if it crashes, never at login) and opens the "
-             "page; `hq service stop desk` stops it")
-    sp.add_argument("--port", type=int, help="default: desk.port in ~/.hq/config.toml, else 4700")
-    sp.add_argument("--no-open", action="store_true", help="do not open the page")
-    sp.add_argument("--url", action="store_true", help="print the running cockpit's link")
-    sp.add_argument("--serve", action="store_true", help="run the server in this terminal (what the job runs)")
-    sp = cmd(sub, "service", cmd_service, "hq's background jobs, run by the OS rather than a terminal: desk "
-             "(the cockpit) and listen (intake every intake.every)", True)
+    sp = cmd(sub, "service", cmd_service, "hq's background jobs, run by the OS rather than a terminal: "
+             + "; ".join(f"{j.name}: {j.help}" for j in service.jobs().values()), True)
     sp.add_argument("action", choices=["start", "stop", "restart", "status"])
-    sp.add_argument("job", nargs="?", choices=list(service.JOBS))
+    sp.add_argument("job", nargs="?", choices=list(service.jobs()))
+    parts.add_commands(sub, cmd)
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
     return p
