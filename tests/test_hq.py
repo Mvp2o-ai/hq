@@ -436,6 +436,20 @@ class Orchestrations(HQTest):
         with self.agent("studio", "s-cf"):
             self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
 
+    def test_a_stopped_session_is_adopted_with_its_project_folder_so_a_wake_resumes_it(self):
+        dev = Path(self.tmp.name, "dev")
+        (dev / "hub").mkdir(parents=True)
+        os.environ["HQ_DEV_DIR"] = str(dev)
+        try:
+            with self.agent("hq", "someone-else"):
+                oid = self.as_json("orch", "adopt", "--title", "t", "--description", "d",
+                                   "--member", "hub=s-stopped:lead")["id"]
+            self.assertEqual(self.as_json("orch", "show", oid)["members"][0]["cwd"], str(dev / "hub"))
+            self.hq("wake", oid)
+            self.assertEqual(self.fake.resumed[0][0], "s-stopped")
+        finally:
+            os.environ.pop("HQ_DEV_DIR")
+
     def test_adopt_names_a_second_agent_and_never_the_lead(self):
         with self.agent("hq", "someone"):
             self.assertIn("takes no name", self.hq("orch", "adopt", "--title", "T", "--description", "D",

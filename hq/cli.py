@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from . import address as addr
-from . import awake, bus, config, core, harness, intake, launch, mac, parts, service, state, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, service, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -176,6 +176,9 @@ def cmd_orch_adopt(args):
         live = by_id.get(m["session"]) or next((s for s in sessions if s.handle == m["session"]), None)
         if live:
             m["session"], m["cwd"], m["harness"] = live.session, live.cwd, live.harness
+        elif (projects.dev_dir() / m["project"]).is_dir():
+            # A stopped session resumes from its project's folder, where its harness keeps it.
+            m["cwd"] = str(projects.dev_dir() / m["project"])
     o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
     out(args, {"id": o.id, "members": list(o.members)},
         f"adopted {o.id}: {o.title}\n" + "\n".join(f"  {m.address} ({m.role}) session {m.session}"
