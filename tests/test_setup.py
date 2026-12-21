@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hq import HQTest  # noqa: E402
 from test_service import FakeLaunchd  # noqa: E402
 
-from hq import core, harness, service  # noqa: E402
+from hq import core, harness, service, setup  # noqa: E402
 
 
 class SetupTest(HQTest):
@@ -33,8 +33,11 @@ class SetupTest(HQTest):
         harness.profile_dirs = lambda: [profiles]        # the shipped claude.toml is not seen
         self.saved_backend = service.backend
         service.backend = FakeLaunchd(Path(self.out.name, "agents"))
+        self.saved_readers = setup.SKILL_READERS
+        setup.SKILL_READERS = {}                         # the agent CLIs on this machine are not seen
 
     def tearDown(self):
+        setup.SKILL_READERS = self.saved_readers
         harness.profile_dirs = self.saved_dirs
         service.backend = self.saved_backend
         self.out.cleanup()
@@ -127,6 +130,38 @@ class Setup(SetupTest):
         self.assertIn("wrote", out)
         self.assertFalse(self.skills.exists())
         self.assertEqual(core.installed(), {})
+
+
+class SkillReaders(SetupTest):
+    """Sam: the skills reach every agent CLI installed here, in the folder each one reads (Codex:
+    ~/.agents/skills), not only the CLIs hq runs sessions for."""
+
+    def reader(self, name, also_reads=()):
+        folder = Path(self.out.name, f"{name}-skills")
+        setup.SKILL_READERS = {name: {"binaries": [sys.executable], "skills_dir": str(folder),
+                                      "also_reads": list(also_reads)}}
+        return folder
+
+    def test_an_installed_cli_that_reads_skills_gets_them(self):
+        folder = self.reader("codex")
+        self.hq("setup", "--yes")
+        self.assertTrue((folder / "hq" / "SKILL.md").is_file())
+        doctor = {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
+        self.assertEqual(doctor["skill hq (codex)"]["status"], "ok")
+        self.hq("setup", "--remove")
+        self.assertFalse((folder / "hq").exists())
+
+    def test_no_second_copy_where_a_cli_also_reads_a_folder_that_has_them(self):
+        folder = self.reader("cursor", also_reads=[str(self.skills)])
+        self.hq("setup", "--yes")
+        self.assertTrue((self.skills / "hq").is_dir())
+        self.assertFalse(folder.exists())
+
+    def test_a_cli_that_is_not_installed_gets_nothing(self):
+        folder = self.reader("codex")
+        setup.SKILL_READERS["codex"]["binaries"] = ["no-such-cli-here"]
+        self.hq("setup", "--yes")
+        self.assertFalse(folder.exists())
 
 
 class Plugin(SetupTest):

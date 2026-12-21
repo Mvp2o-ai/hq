@@ -24,7 +24,9 @@ Or with the installer, which works without any plugin and asks a few questions:
     curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh
 
 It installs [uv](https://docs.astral.sh/uv/) if you don't have it, then hq from the latest release (no
-git or developer tools needed), then runs `hq setup`. Options after `sh -s --`: `--voice` adds voice,
+git or developer tools needed), then runs `hq setup`, which puts hq's skills where each agent CLI you
+have reads them: `~/.claude/skills` (Claude Code; Cursor reads it too) and `~/.agents/skills` (Codex),
+and registers `hq mcp` in Claude Code. Options after `sh -s --`: `--voice` adds voice,
 `--yes` asks nothing.
 
 Then:

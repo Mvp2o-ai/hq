@@ -113,17 +113,36 @@ def plugin_harnesses() -> set[str]:
     return out
 
 
-def skill_targets(skip: set[str] = frozenset()) -> list[tuple[str, Path, Path]]:
-    """(harness, shipped skill folder, where it goes) for each enabled harness with a skills folder."""
+# Agent CLIs that read skills but that hq runs no sessions for (no harness profile): the commands that
+# mean one is installed, its skills folder, and the folders it also reads (no second copy needed there).
+SKILL_READERS = {
+    "codex": {"binaries": ["codex"], "skills_dir": "~/.agents/skills", "also_reads": []},
+    "cursor": {"binaries": ["cursor-agent", "cursor"], "skills_dir": "~/.cursor/skills",
+               "also_reads": ["~/.claude/skills"]},
+}
+
+
+def skill_folders(skip: set[str] = frozenset()) -> list[tuple[str, Path]]:
+    """(agent CLI, skills folder) for each CLI here that hq's skills should reach: the enabled harnesses,
+    then every other installed CLI that reads skills, unless a folder it reads already has them."""
     out = []
     for name in harness.enabled():
-        if name in skip:
-            continue
         folder = harness.profiles().get(name, {}).get("skills_dir")
-        if folder:
-            for skill in sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file()):
-                out.append((name, skill, Path(folder).expanduser() / skill.name))
+        if folder and name not in skip:
+            out.append((name, Path(folder).expanduser()))
+    for name, r in SKILL_READERS.items():
+        if name in skip or name in harness.profiles() or not any(shutil.which(b) for b in r["binaries"]):
+            continue
+        if {Path(f).expanduser() for f in r["also_reads"]} & {f for _, f in out}:
+            continue
+        out.append((name, Path(r["skills_dir"]).expanduser()))
     return out
+
+
+def skill_targets(skip: set[str] = frozenset()) -> list[tuple[str, Path, Path]]:
+    """(agent CLI, shipped skill folder, where it goes) for each skills folder hq's skills should reach."""
+    skills = sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file())
+    return [(name, skill, folder / skill.name) for name, folder in skill_folders(skip) for skill in skills]
 
 
 def same_tree(a: Path, b: Path) -> bool:
