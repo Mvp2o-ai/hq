@@ -3,3 +3,4 @@ __pycache__/
 plans/
 .venv/
 .env
+.claude/worktrees/
