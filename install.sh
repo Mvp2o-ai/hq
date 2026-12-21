@@ -5,7 +5,7 @@
 # then runs `hq setup`. Safe to run again: it is also how hq updates (`hq update` runs it).
 #
 #   --voice        add voice (Cactus); the voice model and your Deepgram key come from `hq voice setup`
-#   --yes          take setup's defaults instead of asking
+#   --yes          accepted for older callers; setup asks nothing
 #   --config-only  setup writes only ~/.hq/config.toml (the hq plugin brings the skills and MCP)
 #   --ref <ref>    a tag or branch instead of the latest release
 #   --quiet        print only errors (what the plugin's bootstrap uses)
@@ -77,12 +77,11 @@ case ":$ORIG_PATH:" in
 esac
 
 say ""
+# Setup asks nothing, so it gets no terminal: agent CLIs it runs can fail on one as input.
 if [ -n "$QUIET" ]; then
-  "$BIN/hq" setup --yes $SETUP >/dev/null
-elif (: </dev/tty) 2>/dev/null; then
-  "$BIN/hq" setup $SETUP </dev/tty
+  "$BIN/hq" setup --yes $SETUP </dev/null >/dev/null
 else
-  "$BIN/hq" setup --yes $SETUP
+  "$BIN/hq" setup --yes $SETUP </dev/null
 fi
 
 say ""

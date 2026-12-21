@@ -260,7 +260,7 @@ class DeskTest(HQTest):
         terminal.host.cache_clear()
         try:
             self.assertEqual(terminal.host(10), ("Cursor", "/Applications/Cursor.app"))
-            self.assertIn("in Cursor: type /exit in it, or close that chat", terminal.where(10))
+            self.assertEqual(terminal.where(10), "in Cursor: type /exit, or close it")
             self.assertEqual(terminal.host_name(11), "a terminal", "tmux or ssh: no app")
         finally:
             terminal.subprocess.run = saved

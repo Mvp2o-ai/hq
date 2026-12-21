@@ -37,8 +37,8 @@ reply to you is new work for that project.
 | "make <project> orange" / "change the colors" | `hq color <project> '#rrggbb'` (text picks itself; `--fg` to choose it); `--auto` goes back to its palette color; `hq color <project>` shows it. Pick a real color for what they said; it refuses one too hard to read |
 | "update hq" | `hq update`: the latest release, its plugins, and the cockpit restarted |
 | "is intake running" | `hq service status`; on or off: `hq service start listen` / `hq service stop listen` |
-| "add this session (or me) to <orchestration>" | `hq orch seat <session id> --orch <id>` (your own id: `hq whoami`). To take over an agent's place: `--replace <its address>`; its session is stopped. A session open elsewhere (a Terminal tab, an editor, the Claude app) moves to the cockpit once the person ends it there; `hq bring` says where |
-| "move this to the cockpit" / "bring it here" | `hq bring <session id>`, then tell the person what it printed (where to end the session: its Terminal tab, an editor, the Claude app); the cockpit continues it in the background |
+| "add this session (or me) to <orchestration>" | `hq orch seat <session id> --orch <id>` (your own id: `hq whoami`). To take over an agent's place: `--replace <its address>`; its session is stopped. A session open in another app moves to the cockpit once the person ends it there; `hq bring` says where |
+| "move this to the cockpit" / "bring it here" | `hq bring <session id>`, then tell the person what it printed (where to end the session); the cockpit continues it in the background |
 | "restart / resume <session>" | `hq resume <session id> ["<prompt>"]`. Never `claude --bg --resume` by hand: a session still running is copied, and two agents end up in one folder |
 | "add existing orchestrations to the cockpit" | work out which sessions belong together (`hq sessions`, plans), then `hq orch adopt --title … --description … --member project=SESSION_ID[:lead] …` per group (a second agent from one project: `project=SESSION_ID:member:<short name>`) |
 

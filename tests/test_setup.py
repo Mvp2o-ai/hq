@@ -200,6 +200,8 @@ class McpRegistration(SetupTest):
 
     STUB = ("import json,os,sys; p=os.environ['MCP_STATE']; s=json.load(open(p)) if os.path.exists(p) else {}; "
             "verb,name=sys.argv[1],sys.argv[2]; "
+            "os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev or sys.exit('stdin was not /dev/null'); "
+            "verb=='add' and os.environ.get('MCP_FAIL') and sys.exit('could not add'); "
             "(s.__setitem__(name,sys.argv[3:]) if verb=='add' else s.pop(name,None) if verb=='remove' else None); "
             "json.dump(s,open(p,'w')); sys.exit(0 if verb!='get' or name in s else 1)")
 
@@ -229,6 +231,15 @@ class McpRegistration(SetupTest):
         self.assertEqual(doctor["mcp (cli)"]["status"], "ok")
         self.assertIn("unregistered MCP server 'hq' from cli", self.hq("setup", "--remove"))
         self.assertEqual(self.registered(), {})
+
+    def test_a_cli_that_fails_to_register_leaves_setup_standing(self):
+        os.environ["MCP_FAIL"] = "1"
+        try:
+            out = self.hq("setup", "--yes")
+        finally:
+            os.environ.pop("MCP_FAIL")
+        self.assertIn("could not register MCP server 'hq'", out)
+        self.assertIn("registered MCP server 'hq'", self.hq("setup", "--yes"), "the next setup does it")
 
     def test_an_hq_server_someone_else_registered_is_left_alone_unless_forced(self):
         self.state.write_text(json.dumps({"hq": ["their", "server"]}))

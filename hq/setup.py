@@ -244,7 +244,12 @@ def register_mcp(force: bool, skip: set[str] = frozenset()) -> list[str]:
                              "already registered, not by hq; left as it is (--force replaces it)"))
                 continue
             a.run("mcp_remove", name=MCP_NAME)
-        a.run("mcp_add", name=MCP_NAME, server=mcp_server())
+        try:
+            a.run("mcp_add", name=MCP_NAME, server=mcp_server())
+        except HQError as exc:      # one CLI failing leaves the rest of setup standing; doctor names it
+            notes.append(f"{a.name}: could not register MCP server {MCP_NAME!r} ({str(exc)[:160]}); "
+                         f"`hq setup --yes` tries again, `hq doctor` checks it")
+            continue
         core.record_installed(key, "hq setup")
         notes.append(f"{a.name}: registered MCP server {MCP_NAME!r} ({' '.join(mcp_server())})")
     return notes
@@ -366,7 +371,8 @@ def update_plugins() -> list[str]:
         if not shutil.which(argv[0]) or (name == "claude" and name not in plugin_harnesses()):
             continue
         try:
-            ok = subprocess.run(argv, capture_output=True, text=True, timeout=90).returncode == 0
+            ok = subprocess.run(argv, capture_output=True, text=True, timeout=90,
+                                stdin=subprocess.DEVNULL).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         notes.append(f"{name}: hq plugin updated; new sessions get it" if ok else
@@ -379,7 +385,7 @@ def restart_desk() -> list[str]:
     if not any(r["on"] for r in service.status(["desk"])):
         return []
     hq = shutil.which("hq") or str(Path.home() / ".local" / "bin" / "hq")
-    run = subprocess.run([hq, "service", "restart", "desk"], capture_output=True, text=True)
+    run = subprocess.run([hq, "service", "restart", "desk"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     return ["cockpit restarted on the new version" if run.returncode == 0 else
             f"cockpit: restart it with `hq service restart desk` ({(run.stderr or run.stdout).strip()[:200]})"]
 

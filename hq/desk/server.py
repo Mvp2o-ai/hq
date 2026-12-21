@@ -175,7 +175,7 @@ class Desk:
         if live is not None and live.kind == "background":
             try:
                 argv = harness.adapter(live.harness).command("logs", handle=live.handle, session=live.session)
-                raw = subprocess.run(argv, capture_output=True, timeout=10).stdout
+                raw = subprocess.run(argv, capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
                 lines = _screen_lines(raw, count)
             except (OSError, subprocess.SubprocessError, HQError):
                 pass

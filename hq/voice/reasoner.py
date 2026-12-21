@@ -54,7 +54,7 @@ class ClaudeP:
                 "--strict-mcp-config", "--setting-sources", "", "--system-prompt", system,
                 "--json-schema", json.dumps(schema), "--output-format", "json", text]
         try:
-            p = subprocess.run(args, capture_output=True, text=True, timeout=120)
+            p = subprocess.run(args, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as exc:
             raise HQError(f"claude -p failed: {exc}") from exc
         try:

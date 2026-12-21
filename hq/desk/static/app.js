@@ -200,7 +200,7 @@ function windowOf(m){
   return{title:STATE_LABEL[m.state]||m.state,text:why,cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
 }
 const hostOf=x=>(x&&x.host)||"Terminal";
-const endIn=h=>h==="a terminal"?"type /exit in its terminal":["Terminal","iTerm2","Warp","Ghostty","kitty","Alacritty","WezTerm","a terminal"].includes(h)?`type /exit in its ${h} tab`:`type /exit in it in ${h}, or close that chat`;
+const endIn=h=>h==="a terminal"?"type /exit in its terminal":`type /exit in it in ${h}, or close it`;
 const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}${w.show?` <button class="btn" data-cmd="session.show" data-args="${A({session:w.show})}">Show in ${esc(w.host||"Terminal")}</button>`:""}</div>`;
 const winbar=(name,sub,state,closeCmd,single)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
   ${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
@@ -362,7 +362,7 @@ const COMMANDS={
  "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:[ORCH],async run(a){await act("orch.wake",a)}},
  "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
  "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
- "session.bring":{title:"Bring a session open elsewhere (Terminal, an editor, the Claude app) here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}},
+ "session.bring":{title:"Bring a session open in another app here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}},
  "orch.done":{title:"Mark an orchestration done (moves it to Finished; stops nothing)",args:[ORCH,arg("summary","string","A note for Finished",{optional:true})],async run(a){const r=await act("orch.done",a);if(r)toast("Marked done. Reopen is on its row under Finished.")}},
  "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
  "orch.go":{title:"Start a received orchestration (its agents do the work they planned)",args:[ORCH],async run(a){const r=await act("orch.go",a);if(r)toast("Started. "+(r.notes||[]).join("; "))}},
@@ -373,7 +373,7 @@ const COMMANDS={
  "session.track":{title:"Track a loose session as a one-agent orchestration",args:[SESSION],async run(a){const r=await act("session.track",a);if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}},
  "closed.toggle":{title:"Show or hide closed sessions",run(){S.closed=!S.closed}},
  "finished.toggle":{title:"Show or hide finished orchestrations",voice:false,run(){S.finished=!S.finished}},
- "session.show":{title:"Show a session where it is open (its Terminal or iTerm2 tab, or the app it is in)",args:[SESSION],async run(a){await act("session.show",a)}},
+ "session.show":{title:"Show a session in the app it is open in",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "member.seat":{title:"Put a session into an orchestration, or in place of one of its agents (that agent's session is stopped)",voice:false,
    args:[ORCH,SESSION,arg("replace","string","The agent it takes over from, by address",{choices:"member",optional:true})],

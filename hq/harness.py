@@ -134,8 +134,9 @@ class Managed:
              **values) -> str:
         argv = self.command(verb, **values)
         try:
+            # No stdin: hq never types to a CLI, and some fail when handed a terminal as input.
             out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
-                                 env={**os.environ, **env} if env else None)
+                                 env={**os.environ, **env} if env else None, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as exc:
             raise HQError(f"{self.name} {verb} failed: {exc}") from exc
         if out.returncode != 0:

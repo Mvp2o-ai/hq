@@ -1,9 +1,8 @@
 """The app a session runs in, and bringing it to the front.
 
-A Claude session open outside the cockpit has a pid (`claude agents --json`). Its parent processes say which app
-holds it: Terminal, iTerm2, an editor (Cursor, VS Code: the extension or its terminal), the Claude app. Terminal and
-iTerm2 know each tab's tty, so showing selects the very tab; any other app is brought to the front. Showing types
-nothing and ends nothing. The first call asks the person once to let hq control the app (macOS Automation).
+A session open outside the cockpit has a pid; its parent processes say which app holds it (a terminal, an editor,
+a desktop app). Showing brings that app to the front; in Terminal, whose AppleScript knows each tab's tty, it also
+selects the very tab. Showing types nothing and ends nothing.
 """
 from __future__ import annotations
 
@@ -45,26 +44,6 @@ SHOW = """on run argv
 end run"""
 
 
-ITERM = """on run argv
-  set want to item 1 of argv
-  tell application "iTerm2"
-    repeat with w in windows
-      repeat with t in tabs of w
-        repeat with s in sessions of t
-          if tty of s is want then
-            select w
-            select t
-            select s
-            activate
-            return want
-          end if
-        end repeat
-      end repeat
-    end repeat
-  end tell
-  return "none"
-end run"""
-
 _APP = re.compile(r"^(.*?/([^/]+)\.app)/")
 
 
@@ -102,11 +81,7 @@ def host_name(pid: int | str) -> str:
 def where(pid: int | str) -> str:
     """How to end a session where it is open, in the person's words."""
     name = host_name(pid)
-    if name == "a terminal":
-        return "type /exit in its terminal"
-    if name in ("Terminal", "iTerm2", "Warp", "Ghostty", "kitty", "Alacritty", "WezTerm", "a terminal"):
-        return f"type /exit in its {name} tab"
-    return f"in {name}: type /exit in it, or close that chat"
+    return f"in {name}: type /exit, or close it" if name != "a terminal" else "type /exit in its terminal"
 
 
 def tty_of(pid: int | str) -> str | None:
@@ -128,13 +103,9 @@ def tty_path(ps_tty: str) -> str | None:
 
 
 def show(pid: int | str) -> str:
-    """Bring the session's app to the front: in Terminal or iTerm2 its very tab, in any other app the app."""
+    """Bring the session's app to the front, and in Terminal select its tab."""
     app, path = host(int(pid))
     tty = tty_of(pid)
-    if app == "iTerm2" and tty:
-        out = subprocess.run(["osascript", "-e", ITERM, tty], capture_output=True, text=True, timeout=20)
-        if out.returncode == 0 and out.stdout.strip() == tty:
-            return "shown in iTerm2"
     if app != "Terminal" or tty is None:
         if not path:
             raise HQError("that session runs outside any app hq can bring forward (tmux or ssh?).")
@@ -149,7 +120,7 @@ def show(pid: int | str) -> str:
                       f"(System Settings → Privacy & Security → Automation). {out.stderr.strip()[:200]}")
     got = out.stdout.strip()
     if got == "none":
-        raise HQError(f"no Terminal tab is on {tty}. It may be in iTerm, Warp or an editor's terminal.")
+        raise HQError(f"no Terminal tab is on {tty}.")
     if got != tty:
         raise HQError(f"Terminal brought {got} to the front instead of {tty}.")
     return "shown in Terminal"
