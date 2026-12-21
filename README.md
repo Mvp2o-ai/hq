@@ -9,6 +9,9 @@ Everything runs on your Mac: the bus is a log in `~/.hq`, nothing is sent anywhe
 
 ## Install
 
+The easy way: ask your agent to "set up hq from github.com/Mvp2o-ai/hq". It follows
+[AGENT_README.md](AGENT_README.md) and asks you only what it can't know.
+
 As a plugin, in the agent CLI you use. Each brings hq's skills and its MCP server, and installs the
 `hq` CLI itself the first time the MCP server starts (give it a minute, or restart the session once):
 
@@ -40,24 +43,10 @@ pause while macOS asks whether Python may read the folder your repos are in: cli
 
 ### Setting hq up for someone (for agents)
 
-If a person asked you to set up hq, do this, in order:
-
-1. Ask them, in one message: the handle agents address them by (short, lowercase, e.g. `sam`), the
-   name agents call them, the folder their repos live in (each folder in it is a project, e.g.
-   `~/code`), and whether they want voice in the cockpit (it needs a Deepgram key of their own for
-   the best results; without one the browser's speech recognition listens).
-2. Install without questions: `curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh -s -- --yes`
-   (add `--voice` if they want it). If hq is a plugin in your CLI already, add `--config-only`: the
-   plugin brings the skills and MCP.
-3. Put their answers in `~/.hq/config.toml`: `handle` and `name` under `[human]`, `root` under
-   `[projects]`. `hq/config.py` lists every setting.
-4. Voice: `hq voice setup --deepgram-key <their key>` (downloads the shared model; the key is stored
-   readable only by them). Don't echo the key back.
-5. Run `hq doctor` and work through each FAIL using its fix line.
-6. Tell them: `hq desk` opens the cockpit, and macOS may ask about folder access the first time.
-
-Don't change the agent CLI's permission, trust or hook settings to make hq work, and don't add
-anything to the person's own agent instructions. If something is blocked, tell the person what and why.
+If a person asked you to set up hq, follow [AGENT_README.md](AGENT_README.md)
+(raw: `https://raw.githubusercontent.com/Mvp2o-ai/hq/main/AGENT_README.md`). You do every step:
+plugins, the CLI, their config, voice, `hq doctor` and the cockpit, and you report skills of theirs
+that overlap hq's without touching them.
 
 ### Update or remove
 

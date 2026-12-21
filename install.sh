@@ -90,4 +90,7 @@ say "hq is installed. Next:"
 say "  hq doctor   checks everything hq needs"
 say "  hq desk     opens the cockpit"
 [ "$EXTRAS" = "voice" ] && say "  hq voice setup   the voice model and your Deepgram key"
+say ""
+say "Agents: finish with AGENT_README.md (config, doctor, cockpit, overlapping skills):"
+say "  https://raw.githubusercontent.com/Mvp2o-ai/hq/main/AGENT_README.md"
 exit 0
