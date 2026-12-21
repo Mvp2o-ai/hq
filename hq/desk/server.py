@@ -124,6 +124,10 @@ class Desk:
             s["project"] = projects.of_folder(s["cwd"])
         data["projects"] = projects.known()
         data["colors"] = {p["repo"]: {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]} for p in data["projects"]}
+        for s in data["sessions"]:                  # a session in a folder no list has still gets its own color
+            if s["project"] and s["project"] not in data["colors"]:
+                c = projects.auto_color(s["project"])
+                data["colors"][s["project"]] = {"bg": c["bg"], "fg": c["fg"], "cursor": c["cursor"]}
         data["shells"] = [{**w, "project": projects.of_folder(w["cwd"])} for w in self.terms.shells()]
         data["bringing"] = list(seat.pending(snap.events))
         data["notes"] = self.notes[-5:]
@@ -227,7 +231,7 @@ class Desk:
         if name == "orch.start":
             known = {p["repo"]: p for p in projects.known()}
             if a.get("lead") not in known:
-                raise HQError(f"pick a lead project from the list ({a.get('lead')!r} has no Terminal profile).")
+                raise HQError(f"pick a lead project from the list ({a.get('lead')!r} is not a repo hq has found).")
             o, live = launch.start_with_lead(
                 str(a["title"]), str(a["description"]), known[a["lead"]],
                 [known[r] for r in a.get("members", []) if r in known], addr.HUMAN,

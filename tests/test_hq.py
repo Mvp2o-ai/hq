@@ -134,6 +134,7 @@ class HQTest(unittest.TestCase):
             setattr(mac, name, getattr(self.mac, name))
         self.saved_terminal = cli.typed_at_a_terminal
         projects._SEEN = (float("inf"), [])      # no folders from this machine's own transcripts
+        projects._REPOS = (0.0, {})
 
     def tearDown(self):
         for name, fn in self.saved_mac.items():
@@ -1153,6 +1154,19 @@ class RepoFolders(HQTest):
         (windows / "workspace.json").write_text(json.dumps({"folder": wt.as_uri()}))
         projects.HISTORY = [(projects._cursor_windows, str(windows.parent))]
         self.assertEqual(projects.where("app"), app)
+
+    def test_every_found_repo_is_listed_with_its_own_lasting_color(self):
+        os.environ["HQ_ZSHRC"] = str(Path(self.tmp.name, "no-zshrc"))
+        try:
+            known = {p["repo"]: p for p in projects.known()}
+            self.assertEqual(known["web"]["path"], str(self.repo))
+            self.assertNotEqual(known["web"]["bg"], projects.NEUTRAL["bg"])
+            self.assertEqual(projects.auto_color("web"), projects.auto_color("web"))
+            self.assertNotEqual(projects.auto_color("web")["bg"], projects.auto_color("api")["bg"])
+            Path(self.tmp.name, "config.toml").write_text('[projects.colors]\nweb = { bg = "#101010", fg = "#fafafa" }\n')
+            self.assertEqual({p["repo"]: p for p in projects.known()}["web"]["bg"], "#101010", "a set color wins")
+        finally:
+            os.environ.pop("HQ_ZSHRC")
 
     def test_a_member_launches_in_its_repo_without_a_folder_given(self):
         oid = self.start_orch()

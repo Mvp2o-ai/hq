@@ -6,11 +6,13 @@
   the history other agent CLIs keep (HISTORY: Codex's sessions, Cursor's projects and editor windows).
 - Colors: [projects.colors] in config.toml. On a Mac with the project-labels block in ~/.zshrc, each
   repo's Terminal.app profile (background, text, cursor) counts too; config wins for the same repo.
-A repo with no colors gets the neutral look.
+  Any other repo gets its own dark color from its name, the same every time.
 """
 from __future__ import annotations
 
+import colorsys
 import glob
+import hashlib
 import json
 import os
 import plistlib
@@ -273,12 +275,63 @@ def colors() -> dict[str, dict]:
     return out
 
 
+def auto_color(repo: str) -> dict:
+    """A dark background of the repo's own hue (from its name, so it never changes) and light text."""
+    hue = int(hashlib.sha1(repo.encode()).hexdigest()[:8], 16) % 360 / 360
+    r, g, b = colorsys.hls_to_rgb(hue, 0.24, 0.5)
+    return {"bg": "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255)),
+            "fg": "#eef2f7", "cursor": "#eef2f7", "profile": None}
+
+
+def color(repo: str) -> dict:
+    """The repo's colors: set (config, Terminal profile) or its own automatic one."""
+    return colors().get(repo) or auto_color(repo)
+
+
+def _repo_root(folder: str) -> Path | None:
+    """The main repo holding a folder: the nearest parent with a .git, or a worktree's main repo."""
+    for p in [Path(folder), *Path(folder).parents]:
+        git = p / ".git"
+        if git.is_dir():
+            return p
+        if git.is_file():
+            return _main_repo(p) or p
+    return None
+
+
+_REPOS: tuple[float, dict[str, Path]] = (0.0, {})
+
+
+def repos() -> dict[str, Path]:
+    """name -> folder for every repo hq can find: the ones in projects.root, then where agents worked
+    (most recent first wins a name)."""
+    global _REPOS
+    if _REPOS[0] == _SEEN[0] and _REPOS[1]:
+        return _REPOS[1]
+    out: dict[str, Path] = {}
+    for root in roots():
+        try:
+            for e in sorted(os.scandir(root), key=lambda e: e.name):
+                if e.is_dir() and os.path.exists(os.path.join(e.path, ".git")):
+                    out.setdefault(e.name, Path(e.path))
+        except OSError:
+            continue
+    for folder in seen_folders():
+        repo = _repo_root(folder)
+        if repo and repo.is_dir() and repo != Path.home():
+            out.setdefault(repo.name, repo)
+    _REPOS = (_SEEN[0], out)
+    return out
+
+
 def known() -> list[dict]:
-    """Projects with colors, with the folder each lives in (for starting new work there)."""
+    """Every project hq can find or has colors for, with its colors and folder (for starting new work)."""
+    found, set_colors = repos(), colors()
     out = []
-    for repo, c in sorted(colors().items()):
-        path = where(repo)
-        out.append({"repo": repo, **c, "path": str(path) if path else None})
+    for repo in sorted(set(found) | set(set_colors)):
+        path = found.get(repo) or where(repo)
+        out.append({"repo": repo, **(set_colors.get(repo) or auto_color(repo)),
+                    "path": str(path) if path else None})
     return out
 
 

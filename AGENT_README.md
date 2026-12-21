@@ -11,10 +11,6 @@ prompt; everything else is your job, including checking that it worked.
      from step 5.
    - which agent CLIs are installed: `claude`, `codex`, `cursor-agent` (or `cursor`).
    - whether hq's plugin is in each: `claude plugin list`, `codex plugin list`.
-   - the skills folders: `~/.claude/skills`, `~/.agents/skills`, `~/.cursor/skills`, `~/.codex/skills`.
-     Note any folder named like one of hq's skills (`hq`, `orchestrate`, `join-orchestration`), and any
-     skill whose SKILL.md is about agents messaging each other or orchestrating work across repos. You
-     only report these (step 8); you never move, change or delete them.
 2. **Plugins**, for each CLI that is installed and lacks it:
 
        claude plugin install hq --marketplace Mvp2o-ai/hq
@@ -33,15 +29,11 @@ prompt; everything else is your job, including checking that it worked.
    `hq voice setup --yes --deepgram-key <key>` instead; it is stored readable only by them. Never echo a
    key back, write it anywhere else, or send it over hq.
 5. **Doctor.** `hq doctor`, then fix each FAIL with its fix line and run it again until none is left.
-   A FAIL about a skill folder hq did not place is theirs to decide: leave it and report it.
 6. **Cockpit.** Tell them first: macOS may ask whether Python may read their repos folder, and they click
    Allow. Then `hq desk`, and check it is up: `hq service status`, and `hq doctor` once more.
 7. hq's MCP tools appear in agent sessions started from now on; this session has the `hq` CLI.
-8. **Report**, short: what was installed and where, the cockpit's address, anything left. A Deepgram
-   key goes in with `hq voice setup --deepgram-key <key>`. Then the overlap from step 1, each with its
-   path and one line on what it does next to hq's: a same-named folder keeps hq's skill out of that CLI until they
-   remove or rename it (then `hq setup --yes`), or `hq setup --yes --force` replaces it. Whether to
-   keep, remove or merge any of them is their call.
+8. **Report**, short: what was installed, the cockpit's address, anything left. A Deepgram key goes in
+   with `hq voice setup --deepgram-key <key>`.
 
 ## Rules
 

@@ -45,8 +45,7 @@ pause while macOS asks whether Python may read the folder your repos are in: cli
 
 If a person asked you to set up hq, follow [AGENT_README.md](AGENT_README.md)
 (raw: `https://raw.githubusercontent.com/Mvp2o-ai/hq/main/AGENT_README.md`). You do every step:
-plugins, the CLI, voice, `hq doctor` and the cockpit, and you report skills of theirs
-that overlap hq's without touching them.
+plugins, the CLI, voice, `hq doctor` and the cockpit.
 
 ### Update or remove
 
@@ -63,6 +62,14 @@ The same commands two ways: the `hq` CLI, and `hq mcp`, which serves them as MCP
 (`msg send` is `msg_send`). Each agent CLI starts its own `hq mcp` per session, so a tool call speaks
 as the same address as `hq` in that session's shell. `hq wait` stays CLI only: it blocks for up to an
 hour. `hq setup` registers the server where there's no plugin; `hq doctor` checks it is there.
+
+## Project colors
+
+Every repo gets its own dark color in the cockpit, picked from its name and the same every time. To
+choose one, set it in `~/.hq/config.toml`:
+
+    [projects.colors]
+    web = { bg = "#16324f", fg = "#e8edf4" }
 
 ## Voice
 
