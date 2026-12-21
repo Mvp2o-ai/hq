@@ -63,9 +63,9 @@ fi
 
 say "Installing hq ($REF)…"
 if [ -n "$QUIET" ]; then
-  uv tool install --force --reinstall-package hq --refresh-package hq --quiet "hq[$EXTRAS] @ $SOURCE" >/dev/null
+  uv tool install --python ">=3.11" --force --reinstall-package hq --refresh-package hq --quiet "hq[$EXTRAS] @ $SOURCE" >/dev/null
 else
-  uv tool install --force --reinstall-package hq --refresh-package hq "hq[$EXTRAS] @ $SOURCE"
+  uv tool install --python ">=3.11" --force --reinstall-package hq --refresh-package hq "hq[$EXTRAS] @ $SOURCE"
 fi
 
 # hq lands in uv's tool folder; make sure shells (and agents' shells) find it.

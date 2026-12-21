@@ -44,14 +44,20 @@ def result(check: str, status: str, detail: str, fix: str = "") -> dict:
 # ----- setup ----------------------------------------------------------------------------------------
 
 
+def on_path(name: str) -> bool:
+    profile = harness.profiles().get(name, {})
+    binary = profile.get("binary", name)
+    return bool(shutil.which(binary if isinstance(binary, str) else binary[0]))
+
+
 def found_harnesses() -> list[str]:
     """Harnesses whose CLI is on PATH."""
-    out = []
-    for name, profile in harness.profiles().items():
-        binary = profile.get("binary", name)
-        if shutil.which(binary if isinstance(binary, str) else binary[0]):
-            out.append(name)
-    return out
+    return [name for name in harness.profiles() if on_path(name)]
+
+
+def missing_harnesses() -> list[str]:
+    """Enabled harnesses whose CLI is not installed: setup has nothing to put in place for them yet."""
+    return [name for name in harness.enabled() if name in harness.profiles() and not on_path(name)]
 
 
 REPO_FOLDERS = ("~/Documents/dev", "~/dev", "~/Developer", "~/code", "~/src", "~/projects", "~/repos", "~/git",
@@ -243,11 +249,12 @@ def setup(yes: bool = False, link: bool = False, force: bool = False, config_onl
     else:
         notes.append(f"{path} is there; left as it is")
     if not config_only:
-        served = plugin_harnesses()
+        absent, served = set(missing_harnesses()), plugin_harnesses()
+        notes += [f"{n}: not installed, so nothing placed for it; run `hq setup` again once it is" for n in sorted(absent)]
         notes += [f"{n}: skills and MCP come from the hq plugin" for n in sorted(served)]
         notes += take_back(served)
-        notes += place_skills(link, force, served)
-        notes += register_mcp(force, served)
+        notes += place_skills(link, force, served | absent)
+        notes += register_mcp(force, served | absent)
     notes.append("the cockpit starts with `hq desk`; intake with `hq service start listen`")
     return notes
 

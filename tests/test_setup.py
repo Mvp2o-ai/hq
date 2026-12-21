@@ -103,6 +103,14 @@ class Setup(SetupTest):
         finally:
             os.environ["HOME"] = saved
 
+    def test_an_agent_cli_that_is_not_installed_gets_nothing_and_a_note(self):
+        Path(self.tmp.name, "harnesses", "ghost.toml").write_text(
+            f'name = "ghost"\nbinary = "no-such-cli-here"\nskills_dir = {json.dumps(str(self.skills))}\n'
+            'can = ["list", "mcp"]\n[commands]\nmcp_add = ["x"]\nmcp_get = ["x"]\n')
+        Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["ghost"]\n')
+        self.assertIn("ghost: not installed, so nothing placed for it", self.hq("setup", "--yes"))
+        self.assertFalse(self.skills.exists())
+
     def test_config_only_writes_the_config_and_places_nothing(self):
         out = self.hq("setup", "--yes", "--config-only")
         self.assertIn("wrote", out)
