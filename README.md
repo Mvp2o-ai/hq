@@ -7,13 +7,20 @@ pause and wake, keep-awake, and the state the CLI Cockpit shows. See `plans/PLAN
 ## Install
 
     uv tool install "hq[desk] @ git+ssh://git@github.com/Mvp2o-ai/hq.git"     # [voice] adds voice
-    hq setup          # ~/.hq, a starter config.toml, hq's skills in each agent CLI it finds
+    hq setup          # ~/.hq, a starter config.toml, hq's skills and its MCP server in each agent CLI it finds
     hq doctor         # everything hq needs, checked; each failure says what fixes it
 
 Upgrade: `uv tool upgrade hq`, then `hq setup`. `hq setup --remove` takes back everything it placed.
 
 The core is standard library only (Python 3.11+); `desk` adds the cockpit's packages, `voice` adds
 Cactus. Settings live in `~/.hq/config.toml` (see `hq/config.py`).
+
+## CLI and MCP
+
+The same commands two ways: the `hq` CLI, and `hq mcp`, which serves them as MCP tools
+(`msg send` is `msg_send`). Each agent CLI starts its own `hq mcp` per session, so a tool call speaks
+as the same address as `hq` in that session's shell. `hq wait` stays CLI only: it blocks for up to an
+hour. `hq setup` registers the server; `hq doctor` checks it is there.
 
 ## Working on hq
 

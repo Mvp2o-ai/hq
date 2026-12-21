@@ -118,9 +118,15 @@ class Managed:
 
     def command(self, verb: str, **values) -> list[str]:
         template = self.p.get("commands", {}).get(verb)
-        if template is None or verb not in self.can:
+        # a capability covers its commands: "mcp" allows mcp_add, mcp_remove and mcp_get
+        if template is None or (verb not in self.can and verb.split("_", 1)[0] not in self.can):
             raise HQError(f"{self.name} cannot {verb}.")
         return [*self.binary, *fill(template, values)]
+
+    def run(self, verb: str, cwd: str | None = None, timeout: float = 30, env: dict | None = None,
+            **values) -> str:
+        """Run one of the profile's commands; HQError when it fails."""
+        return self._run(verb, cwd, timeout, env, **values)
 
     def _run(self, verb: str, cwd: str | None = None, timeout: float = 30, env: dict | None = None,
              **values) -> str:

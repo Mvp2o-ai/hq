@@ -6,8 +6,10 @@ setup, safe to run again:
 2. hq's skills (hq/skills) into each enabled CLI's skills folder (its profile's `skills_dir`): copied,
    or linked with --link (a checkout you work on). A skill folder hq did not place is left alone
    unless --force.
-3. Every file it placed written down in ~/.hq/installed.json; `hq setup --remove` stops hq's jobs and
-   removes all of it, leaving ~/.hq and the package.
+3. `hq mcp` registered in each enabled CLI that can take an MCP server (`mcp` in its profile), so
+   its agents get hq's commands as tools as well as the CLI.
+4. Every file and registration it placed written down in ~/.hq/installed.json; `hq setup --remove`
+   stops hq's jobs and removes all of it, leaving ~/.hq and the package.
 Jobs are not started: the cockpit starts with `hq desk`, intake with `hq service start listen`.
 
 doctor checks hq's own health only. Each check is ok, warn or fail; a failure says the command that
@@ -20,6 +22,7 @@ import getpass
 import importlib.util
 import os
 import shutil
+import sys
 from pathlib import Path
 
 from . import __version__, config, core, harness, parts, service
@@ -112,6 +115,51 @@ def place_skills(link: bool, force: bool) -> list[str]:
     return notes
 
 
+MCP_NAME = "hq"
+
+
+def mcp_server() -> list[str]:
+    """How an agent CLI starts `hq mcp`: the hq on PATH, else this Python with the package."""
+    found = shutil.which("hq")
+    return [found, "mcp"] if found else [sys.executable, "-m", "hq", "mcp"]
+
+
+def mcp_harnesses() -> list:
+    out = []
+    for name in harness.enabled():
+        try:
+            a = harness.adapter(name)
+        except HQError:
+            continue                          # the harness check reports a missing one
+        if "mcp" in getattr(a, "can", ()):
+            out.append(a)
+    return out
+
+
+def mcp_registered(adapter) -> bool:
+    try:
+        adapter.run("mcp_get", name=MCP_NAME)
+        return True
+    except HQError:
+        return False
+
+
+def register_mcp(force: bool) -> list[str]:
+    notes, placed = [], core.installed()
+    for a in mcp_harnesses():
+        key, ours = f"mcp:{a.name}:{MCP_NAME}", f"mcp:{a.name}:{MCP_NAME}" in placed
+        if mcp_registered(a):
+            if ours or not force:
+                notes.append(f"{a.name}: MCP server {MCP_NAME!r} " + ("up to date" if ours else
+                             "already registered, not by hq; left as it is (--force replaces it)"))
+                continue
+            a.run("mcp_remove", name=MCP_NAME)
+        a.run("mcp_add", name=MCP_NAME, server=mcp_server())
+        core.record_installed(key, "hq setup")
+        notes.append(f"{a.name}: registered MCP server {MCP_NAME!r} ({' '.join(mcp_server())})")
+    return notes
+
+
 def setup(yes: bool = False, link: bool = False, force: bool = False) -> list[str]:
     notes = []
     path = core.home() / config.FILE
@@ -129,6 +177,7 @@ def setup(yes: bool = False, link: bool = False, force: bool = False) -> list[st
     else:
         notes.append(f"{path} is there; left as it is")
     notes += place_skills(link, force)
+    notes += register_mcp(force)
     notes.append("the cockpit starts with `hq desk`; intake with `hq service start listen`")
     return notes
 
@@ -140,6 +189,16 @@ def remove() -> list[str]:
             service.stop(job)
             notes.append(f"stopped the {job} job")
     for path, by in core.installed().items():
+        if path.startswith("mcp:"):
+            _, name, server = path.split(":", 2)
+            try:
+                harness.adapter(name).run("mcp_remove", name=server)
+            except HQError as exc:
+                notes.append(f"could not unregister {server!r} from {name}: {exc}")
+                continue
+            core.record_installed(path, None)
+            notes.append(f"unregistered MCP server {server!r} from {name}")
+            continue
         p = Path(path)
         if p.is_symlink() or p.is_file():
             p.unlink()
@@ -180,6 +239,11 @@ def core_checks() -> list[dict]:
         else:
             out.append(result(f"skill {skill.name} ({name})", "warn", f"{target} differs from hq {__version__}'s",
                               "hq setup" + ("" if str(target) in core.installed() else " --force")))
+    for a in mcp_harnesses():
+        if mcp_registered(a):
+            out.append(result(f"mcp ({a.name})", "ok", f"`hq mcp` is registered as {MCP_NAME!r}"))
+        else:
+            out.append(result(f"mcp ({a.name})", "fail", f"{a.name} has no MCP server {MCP_NAME!r}", "hq setup"))
     for r in service.status():
         if not r["on"]:
             out.append(result(f"job {r['job']}", "ok", "off"))

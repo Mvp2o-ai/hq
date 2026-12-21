@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -78,6 +79,49 @@ class Setup(SetupTest):
         self.assertFalse((self.skills / "hq").exists())
         self.assertEqual(core.installed(), {})
         self.assertTrue(Path(self.tmp.name, "config.toml").exists(), "~/.hq stays")
+
+
+class McpRegistration(SetupTest):
+    """Sam: both the CLI and the MCP. Setup registers `hq mcp` in each CLI that takes MCP servers."""
+
+    STUB = ("import json,os,sys; p=os.environ['MCP_STATE']; s=json.load(open(p)) if os.path.exists(p) else {}; "
+            "verb,name=sys.argv[1],sys.argv[2]; "
+            "(s.__setitem__(name,sys.argv[3:]) if verb=='add' else s.pop(name,None) if verb=='remove' else None); "
+            "json.dump(s,open(p,'w')); sys.exit(0 if verb!='get' or name in s else 1)")
+
+    def setUp(self):
+        super().setUp()
+        self.state = Path(self.out.name, "mcp.json")
+        os.environ["MCP_STATE"] = str(self.state)
+        profile = Path(self.tmp.name, "harnesses", "cli.toml")
+        profile.write_text(profile.read_text().replace('can = ["list"]', 'can = ["list", "mcp"]').replace(
+            "[commands]\n", "[commands]\n" + "".join(
+                f"mcp_{verb} = {json.dumps(['-c', self.STUB, verb, '{name}', *(['{server...}'] if verb == 'add' else [])])}\n"
+                for verb in ("add", "remove", "get"))))
+
+    def tearDown(self):
+        os.environ.pop("MCP_STATE", None)
+        super().tearDown()
+
+    def registered(self) -> dict:
+        return json.loads(self.state.read_text()) if self.state.exists() else {}
+
+    def test_setup_registers_hq_mcp_and_remove_takes_it_back(self):
+        out = self.hq("setup", "--yes")
+        self.assertIn("registered MCP server 'hq'", out)
+        self.assertEqual(self.registered()["hq"][-1], "mcp")
+        self.assertIn("up to date", self.hq("setup", "--yes"))
+        doctor = {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
+        self.assertEqual(doctor["mcp (cli)"]["status"], "ok")
+        self.assertIn("unregistered MCP server 'hq' from cli", self.hq("setup", "--remove"))
+        self.assertEqual(self.registered(), {})
+
+    def test_an_hq_server_someone_else_registered_is_left_alone_unless_forced(self):
+        self.state.write_text(json.dumps({"hq": ["their", "server"]}))
+        self.assertIn("not by hq; left as it is", self.hq("setup", "--yes"))
+        self.assertEqual(self.registered()["hq"], ["their", "server"])
+        self.hq("setup", "--yes", "--force")
+        self.assertEqual(self.registered()["hq"][-1], "mcp")
 
 
 class Doctor(SetupTest):

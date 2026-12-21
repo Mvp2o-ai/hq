@@ -7,7 +7,7 @@ style = "managed"                      # the CLI runs and lists its own backgrou
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
-       "permission_mode", "connectors"]
+       "permission_mode", "connectors", "mcp"]
 
 [commands]
 list     = ["agents", "--json"]
@@ -21,6 +21,9 @@ attach   = ["attach", "{handle}"]      # what a cockpit window runs
 logs     = ["logs", "{handle}"]        # a background session's screen, for the cockpit's cards
 headless = ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "{tools...}", "--no-session-persistence"]
 connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`hq doctor` checks listeners')
+mcp_add    = ["mcp", "add", "--scope", "user", "{name}", "--", "{server...}"]   # `hq setup` registers `hq mcp`
+mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]
+mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when it is registered
 
 [options]
 worktree        = ["-w", "{worktree}"]
