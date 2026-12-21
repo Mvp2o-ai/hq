@@ -102,9 +102,9 @@ def closeout(oid: str, by: str) -> list[str]:
             continue
         if not m.session:
             continue
-        adapter = harness.adapter(m.harness or "claude")
+        adapter = harness.adapter(m.harness)
         try:
-            gone = live or harness.Session(m.harness or "claude", m.session, m.session[:8], m.cwd or "",
+            gone = live or harness.Session(m.harness or harness.default(), m.session, m.session[:8], m.cwd or "",
                                            "", "background", "")
             if live is not None:
                 adapter.stop(live)

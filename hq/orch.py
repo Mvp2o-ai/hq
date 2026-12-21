@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from . import address as addr
 from . import core
+from . import harness as harness_mod
 from .core import HQError
 
 # Kept apart from red, amber and green, which mean something on the gauge. Same order as the
@@ -232,7 +233,7 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
     return get(oid)
 
 
-def add(project: str, role: str = "member", oid: str | None = None, harness: str = "claude",
+def add(project: str, role: str = "member", oid: str | None = None, harness: str | None = None,
         session: str | None = None, cwd: str | None = None, name: str | None = None) -> tuple[Orch, Member]:
     """Record a member. Launching is separate (harness.launch_member)."""
     me = addr.whoami()
@@ -245,6 +246,7 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
         raise HQError(f"{address} is already in {o.id}. Give a second {project} agent a short name "
                       f"with --name (for example --name review).")
     check_free([address], [session], o.id, fold(events))
+    harness = harness or harness_mod.default()
     core.append(_member_event(o.id, me.address, address, role, harness, session,
                               os.path.realpath(cwd) if cwd else None))
     if session:
@@ -287,7 +289,7 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
     addresses = [member_address(m["project"], oid, n) for m, n in zip(members, names)]
     for i, (m, a) in enumerate(zip(members, addresses)):
         role = "lead" if i == lead_index else (m.get("role") or "member")
-        core.append(_member_event(oid, sender, a, role, m.get("harness") or "claude",
+        core.append(_member_event(oid, sender, a, role, m.get("harness") or harness_mod.default(),
                                   m["session"], m.get("cwd")))
         addr.bind_session(m["session"], a)
     return get(oid)

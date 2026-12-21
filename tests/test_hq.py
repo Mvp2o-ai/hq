@@ -873,6 +873,93 @@ class Intake(HQTest):
         self.assertIn("not waiting to start", self.hq("orch", "go", oid, code=1))
 
 
+class ProfileOnlyHarness(HQTest):
+    """Sam: another agent CLI is a config step. A CLI hq has no code for, described only by a profile in
+    ~/.hq/harnesses, is launched, listed, rung and stopped like Claude Code."""
+
+    PROFILE = """
+name = "fake"
+binary = [{python}, {script}]
+style = "managed"
+session_env = "FAKECLI_SESSION"
+can = ["list", "launch", "resume", "stop", "ring"]
+
+[commands]
+list     = ["ls"]
+launch   = ["new", "{{name}}", "{{env_json}}", "{{prompt}}"]
+resume   = ["continue", "{{session}}", "{{prompt?}}"]
+stop     = ["kill", "{{handle}}"]
+ring     = ["say", "{{handle}}", "{{prompt}}"]
+
+[launch]
+handle_regex = "started ([0-9a-f]{{6}})"
+
+[list]
+session = "chat"
+handle = ["short"]
+cwd = "dir"
+name = "title"
+kind = "mode"
+state = ["activity"]
+"""
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(self.tmp.name, "harnesses")
+        folder.mkdir()
+        script = ROOT / "tests" / "fixtures" / "fakecli.py"
+        (folder / "fake.toml").write_text(self.PROFILE.format(python=json.dumps(sys.executable),
+                                                              script=json.dumps(str(script))))
+        Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["claude", "fake"]\n')
+        self.state_file = Path(self.tmp.name, "fakecli.json")
+        os.environ["FAKECLI_STATE"] = str(self.state_file)
+        self.work = Path(self.tmp.name, "cf")
+        self.work.mkdir()
+
+    def tearDown(self):
+        os.environ.pop("FAKECLI_STATE", None)
+        os.environ.pop("FAKECLI_SESSION", None)
+        super().tearDown()
+
+    def chats(self) -> dict:
+        return json.loads(self.state_file.read_text())
+
+    def test_launch_list_ring_and_stop_with_no_code_of_its_own(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            out = self.hq("orch", "add", "studio", "--harness", "fake", "--launch", "--cwd", str(self.work))
+        self.assertIn("launched fake session", out)
+        (chat,) = self.chats().values()
+        self.assertEqual(chat["env"]["HQ_ADDRESS"], f"studio/{oid}", "the member's address reaches it")
+        self.assertIn("hq msg read", chat["heard"][0], "its kickoff")
+
+        live = [s for s in harness.all_sessions()[0] if s.harness == "fake"]
+        self.assertEqual([(s.session, s.cwd, s.state) for s in live],
+                         [(chat["chat"], os.path.realpath(self.work), "idle")])
+        member = self.as_json("orch", "show", oid)["members"][1]
+        self.assertEqual((member["harness"], member["state"]), ("fake", "idle"))
+
+        os.environ["FAKECLI_SESSION"] = chat["chat"]       # inside its session, hq knows who it is
+        self.assertIn(f"studio/{oid}", self.hq("whoami"))
+        os.environ.pop("FAKECLI_SESSION")
+
+        with self.agent("hub", "lead-s"):
+            self.assertIn("woke studio", self.hq("msg", "send", f"studio/{oid}", "API", "use v2"))
+        self.assertIn("hq msg read", self.chats()[chat["chat"]]["heard"][-1], "rung through its own command")
+
+        harness.adapter("fake").stop(live[0])
+        self.assertEqual(self.chats(), {})
+
+    def test_what_a_harness_cannot_do_is_refused_plainly(self):
+        fake = harness.adapter("fake")
+        with self.assertRaises(HQError) as caught:
+            fake.command("attach", handle="x")
+        self.assertIn("fake cannot attach", str(caught.exception))
+        with self.assertRaises(HQError) as caught:
+            fake.launch(str(self.work), "n", {}, "p", worktree="tree")
+        self.assertIn("cannot take a worktree", str(caught.exception))
+
+
 class PersonalSettings(HQTest):
     """Sam: nothing of mine is written into hq; my org, channels and repos are settings."""
 

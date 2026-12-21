@@ -52,7 +52,7 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
             f"`hq msg send @{o.id} \"Plan\" --file <file>` before you pause.")
 
 
-def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str = "claude",
+def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str | None = None,
                   permission_mode: str | None = None, worktree: bool = True,
                   prompt: str | None = None) -> harness.Session:
     """Start a member's session with its address, in its own worktree when cwd is a git repo."""
@@ -66,6 +66,7 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
     name = f"{o.title} · {m.project}" + (f" · {task.removeprefix(o.id + '.')}" if task != o.id else "")
     # Agents never work in a repo's main checkout: each launched member gets its own worktree.
     tree = addr.slug(f"hq-{task}", 60) if worktree and addr.in_git(cwd) else None
+    harness_name = harness_name or harness.default()
     adapter = harness.adapter(harness_name)
     live = adapter.launch(cwd, name, env, prompt or member_kickoff(o, m), worktree=tree,
                           permission_mode=permission_mode)
@@ -89,7 +90,7 @@ def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) 
 
 
 def start_with_lead(title: str, description: str, lead: dict, members: list[dict], by: str,
-                    max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str = "claude",
+                    max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str | None = None,
                     permission_mode: str | None = None) -> tuple[orch_mod.Orch, harness.Session]:
     """An orchestration started from the cockpit: its lead is a new session in the lead project.
 

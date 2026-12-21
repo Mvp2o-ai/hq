@@ -164,7 +164,7 @@ def cmd_orch_add(args):
     if args.launch:
         live = launch.launch_member(o, m, args.cwd, args.harness, args.permission_mode,
                                     worktree=not args.no_worktree)
-        lines.append(f"launched {args.harness} session {live.session} in {live.cwd}")
+        lines.append(f"launched {live.harness} session {live.session} in {live.cwd}")
     print("\n".join(lines))
 
 
@@ -570,7 +570,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--orch", help="default: the orchestration you are in")
     sp.add_argument("--name", help="a second agent from the same project needs a short name (review); hq makes "
                     "its address project/<orch id>.<name>")
-    sp.add_argument("--harness", default="claude", choices=sorted(harness.ADAPTERS))
+    sp.add_argument("--harness", choices=harness.names(), help="default: harnesses.default in config.toml")
     sp.add_argument("--session", help="an existing session to record as this member")
     sp.add_argument("--cwd", help="the folder the member works in")
     sp.add_argument("--brief", help="sent to the member as its first message")

@@ -1,7 +1,16 @@
-"""Harness adapters: how hq lists, launches, resumes and stops an agent's session.
+"""Harnesses: how hq lists, launches, resumes and stops an agent CLI's sessions.
 
-Each adapter answers the same questions for its harness. Claude Code is the first; Codex and Cursor
-plug in by registering another adapter. Nothing outside this module runs a harness's CLI.
+A harness is a profile, hq/harnesses/<name>.toml (~/.hq/harnesses/<name>.toml adds one or replaces a
+shipped one): the CLI's commands as argument templates, how to read its session list, and what it can
+do (`can`). hq checks what a harness can do, never its name. One adapter, Managed, runs any profile
+whose CLI keeps its own background sessions (style "managed"); a CLI that only runs inside a terminal
+needs a "hosted" adapter, built with the first harness that needs one. Nothing outside this module
+runs a harness's CLI.
+
+Argument templates: "{x}" inside an argument is replaced by a value; an argument that is only "{x?}"
+is dropped when x is empty; one that is only "{x...}" splices in a list.
+
+Which harnesses are on, and which one hq uses when nobody says: [harnesses] in config.toml.
 """
 from __future__ import annotations
 
@@ -9,15 +18,20 @@ import json
 import os
 import re
 import subprocess
+import tomllib
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Protocol
 
+from . import config, core
 from .core import HQError
 
 # Harness words mapped to the cockpit's states (design/cockpit.html: working, blocked, idle, ...).
 # Claude's background "done" means its turn finished, not that the agent stood down.
 STATE_WORDS = {"busy": "working", "working": "working", "running": "working",
                "blocked": "blocked", "waiting": "blocked", "idle": "idle", "done": "idle"}
+_TOKEN = re.compile(r"^\{(\w+)(\?|\.\.\.)\}$")
+_VALUE = re.compile(r"\{(\w+)\}")
 
 
 @dataclass
@@ -41,6 +55,7 @@ class Session:
 
 class Adapter(Protocol):
     name: str
+    can: set[str]
 
     def sessions(self) -> list[Session]: ...
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
@@ -50,126 +65,193 @@ class Adapter(Protocol):
     def remove(self, session: Session) -> None: ...
     def ring(self, session: Session, prompt: str) -> bool: ...
     def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str: ...
+    def command(self, verb: str, **values) -> list[str]: ...
 
 
-_BACKGROUNDED = re.compile(r"backgrounded · ([0-9a-f]{6,})")
+def fill(template: list[str], values: dict) -> list[str]:
+    out: list[str] = []
+    for arg in template:
+        whole = _TOKEN.match(arg)
+        if whole:
+            value = values.get(whole.group(1))
+            if whole.group(2) == "...":
+                out += [str(v) for v in value or []]
+            elif value:
+                out.append(str(value))
+            continue
+
+        def one(m: re.Match) -> str:
+            if m.group(1) not in values:
+                raise HQError(f"the harness template {arg!r} needs {m.group(1)!r}.")
+            return str(values[m.group(1)])
+        out.append(_VALUE.sub(one, arg))
+    return out
 
 
-def _activity(row: dict) -> str:
-    """Claude rows: `status` is what the process is doing now (busy, idle, waiting); a background
-    row's `state` is its task's outcome (working, blocked, done) and can say working while the
-    process sits idle. A busy process is working; otherwise blocked wins; then the live status;
-    else the state."""
-    if row.get("status") == "busy":
-        return "busy"
-    if row.get("state") == "blocked":
-        return "blocked"
-    return row.get("status") or row.get("state") or ""
+def _first(row: dict, keys: list[str] | str | None):
+    for key in [keys] if isinstance(keys, str) else keys or []:
+        if row.get(key) not in (None, ""):
+            return row[key]
+    return None
 
 
-class Claude:
-    name = "claude"
+def _state(row: dict, rules: list[str]) -> str:
+    """The first rule that matches: "field=value" when the row has that value, else "field" when set."""
+    for rule in rules:
+        field, _, value = rule.partition("=")
+        if value and row.get(field) == value:
+            return value
+        if not value and row.get(field):
+            return str(row[field])
+    return ""
 
-    def _run(self, args: list[str], cwd: str | None = None, timeout: float = 30) -> str:
+
+class Managed:
+    """Any CLI that runs and lists its own background sessions, driven by its profile."""
+
+    def __init__(self, profile: dict):
+        self.p = profile
+        self.name = profile["name"]
+        self.can = set(profile.get("can", []))
+        binary = profile.get("binary", self.name)
+        self.binary = [binary] if isinstance(binary, str) else list(binary)
+
+    def command(self, verb: str, **values) -> list[str]:
+        template = self.p.get("commands", {}).get(verb)
+        if template is None or verb not in self.can:
+            raise HQError(f"{self.name} cannot {verb}.")
+        return [*self.binary, *fill(template, values)]
+
+    def _run(self, verb: str, cwd: str | None = None, timeout: float = 30, env: dict | None = None,
+             **values) -> str:
+        argv = self.command(verb, **values)
         try:
-            out = subprocess.run(["claude", *args], cwd=cwd, capture_output=True, text=True,
-                                 timeout=timeout)
+            out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                                 env={**os.environ, **env} if env else None)
         except (OSError, subprocess.SubprocessError) as exc:
-            raise HQError(f"claude {args[0]} failed: {exc}") from exc
+            raise HQError(f"{self.name} {verb} failed: {exc}") from exc
         if out.returncode != 0:
-            raise HQError(f"claude {' '.join(args[:2])} exited {out.returncode}: "
-                          f"{(out.stderr or out.stdout).strip()[:400]}")
+            raise HQError(f"{self.name} {verb} exited {out.returncode}: {(out.stderr or out.stdout).strip()[:400]}")
         return out.stdout
 
     def sessions(self) -> list[Session]:
-        rows = json.loads(self._run(["agents", "--json"]) or "[]")
+        rows = json.loads(self._run("list") or "[]")
+        spec = self.p.get("list", {})
         found = []
         for r in rows:
-            if not r.get("sessionId"):
+            sid = r.get(spec.get("session", "session"))
+            if not sid:
                 continue
+            started = r.get(spec["started"]) if spec.get("started") else None
             found.append(Session(
-                harness=self.name, session=r["sessionId"],
-                handle=str(r.get("id") or r.get("pid") or r["sessionId"][:8]),
-                cwd=r.get("cwd", ""), name=r.get("name", ""), kind=r.get("kind", ""),
-                raw_state=_activity(r),
-                started=(r["startedAt"] / 1000) if r.get("startedAt") else None))
+                harness=self.name, session=sid, handle=str(_first(r, spec.get("handle")) or sid[:8]),
+                cwd=r.get(spec.get("cwd", "cwd")) or "", name=r.get(spec.get("name", "name")) or "",
+                kind=r.get(spec.get("kind", "kind")) or "", raw_state=_state(r, spec.get("state", [])),
+                started=started / spec.get("started_per_second", 1) if started else None))
         return found
 
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
                worktree: str | None = None, permission_mode: str | None = None) -> Session:
-        """Start a background session. `worktree` names the git worktree Claude Code makes for it
-        (-w); the returned session's cwd is that worktree.
-
-        --bg needs a folder Claude Code already trusts; its error says so. The env in --settings
-        reaches the session's shell and is kept when the session is resumed.
-        """
-        args = ["--bg", "-n", name, "--settings", json.dumps({"env": env})]
-        if worktree:
-            args += ["-w", worktree]
-        if permission_mode:
-            args += ["--permission-mode", permission_mode]
-        out = self._run([*args, prompt], cwd=cwd)
-        match = _BACKGROUNDED.search(out)
+        """Start a background session. `worktree` names the git worktree the CLI makes for it; the
+        returned session's cwd is that worktree."""
+        options: list[str] = []
+        for key, value in (("worktree", worktree), ("permission_mode", permission_mode)):
+            if value:
+                if key not in self.can:
+                    raise HQError(f"{self.name} cannot take a {key.replace('_', ' ')}.")
+                options += fill(self.p["options"][key], {key: value})
+        out = self._run("launch", cwd=cwd, name=name, env_json=json.dumps(env), options=options, prompt=prompt)
+        match = re.search(self.p.get("launch", {}).get("handle_regex", r"$^"), out)
         if match:
             for s in self.sessions():
                 if s.handle == match.group(1):
                     return s
-        raise HQError(f"launched, but could not find the new session in `claude agents`: {out.strip()[:300]}")
+        raise HQError(f"launched, but could not find the new session in {self.name}'s list: {out.strip()[:300]}")
 
     def resume(self, session: str, prompt: str | None, cwd: str | None) -> None:
         """Continue a stopped session in the background, with a new prompt or none."""
-        self._run(["--bg", "--resume", session, *([prompt] if prompt else [])], cwd=cwd)
+        self._run("resume", cwd=cwd, session=session, prompt=prompt or "")
 
     def stop(self, session: Session) -> None:
-        self._run(["stop", session.handle])
+        self._run("stop", handle=session.handle, session=session.session)
 
     def remove(self, session: Session) -> None:
-        """Delete a stopped background session, and its worktree when that is safe (Claude Code decides)."""
-        self._run(["rm", session.handle])
+        self._run("remove", handle=session.handle, session=session.session)
 
     def ring(self, session: Session, prompt: str) -> bool:
-        """Hand a prompt to a live session that is between turns.
-
-        Claude Code has no command that types into a running session, but a background session
-        stopped and resumed keeps its conversation and saved options, so that is the ring. A
-        session at work is left alone (it reads its mail at its next `hq wait`), and so is an
-        interactive one, where a person is at the keyboard.
-        """
-        if session.kind != "background" or session.state != "idle":
+        """Hand a prompt to a live session that is between turns; False when it cannot be rung now
+        (it reads its mail at its next `hq wait`)."""
+        how = self.p.get("ring", {})
+        if "ring" not in self.can or session.state != "idle" or session.kind not in how.get("kinds", [session.kind]):
             return False
-        self.stop(session)
-        self.resume(session.session, prompt, session.cwd or None)
+        if how.get("how") == "restart":
+            self.stop(session)
+            self.resume(session.session, prompt, session.cwd or None)
+            return True
+        self._run("ring", cwd=session.cwd or None, handle=session.handle, session=session.session, prompt=prompt)
         return True
-
 
     def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str:
         """One headless turn (a listener): only the named tools, nothing saved as a session to resume."""
-        args = ["-p", prompt, "--model", model, "--allowedTools", *tools, "--no-session-persistence"]
-        try:
-            out = subprocess.run(["claude", *args], cwd=cwd, capture_output=True, text=True, timeout=600,
-                                 env={**os.environ, **env})
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise HQError(f"claude -p failed: {exc}") from exc
-        if out.returncode != 0:
-            raise HQError(f"claude -p exited {out.returncode}: {(out.stderr or out.stdout).strip()[:400]}")
-        return out.stdout
+        return self._run("headless", cwd=cwd, timeout=600, env=env, prompt=prompt, model=model, tools=tools)
 
 
-ADAPTERS: dict[str, Adapter] = {"claude": Claude()}
+STYLES = {"managed": Managed}
+ADAPTERS: dict[str, Adapter] = {}      # adapters set in code; tests put fakes here
 
 
-def adapter(name: str | None) -> Adapter:
-    if name not in ADAPTERS:
-        raise HQError(f"no harness adapter {name!r}; known: {', '.join(ADAPTERS)}.")
-    return ADAPTERS[name]
+def profile_dirs() -> list[Path]:
+    return [Path(__file__).parent / "harnesses", core.home() / "harnesses"]
+
+
+def profiles() -> dict[str, dict]:
+    out = {}
+    for folder in profile_dirs():
+        for path in sorted(folder.glob("*.toml")):
+            try:
+                profile = tomllib.loads(path.read_text())
+            except tomllib.TOMLDecodeError as exc:
+                raise HQError(f"{path} is not valid TOML: {exc}") from exc
+            out[profile.get("name", path.stem)] = {"name": path.stem, **profile}
+    return out
+
+
+def names() -> list[str]:
+    return sorted({*profiles(), *ADAPTERS})
+
+
+def default() -> str:
+    return config.get("harnesses.default")
+
+
+def enabled() -> list[str]:
+    return list(config.get("harnesses.enabled"))
+
+
+def adapter(name: str | None = None) -> Adapter:
+    name = name or default()
+    if name in ADAPTERS:
+        return ADAPTERS[name]
+    profile = profiles().get(name)
+    if profile is None:
+        raise HQError(f"no harness {name!r}; known: {', '.join(names())}.")
+    style = profile.get("style", "managed")
+    if style not in STYLES:
+        raise HQError(f"harness {name!r} is {style!r}, which hq cannot run yet (it runs: {', '.join(STYLES)}).")
+    return STYLES[style](profile)
+
+
+def session_envs() -> dict[str, str]:
+    """harness -> the environment variable that carries its session id inside a session."""
+    return {name: p["session_env"] for name, p in profiles().items() if p.get("session_env")}
 
 
 def all_sessions() -> tuple[list[Session], dict[str, str]]:
-    """Every live session from every harness, plus {harness: error} for any that could not answer."""
+    """Every live session from every enabled harness, plus {harness: error} for any that could not answer."""
     sessions, errors = [], {}
-    for name, a in ADAPTERS.items():
+    for name in enabled():
         try:
-            sessions.extend(a.sessions())
+            sessions.extend(adapter(name).sessions())
         except (HQError, ValueError) as exc:
             errors[name] = str(exc)
     return sessions, errors

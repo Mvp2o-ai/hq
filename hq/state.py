@@ -53,7 +53,7 @@ def member_state(snap: Snapshot, m: orchs_mod.Member) -> str:
         return "blocked"
     if live:
         return live.state
-    return "unknown" if (m.harness or "claude") in snap.errors else "stopped"
+    return "unknown" if (m.harness or harness.default()) in snap.errors else "stopped"
 
 
 def health(snap: Snapshot, o: orchs_mod.Orch) -> str:

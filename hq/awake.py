@@ -294,7 +294,7 @@ def _fire(w: dict, at: float, low: str | None, lid_on: bool) -> None:
                  "reason": w["reason"], "until": core.iso(at + w["seconds"]), "scheduled": True})
     if w.get("session"):
         from . import doorbell      # imported here: doorbell reads state, which reads this module
-        doorbell.ring_session(w.get("harness") or "claude", w["session"], w.get("cwd"),
+        doorbell.ring_session(w.get("harness"), w["session"], w.get("cwd"),
                               f"hq: it is {datetime.fromtimestamp(at):%H:%M}, the wake you set: {w['reason']}. "
                               f"The Mac is held awake for {core.fmt_duration(w['seconds'])}.")
 

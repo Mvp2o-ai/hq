@@ -9,6 +9,10 @@
     [projects.colors]            # the cockpit's colors per repo; on a Mac, Terminal profiles also count
     hub = { bg = "#16324f", fg = "#e8edf4" }
 
+    [harnesses]
+    enabled = ["claude"]         # agent CLIs whose sessions hq lists
+    default = "claude"           # the one hq launches when nobody names one
+
     [desk]
     port = 4700                  # where the cockpit listens
 
@@ -32,13 +36,15 @@ FILE = "config.toml"
 DEFAULTS = {
     "human.handle": None,      # their address on the bus; else HQ_HUMAN, else the login name
     "human.name": None,        # what prompts and the page call them; else the handle, capitalized
+    "harnesses.enabled": ["claude"],   # whose sessions hq lists (hq/harnesses/*.toml, ~/.hq/harnesses)
+    "harnesses.default": "claude",     # what hq launches when nobody names a harness
     "desk.port": 4700,
     "projects.root": "~/Documents/dev",
     "projects.colors": {},
     "intake.sources": None,
     "intake.every": "15m",
     "intake.receiver": None,   # the repo whose agent sets up each new item; required for intake
-    "intake.harness": "claude",
+    "intake.harness": None,    # which agent CLI runs the listeners; else harnesses.default
 }
 
 

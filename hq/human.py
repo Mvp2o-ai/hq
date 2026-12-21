@@ -75,7 +75,7 @@ def reopen_session(session_id: str) -> None:
     c = state.closed_sessions(core.events()).get(session_id)
     if c is None:
         raise HQError(f"{session_id[:8]} is not a closed session.")
-    harness.adapter(c.get("harness") or "claude").resume(session_id, None, c.get("cwd") or None)
+    harness.adapter(c.get("harness")).resume(session_id, None, c.get("cwd") or None)
     core.append({"kind": "session.shown", "from": addr.HUMAN, "session": session_id})
 
 

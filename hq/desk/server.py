@@ -155,9 +155,10 @@ class Desk:
         lines: list[str] = []
         if live is not None and live.kind == "background":
             try:
-                raw = subprocess.run(["claude", "logs", live.handle], capture_output=True, timeout=10).stdout
+                argv = harness.adapter(live.harness).command("logs", handle=live.handle, session=live.session)
+                raw = subprocess.run(argv, capture_output=True, timeout=10).stdout
                 lines = _screen_lines(raw, count)
-            except (OSError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError, HQError):
                 pass
         self.lines[session_id] = (time.monotonic(), lines)
         return lines
@@ -173,11 +174,11 @@ class Desk:
         if name == "awake.sleep":
             return {"released": awake.release_all(addr.HUMAN)}
         if name == "session.resume":
-            harness.adapter(a.get("harness") or "claude").resume(a["session"], None, a.get("cwd"))
+            harness.adapter(a.get("harness")).resume(a["session"], None, a.get("cwd"))
             return {"resumed": a["session"]}
         if name == "session.bring":
             self.bringing[a["session"]] = {"since": time.time(), "cwd": a.get("cwd"),
-                                           "harness": a.get("harness") or "claude"}
+                                           "harness": a.get("harness") or harness.default()}
             return {"waiting": a["session"]}
         if name == "orch.done":
             return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
@@ -216,7 +217,7 @@ class Desk:
             o, live = launch.start_with_lead(
                 str(a["title"]), str(a["description"]), known[a["lead"]],
                 [known[r] for r in a.get("members", []) if r in known], addr.HUMAN,
-                parse_duration(a.get("maxWait") or "1h"), a.get("harness") or "claude",
+                parse_duration(a.get("maxWait") or "1h"), a.get("harness") or None,
                 a.get("permissionMode") or None)
             return {"orch": o.id, "lead": o.lead, "session": live.session}
         if name == "orch.closeout":
@@ -419,7 +420,8 @@ async def open_term(desk: Desk, wid: str):
             raise HQError("that session is not running. Resume it first.")
         if live.kind != "background":
             raise HQError("that session is open in a Terminal tab. Type /exit there and Bring it here.")
-        return desk.terms.attach(sid, live.handle, live.cwd, live.name)
+        argv = harness.adapter(live.harness).command("attach", handle=live.handle, session=live.session)
+        return desk.terms.attach(sid, argv, live.cwd, live.name)
     raise HQError(f"no window {wid!r}.")
 
 

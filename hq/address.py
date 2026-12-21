@@ -18,15 +18,13 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config, core
+from . import config, core, harness
 from .core import HQError
 
 HUMAN = os.environ.get("HQ_HUMAN") or config.get("human.handle") or getpass.getuser().lower()
 NAME = config.get("human.name") or HUMAN.capitalize()      # what prompts and the page call the person
 BROADCAST = "all"
 
-# Environment variables that carry a harness's session id, checked in order.
-SESSION_ENV = {"claude": "CLAUDE_CODE_SESSION_ID", "hq": "HQ_SESSION_ID"}
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -103,10 +101,12 @@ def worktree_root(cwd: str | None = None) -> str:
 
 
 def current_session() -> tuple[str | None, str | None]:
-    for harness, var in SESSION_ENV.items():
+    """The harness and session id this process runs in: each harness profile's `session_env`, then
+    HQ_SESSION_ID (a session hq names itself)."""
+    for harness_name, var in [*harness.session_envs().items(), ("hq", "HQ_SESSION_ID")]:
         value = os.environ.get(var, "").strip()
         if value:
-            return harness, value
+            return harness_name, value
     return None, None
 
 

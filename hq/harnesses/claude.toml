@@ -1,0 +1,49 @@
+# Claude Code as an hq harness. A profile is the CLI's commands as argument templates, how to read its
+# session list, and what it can do (hq/harness.py). ~/.hq/harnesses/<name>.toml adds a harness or
+# replaces a shipped one.
+name = "claude"
+binary = "claude"
+style = "managed"                      # the CLI runs and lists its own background sessions
+session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
+can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
+       "permission_mode"]
+
+[commands]
+list     = ["agents", "--json"]
+# --bg needs a folder Claude Code already trusts. The env in --settings reaches the session's shell
+# and is kept when the session is resumed.
+launch   = ["--bg", "-n", "{name}", "--settings", '{"env": {env_json}}', "{options...}", "{prompt}"]
+resume   = ["--bg", "--resume", "{session}", "{prompt?}"]
+stop     = ["stop", "{handle}"]
+remove   = ["rm", "{handle}"]          # and its worktree when that is safe (Claude Code decides)
+attach   = ["attach", "{handle}"]      # what a cockpit window runs
+logs     = ["logs", "{handle}"]        # a background session's screen, for the cockpit's cards
+headless = ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "{tools...}", "--no-session-persistence"]
+
+[options]
+worktree        = ["-w", "{worktree}"]
+permission_mode = ["--permission-mode", "{permission_mode}"]
+
+[launch]
+handle_regex = "backgrounded · ([0-9a-f]{6,})"   # the new session's handle in launch's output
+
+[list]                                 # how to read the list command's JSON rows
+session = "sessionId"
+handle  = ["id", "pid"]                # the first present; else the session id's first 8 characters
+cwd     = "cwd"
+name    = "name"
+kind    = "kind"
+started = "startedAt"
+started_per_second = 1000              # startedAt is in milliseconds
+# `status` is what the process does now (busy, idle, waiting); a background row's `state` is its
+# task's outcome (working, blocked, done) and can say working while the process sits idle. A busy
+# process is working; otherwise blocked wins; then the live status; else the state.
+state   = ["status=busy", "state=blocked", "status", "state"]
+
+[ring]
+# Claude Code has no command that types into a running session, but a background session stopped
+# and resumed keeps its conversation and saved options, so that is the ring. A session at work is
+# left alone (it reads its mail at its next `hq wait`), and so is an interactive one, where a person
+# is at the keyboard.
+how   = "restart"
+kinds = ["background"]

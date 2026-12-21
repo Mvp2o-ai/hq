@@ -144,7 +144,7 @@ def _launch_receiver(project: str, seq: int, item: dict) -> str:
     prompt = (f"hq: new work for {project} arrived from {item['source']}: {item['title']}. "
               f"Run `hq msg claim {seq}`, then `hq msg read {seq}` and follow it.")
     try:
-        live = harness.adapter("claude").launch(str(path), f"Receive · {item['title'][:60]}", env, prompt)
+        live = harness.adapter().launch(str(path), f"Receive · {item['title'][:60]}", env, prompt)
     except HQError as exc:
         return f"could not launch a receiver in {project} ({exc}); new work {seq} waits to be claimed"
     return f"launched receiver session {live.session[:8]} in {project}"

@@ -2,7 +2,7 @@
 
 Whichever process posts the message rings the recipient, through its harness adapter, so this
 works with the cockpit closed. A session at work is never interrupted: its `hq wait` picks the
-mail up. An idle background session is rung (harness.Claude.ring). Only members of active
+mail up. An idle session is rung when its harness can (`ring` in its profile). Only members of active
 orchestrations are rung, so old sessions are never resurrected by a stray message.
 """
 from __future__ import annotations
@@ -24,7 +24,7 @@ def _targets(snap: state.Snapshot, to: str, sender: str):
             yield o, o.members[to]
 
 
-def _deliver(adapter_name: str, session: str, cwd: str | None, prompt: str,
+def _deliver(adapter_name: str | None, session: str, cwd: str | None, prompt: str,
              live: harness.Session | None) -> str | None:
     """Resume a session that is gone, ring an idle one. Returns how, or None when left alone."""
     adapter = harness.adapter(adapter_name)
@@ -56,7 +56,7 @@ def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
             continue
         live = snap.session(m.session)
         try:
-            how = _deliver(m.harness or "claude", m.session, m.cwd, prompt.format(address=m.address), live)
+            how = _deliver(m.harness, m.session, m.cwd, prompt.format(address=m.address), live)
         except HQError as exc:
             notes.append(f"could not wake {m.address}: {exc}")
             continue

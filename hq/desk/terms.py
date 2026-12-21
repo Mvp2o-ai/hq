@@ -125,12 +125,12 @@ class Terms:
     def get(self, wid: str) -> Term | None:
         return self.all.get(wid)
 
-    def attach(self, session_id: str, handle: str, cwd: str, title: str) -> Term:
+    def attach(self, session_id: str, argv: list[str], cwd: str, title: str) -> Term:
         wid = f"claude:{session_id}"
         term = self.all.get(wid)
         if term is None or not term.alive:
             self._trim()
-            term = self.all[wid] = Term(wid, "claude", ["claude", "attach", handle], cwd or os.path.expanduser("~"), title)
+            term = self.all[wid] = Term(wid, "claude", argv, cwd or os.path.expanduser("~"), title)
         return term
 
     def shell(self, cwd: str) -> Term:
