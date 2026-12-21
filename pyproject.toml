@@ -1,6 +1,8 @@
 [project]
 name = "hq"
 description = "Local agent HQ: the message bus, orchestrations, questions, keep-awake and the CLI Cockpit for every agent CLI on this machine"
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 dynamic = ["version"]
