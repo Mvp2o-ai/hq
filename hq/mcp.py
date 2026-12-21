@@ -27,6 +27,8 @@ EXCLUDED = {
     "listen": "runs the listeners (spends model turns)",
     "setup": "places files and registers hq in agent CLIs",
     "learn": "voice's training loop (a run spends a platform run)",
+    "voice": "downloads the voice model and takes a key",
+    "update": "reinstalls hq",
     "admin-grant": "asks for the machine's password",
     "awake-holder": "the keep-awake process itself",
     "mcp": "this server",

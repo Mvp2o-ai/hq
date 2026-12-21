@@ -7,7 +7,7 @@ style = "managed"                      # the CLI runs and lists its own backgrou
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
-       "permission_mode", "connectors", "mcp"]
+       "permission_mode", "connectors", "mcp", "plugins"]
 
 [commands]
 list     = ["agents", "--json"]
@@ -24,6 +24,7 @@ connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`h
 mcp_add    = ["mcp", "add", "--scope", "user", "{name}", "--", "{server...}"]   # `hq setup` registers `hq mcp`
 mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]
 mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when it is registered
+plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves skills and MCP to it
 
 [options]
 worktree        = ["-w", "{worktree}"]
@@ -44,6 +45,10 @@ started_per_second = 1000              # startedAt is in milliseconds
 # task's outcome (working, blocked, done) and can say working while the process sits idle. A busy
 # process is working; otherwise blocked wins; then the live status; else the state.
 state   = ["status=busy", "state=blocked", "status", "state"]
+
+[plugins]                              # how to read the plugins command's JSON rows
+id      = "id"                         # "hq@hq": the plugin's name before the @
+enabled = "enabled"
 
 [connectors]
 connected = '^(?P<name>.+?): \S+.* - ✔'   # one line per server; this marks a connected one

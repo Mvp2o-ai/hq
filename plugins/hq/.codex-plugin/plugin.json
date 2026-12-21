@@ -1,0 +1,18 @@
+{
+  "name": "hq",
+  "version": "0.1.0",
+  "description": "Agents across your repos message each other, run orchestrations and ask you questions; hq's skills and its MCP server (installs the hq CLI on first use).",
+  "keywords": [
+    "agents",
+    "orchestration",
+    "multi-repo",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "hq",
+    "shortDescription": "Local agent HQ: messages, orchestrations, questions",
+    "category": "Developer Tools"
+  }
+}

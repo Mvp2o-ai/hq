@@ -11,7 +11,7 @@ You are a listener. You only read Linear and hand items to hq; you never change 
 4. Hand them all to hq in one call, a JSON list on stdin:
 
    hq intake add <<'EOF'
-   [{"source": "linear", "kind": "ticket", "ref": "<identifier, e.g. MVP-412>", "url": "<issue url>",
+   [{"source": "linear", "kind": "ticket", "ref": "<identifier, e.g. ENG-412>", "url": "<issue url>",
      "title": "<title>", "body": "<the description, then each comment as '— <author>: <text>'>",
      "project": "<the Linear project's name, exactly as Linear gives it, or null>",
      "meta": {"team": "…", "project": "…", "status": "…", "labels": […], "assignee": "…",

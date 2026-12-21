@@ -81,6 +81,78 @@ class Setup(SetupTest):
         self.assertTrue(Path(self.tmp.name, "config.toml").exists(), "~/.hq stays")
 
 
+    def test_setup_asks_where_the_repos_live(self):
+        answers = iter(["sam", "Sam", "~/work"])
+        import builtins
+        saved, builtins.input = builtins.input, lambda prompt="": next(answers)
+        try:
+            self.hq("setup")
+        finally:
+            builtins.input = saved
+        self.assertIn('root = "~/work"', self.config())
+
+    def test_the_repos_guess_is_a_usual_folder_with_a_git_repo_in_it(self):
+        from hq import setup
+        home = Path(self.out.name, "home")
+        (home / "code" / "web" / ".git").mkdir(parents=True)
+        (home / "dev" / "notes").mkdir(parents=True)                  # a folder, but no repo in it
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = str(home)
+        try:
+            self.assertEqual(setup.guess_repos(), "~/code")
+        finally:
+            os.environ["HOME"] = saved
+
+    def test_config_only_writes_the_config_and_places_nothing(self):
+        out = self.hq("setup", "--yes", "--config-only")
+        self.assertIn("wrote", out)
+        self.assertFalse(self.skills.exists())
+        self.assertEqual(core.installed(), {})
+
+
+class Plugin(SetupTest):
+    """Sam: install hq as a Claude Code, Cursor or Codex plugin. A CLI with the plugin gets skills and MCP
+    from it, so setup leaves both to the plugin and takes back its own copies there: one of each."""
+
+    def setUp(self):
+        super().setUp()
+        self.state = Path(self.out.name, "plugins.json")
+        os.environ["PLUGINS_STATE"] = str(self.state)
+        profile = Path(self.tmp.name, "harnesses", "cli.toml")
+        stub = "import os,sys; p=os.environ['PLUGINS_STATE']; sys.stdout.write(open(p).read() if os.path.exists(p) else '[]')"
+        profile.write_text(profile.read_text().replace('can = ["list"]', 'can = ["list", "plugins"]').replace(
+            "[commands]\n", f"[commands]\nplugins = {json.dumps(['-c', stub])}\n"))
+
+    def tearDown(self):
+        os.environ.pop("PLUGINS_STATE", None)
+        super().tearDown()
+
+    def plugin(self, enabled=True):
+        self.state.write_text(json.dumps([{"id": "other@x", "enabled": True}, {"id": "hq@hq", "enabled": enabled}]))
+
+    def test_with_the_plugin_setup_places_no_skills(self):
+        self.plugin()
+        out = self.hq("setup", "--yes")
+        self.assertIn("cli: skills and MCP come from the hq plugin", out)
+        self.assertFalse(self.skills.exists())
+        doctor = {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
+        self.assertEqual(doctor["plugin (cli)"]["status"], "ok")
+        self.assertNotIn("skill hq (cli)", doctor)
+
+    def test_once_the_plugin_is_there_setup_takes_back_its_own_copies(self):
+        self.hq("setup", "--yes")
+        self.assertTrue((self.skills / "hq").exists())
+        self.plugin()
+        self.assertIn("removed hq's copy", self.hq("setup", "--yes"))
+        self.assertFalse((self.skills / "hq").exists())
+        self.assertEqual(core.installed(), {})
+
+    def test_a_turned_off_plugin_does_not_count(self):
+        self.plugin(enabled=False)
+        self.hq("setup", "--yes")
+        self.assertTrue((self.skills / "hq" / "SKILL.md").is_file())
+
+
 class McpRegistration(SetupTest):
     """Sam: both the CLI and the MCP. Setup registers `hq mcp` in each CLI that takes MCP servers."""
 
@@ -131,7 +203,7 @@ class Doctor(SetupTest):
     def test_a_missing_skill_fails_with_its_fix(self):
         Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["cli"]\n')
         row = self.checks(code=1)["skill hq (cli)"]
-        self.assertEqual((row["status"], row["fix"]), ("fail", "hq setup"))
+        self.assertEqual((row["status"], row["fix"]), ("fail", "hq setup, or install the hq plugin"))
 
     def test_after_setup_the_skills_and_harness_are_ok(self):
         self.hq("setup", "--yes")

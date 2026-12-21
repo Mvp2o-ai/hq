@@ -515,8 +515,13 @@ def cmd_service(args):
 
 def cmd_setup(args):
     from . import setup
-    notes = setup.remove() if args.remove else setup.setup(args.yes, args.link, args.force)
+    notes = setup.remove() if args.remove else setup.setup(args.yes, args.link, args.force, args.config_only)
     print("\n".join(notes))
+
+
+def cmd_update(args):
+    from . import setup
+    setup.update(args.ref)
 
 
 def cmd_doctor(args):
@@ -721,6 +726,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--link", action="store_true", help="link the skills instead of copying (a checkout you work on)")
     sp.add_argument("--force", action="store_true", help="replace skill folders hq did not place")
     sp.add_argument("--remove", action="store_true", help="stop hq's jobs and remove every file hq placed")
+    sp.add_argument("--config-only", action="store_true",
+                    help="only ~/.hq and the starter config (the hq plugin brings the skills and MCP)")
+    sp = cmd(sub, "update", cmd_update, "update hq to the latest release (with the extras it has), then run setup again")
+    sp.add_argument("--ref", help="a tag or branch instead of the latest release")
     cmd(sub, "doctor", cmd_doctor, "check hq's health: config, harnesses, skills, jobs, cockpit, intake; each "
         "failure says what fixes it (exit 1 on a failure)", True)
     cmd(sub, "mcp", cmd_mcp, "serve hq's commands as MCP tools over stdio (an agent CLI starts it per session; "

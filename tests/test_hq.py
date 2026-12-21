@@ -875,7 +875,7 @@ class Intake(HQTest):
         self.assertIn("skipped", self.add(**pr, meta={"author": "tester", "branch": "worktree-hq-nav-07b4"}))
         self.assertIn("received", self.add(**pr, meta={"author": "tester", "branch": "feature/x"}))
 
-    def test_received_orchestration_plans_queues_and_starts_on_ken(self):
+    def test_received_orchestration_plans_queues_and_starts_on_the_person(self):
         self.add(project="hub")
         seq = [e for e in core.events() if e.get("kind") == "message"][-1]["seq"]
         with self.agent("hub", "recv-s"):                  # the receiver: the wrong project, as it happens
@@ -1054,7 +1054,7 @@ class AgentSeat(HQTest):
     def seq(self) -> int:
         return max(e["seq"] for e in core.events())
 
-    def test_a_new_question_to_ken_and_a_pause_on_him_arrive(self):
+    def test_a_new_question_to_the_person_and_a_pause_on_them_arrive(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "studio", "--session", "cf-s")
@@ -1068,7 +1068,7 @@ class AgentSeat(HQTest):
                          [("ask", f"studio/{oid}"), ("pause", f"hub/{oid}")])
         self.assertEqual(got["since"], self.seq(), "the next call starts after everything seen")
 
-    def test_what_is_not_for_ken_or_already_handled_does_not_arrive(self):
+    def test_what_is_not_for_the_person_or_already_handled_does_not_arrive(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "studio", "--session", "cf-s")

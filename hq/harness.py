@@ -207,6 +207,14 @@ class Managed:
         return {connector_key(m.group("name")) for m in pattern.finditer(self._run("connectors", timeout=60))}
 
 
+    def plugins(self) -> set[str]:
+        """The names of its enabled plugins ("hq" for the row "hq@hq")."""
+        spec = self.p.get("plugins", {})
+        rows = json.loads(self._run("plugins", timeout=60) or "[]")
+        return {str(r.get(spec.get("id", "id")) or "").split("@")[0] for r in rows
+                if r.get(spec.get("enabled", "enabled"), True)}
+
+
 def connector_key(name: str) -> str:
     """A server's name as tool names carry it: "plugin:slack:slack" and "mcp__plugin_slack_slack__x"
     both give plugin_slack_slack."""

@@ -1,13 +1,16 @@
 """`hq setup` and `hq doctor`: put hq in place for the agent CLIs on this machine, and check hq's health.
 
 setup, safe to run again:
-1. ~/.hq and, if there is none, a starter config.toml: the person's handle and name, and the agent
-   CLIs found on PATH (from the harness profiles) as harnesses.enabled.
-2. hq's skills (hq/skills) into each enabled CLI's skills folder (its profile's `skills_dir`): copied,
-   or linked with --link (a checkout you work on). A skill folder hq did not place is left alone
-   unless --force.
+1. ~/.hq and, if there is none, a starter config.toml: the person's handle and name, where their repos
+   live, and the agent CLIs found on PATH (from the harness profiles) as harnesses.enabled.
+2. hq's skills (plugins/hq/skills, shipped in the package as hq/skills) into each enabled CLI's skills
+   folder (its profile's `skills_dir`): copied, or linked with --link (a checkout you work on). A skill
+   folder hq did not place is left alone unless --force.
 3. `hq mcp` registered in each enabled CLI that can take an MCP server (`mcp` in its profile), so
    its agents get hq's commands as tools as well as the CLI.
+   A CLI with the hq plugin (plugins/hq) gets its skills and MCP from the plugin: setup leaves both
+   to it, and takes back its own copies there. --config-only (what the plugin's bootstrap runs) does
+   step 1 alone.
 4. Every file and registration it placed written down in ~/.hq/installed.json; `hq setup --remove`
    stops hq's jobs and removes all of it, leaving ~/.hq and the package.
 Jobs are not started: the cockpit starts with `hq desk`, intake with `hq service start listen`.
@@ -19,9 +22,12 @@ from __future__ import annotations
 
 import filecmp
 import getpass
+import importlib.metadata
 import importlib.util
+import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,7 +54,22 @@ def found_harnesses() -> list[str]:
     return out
 
 
-def starter_config(handle: str, name: str, enabled: list[str]) -> str:
+REPO_FOLDERS = ("~/Documents/dev", "~/dev", "~/Developer", "~/code", "~/src", "~/projects", "~/repos", "~/git",
+                "~/workspace", "~/Documents/GitHub")
+
+
+def guess_repos() -> str:
+    """The first usual repos folder that holds a git repo; else the default."""
+    for folder in REPO_FOLDERS:
+        try:
+            if any((c / ".git").exists() for c in Path(folder).expanduser().iterdir() if c.is_dir()):
+                return folder
+        except OSError:
+            continue
+    return config.DEFAULTS["projects.root"]
+
+
+def starter_config(handle: str, name: str, enabled: list[str], repos: str) -> str:
     listed = ", ".join(f'"{h}"' for h in enabled)
     return f"""# hq settings. Every key is optional; see hq/config.py for all of them and their defaults.
 
@@ -59,8 +80,8 @@ name = "{name}"{' ' * max(1, 18 - len(name))}# what prompts and the cockpit call
 [harnesses]
 enabled = [{listed}]{' ' * max(1, 12 - len(listed))}# agent CLIs whose sessions hq lists
 
-# [projects]
-# root = "~/Documents/dev"   # where your repos live
+[projects]
+root = "{repos}"{' ' * max(1, 18 - len(repos))}# where your repos live: each folder in it is a project
 
 # [intake]
 # sources = ["linear"]       # listeners that bring in new work (`hq service start listen` turns it on)
@@ -68,10 +89,28 @@ enabled = [{listed}]{' ' * max(1, 12 - len(listed))}# agent CLIs whose sessions 
 """
 
 
-def skill_targets() -> list[tuple[str, Path, Path]]:
+PLUGIN = "hq"                  # the plugin's name in plugins/hq; a CLI that has it gets skills and MCP from it
+
+
+def plugin_harnesses() -> set[str]:
+    """Enabled harnesses with the hq plugin turned on."""
+    out = set()
+    for name in harness.enabled():
+        try:
+            a = harness.adapter(name)
+            if "plugins" in getattr(a, "can", ()) and PLUGIN in a.plugins():
+                out.add(name)
+        except (HQError, ValueError):
+            continue
+    return out
+
+
+def skill_targets(skip: set[str] = frozenset()) -> list[tuple[str, Path, Path]]:
     """(harness, shipped skill folder, where it goes) for each enabled harness with a skills folder."""
     out = []
     for name in harness.enabled():
+        if name in skip:
+            continue
         folder = harness.profiles().get(name, {}).get("skills_dir")
         if folder:
             for skill in sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file()):
@@ -87,9 +126,9 @@ def same_tree(a: Path, b: Path) -> bool:
             and all(same_tree(a / d, b / d) for d in cmp.common_dirs))
 
 
-def place_skills(link: bool, force: bool) -> list[str]:
+def place_skills(link: bool, force: bool, skip: set[str] = frozenset()) -> list[str]:
     notes, placed = [], core.installed()
-    for name, skill, target in skill_targets():
+    for name, skill, target in skill_targets(skip):
         ours = str(target) in placed
         if link:
             current = target.is_symlink() and target.resolve() == skill.resolve()
@@ -144,9 +183,11 @@ def mcp_registered(adapter) -> bool:
         return False
 
 
-def register_mcp(force: bool) -> list[str]:
+def register_mcp(force: bool, skip: set[str] = frozenset()) -> list[str]:
     notes, placed = [], core.installed()
     for a in mcp_harnesses():
+        if a.name in skip:
+            continue
         key, ours = f"mcp:{a.name}:{MCP_NAME}", f"mcp:{a.name}:{MCP_NAME}" in placed
         if mcp_registered(a):
             if ours or not force:
@@ -160,26 +201,62 @@ def register_mcp(force: bool) -> list[str]:
     return notes
 
 
-def setup(yes: bool = False, link: bool = False, force: bool = False) -> list[str]:
+def take_back(names: set[str]) -> list[str]:
+    """hq's own skill copies and MCP registration in CLIs the plugin now serves: one of each is enough."""
+    notes = []
+    for owner, _, target in skill_targets():
+        if owner in names and str(target) in core.installed():
+            _remove_path(target)
+            core.record_installed(target, None)
+            notes.append(f"{target}: removed hq's copy; the hq plugin has it")
+    for name in sorted(names):
+        key = f"mcp:{name}:{MCP_NAME}"
+        if key in core.installed():
+            try:
+                harness.adapter(name).run("mcp_remove", name=MCP_NAME)
+                core.record_installed(key, None)
+                notes.append(f"{name}: unregistered hq's own MCP server {MCP_NAME!r}; the hq plugin has one")
+            except HQError as exc:
+                notes.append(f"{name}: could not unregister {MCP_NAME!r}: {exc}")
+    return notes
+
+
+def ask(question: str, default: str) -> str:
+    return input(f"{question} [{default}]: ").strip() or default
+
+
+def setup(yes: bool = False, link: bool = False, force: bool = False, config_only: bool = False) -> list[str]:
     notes = []
     path = core.home() / config.FILE
     if not path.exists():
         found = found_harnesses()
         handle = os.environ.get("HQ_HUMAN") or getpass.getuser().lower()
-        name = handle.capitalize()
+        name, repos = handle.capitalize(), guess_repos()
         if not yes:
-            handle = input(f"Your handle on the bus [{handle}]: ").strip() or handle
-            name = input(f"What agents call you [{handle.capitalize()}]: ").strip() or handle.capitalize()
+            handle = ask("Your handle on the bus", handle)
+            name = ask("What agents call you", handle.capitalize())
+            repos = ask("Where your repos live", repos)
         if not found:
             notes.append(f"no agent CLI found on PATH (hq knows: {', '.join(harness.profiles())})")
-        path.write_text(starter_config(handle, name, found or [harness.default()]))
+        path.write_text(starter_config(handle, name, found or [harness.default()], repos))
         notes.append(f"wrote {path}")
     else:
         notes.append(f"{path} is there; left as it is")
-    notes += place_skills(link, force)
-    notes += register_mcp(force)
+    if not config_only:
+        served = plugin_harnesses()
+        notes += [f"{n}: skills and MCP come from the hq plugin" for n in sorted(served)]
+        notes += take_back(served)
+        notes += place_skills(link, force, served)
+        notes += register_mcp(force, served)
     notes.append("the cockpit starts with `hq desk`; intake with `hq service start listen`")
     return notes
+
+
+def _remove_path(p: Path) -> None:
+    if p.is_symlink() or p.is_file():
+        p.unlink()
+    elif p.is_dir():
+        shutil.rmtree(p)
 
 
 def remove() -> list[str]:
@@ -199,15 +276,38 @@ def remove() -> list[str]:
             core.record_installed(path, None)
             notes.append(f"unregistered MCP server {server!r} from {name}")
             continue
-        p = Path(path)
-        if p.is_symlink() or p.is_file():
-            p.unlink()
-        elif p.is_dir():
-            shutil.rmtree(p)
+        _remove_path(Path(path))
         core.record_installed(path, None)
         notes.append(f"removed {path} ({by})")
     notes.append(f"kept {core.home()} and the package (`uv tool uninstall hq` removes it)")
     return notes
+
+
+# ----- update ---------------------------------------------------------------------------------------
+
+INSTALL = "https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh"
+
+
+def checkout() -> str | None:
+    """The folder of the checkout this hq runs from, when it is an editable install."""
+    try:
+        info = json.loads(importlib.metadata.distribution("hq").read_text("direct_url.json") or "{}")
+    except importlib.metadata.PackageNotFoundError:
+        return str(Path(__file__).parent.parent)          # run from source, not installed
+    if info.get("dir_info", {}).get("editable"):
+        return info.get("url", "").removeprefix("file://")
+    return None
+
+
+def update(ref: str | None = None) -> None:
+    """Reinstall hq from the latest release (or `ref`) with the extras it has now, then setup again."""
+    where = checkout()
+    if where:
+        raise HQError(f"this hq runs from a checkout ({where}): `git pull` there updates it.")
+    flags = ["--yes"] + (["--voice"] if extra_installed("cactus") else []) + (["--ref", ref] if ref else [])
+    run = subprocess.run(["sh", "-c", f'curl -LsSf "{INSTALL}" | sh -s -- "$@"', "install.sh", *flags])
+    if run.returncode:
+        raise HQError(f"the installer exited {run.returncode}")
 
 
 # ----- doctor ---------------------------------------------------------------------------------------
@@ -231,19 +331,26 @@ def core_checks() -> list[dict]:
         except HQError as exc:
             out.append(result(f"harness {name}", "fail", str(exc),
                               f"install {name}'s CLI, or take it out of harnesses.enabled"))
-    for name, skill, target in skill_targets():
+    served = plugin_harnesses()
+    for name in sorted(served):
+        out.append(result(f"plugin ({name})", "ok", "skills and MCP come from the hq plugin"))
+    for name, skill, target in skill_targets(served):
         if not target.exists():
-            out.append(result(f"skill {skill.name} ({name})", "fail", f"missing at {target}", "hq setup"))
+            out.append(result(f"skill {skill.name} ({name})", "fail", f"missing at {target}",
+                              "hq setup, or install the hq plugin"))
         elif same_tree(skill, target):
             out.append(result(f"skill {skill.name} ({name})", "ok", str(target)))
         else:
             out.append(result(f"skill {skill.name} ({name})", "warn", f"{target} differs from hq {__version__}'s",
                               "hq setup" + ("" if str(target) in core.installed() else " --force")))
     for a in mcp_harnesses():
+        if a.name in served:
+            continue
         if mcp_registered(a):
             out.append(result(f"mcp ({a.name})", "ok", f"`hq mcp` is registered as {MCP_NAME!r}"))
         else:
-            out.append(result(f"mcp ({a.name})", "fail", f"{a.name} has no MCP server {MCP_NAME!r}", "hq setup"))
+            out.append(result(f"mcp ({a.name})", "fail", f"{a.name} has no MCP server {MCP_NAME!r}",
+                              "hq setup, or install the hq plugin"))
     for r in service.status():
         if not r["on"]:
             out.append(result(f"job {r['job']}", "ok", "off"))

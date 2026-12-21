@@ -101,7 +101,7 @@ class DeskTest(HQTest):
         self.assertEqual(len(joins), 2)
         self.assertEqual(data["human"], "sam")
 
-    def test_answering_from_the_page_answers_as_ken(self):
+    def test_answering_from_the_page_answers_as_the_person(self):
         self.start_orch()
         with self.agent("hub", "lead-s"):
             ask = self.hq("ask", "Which bucket?", "--blocking").split()[1]
@@ -167,7 +167,7 @@ class DeskTest(HQTest):
         self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
         self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
 
-    def test_ken_marks_an_orchestration_and_a_member_done_and_reopens(self):
+    def test_the_person_marks_an_orchestration_and_a_member_done_and_reopens(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "studio", "--session", "cf-s")

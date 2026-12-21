@@ -11,7 +11,9 @@ import time
 from .. import config, core, service
 from ..core import HQError
 
-START_WAIT = 20             # seconds `hq desk` waits for the cockpit's job to come up
+START_WAIT = 90             # seconds `hq desk` waits for the cockpit's job to come up
+SLOW = 5                    # after this long it says why it may be waiting
+INSTALL = "curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh"
 
 
 def _running_pid() -> int | None:
@@ -57,8 +59,7 @@ def cmd_desk(args):
     try:
         from . import server
     except ImportError as exc:
-        raise HQError(f"the cockpit needs its packages ({exc.name}): install hq with the desk extra, "
-                      "`uv tool install 'hq[desk] @ git+ssh://git@github.com/Mvp2o-ai/hq.git'`.") from exc
+        raise HQError(f"the cockpit needs its packages ({exc.name}), which hq's installer adds: `{INSTALL}`.") from exc
     if args.serve:
         server.serve(args.port or config.get("desk.port"))
         return
@@ -74,9 +75,14 @@ def cmd_desk(args):
     if args.url:
         raise HQError("CLI Cockpit is not running. Start it with `hq desk`.")
     job = service.start("desk", port=args.port)
-    deadline = time.monotonic() + START_WAIT
+    began, told = time.monotonic(), False
     while not (current := server.running()):
-        if time.monotonic() > deadline:
+        waited = time.monotonic() - began
+        if waited > SLOW and not told:
+            # The first start reads the repos folder; when that is in Documents or Desktop, macOS asks first.
+            print("Starting the cockpit… If macOS asks whether Python may access a folder, click Allow.", flush=True)
+            told = True
+        if waited > START_WAIT:
             raise HQError(f"the cockpit did not come up in {START_WAIT}s; see {job['log']}. "
                           "`hq service stop desk` stops it trying again.")
         time.sleep(0.25)
