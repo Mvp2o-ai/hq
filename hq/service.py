@@ -16,7 +16,6 @@ Logs: ~/.hq/logs/<job>.log. The backend is launchd on a Mac (hq/launchd.py).
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 from dataclasses import dataclass
@@ -30,7 +29,6 @@ from .core import HQError, parse_duration
 # HQ_PROJECT, CLAUDE_CODE_*): a job speaks for nobody until it says so itself.
 PASS_ENV = ("PATH", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "HQ_HOME", "HQ_HUMAN", "HQ_DEV_DIR", "HQ_ZSHRC",
             "HQ_INTAKE_DEFAULT")
-INSTALLED = "installed.json"
 
 backend = launchd               # tests replace it
 
@@ -69,22 +67,6 @@ def spec(name: str, **options) -> dict:
             "at_login": job.at_login, "path": folder / f"{label(name)}.plist"}
 
 
-def _installed() -> dict:
-    try:
-        return json.loads((core.home() / INSTALLED).read_text())
-    except (OSError, ValueError):
-        return {"files": {}}
-
-
-def _record(path: Path, by: str | None) -> None:
-    data = _installed()
-    if by:
-        data["files"][str(path)] = by
-    else:
-        data["files"].pop(str(path), None)
-    (core.home() / INSTALLED).write_text(json.dumps(data, indent=1) + "\n")
-
-
 def start(name: str, **options) -> dict:
     """Write the job's file and load it (which starts it)."""
     job = spec(name, **options)
@@ -94,7 +76,7 @@ def start(name: str, **options) -> dict:
     job["log"].parent.mkdir(parents=True, exist_ok=True)
     backend.load(job)
     if job["at_login"]:
-        _record(job["path"], f"hq service start {name}")
+        core.record_installed(job["path"], f"hq service start {name}")
     return job
 
 
@@ -102,7 +84,7 @@ def stop(name: str) -> None:
     job = spec(name)
     backend.unload(job["label"])
     Path(job["path"]).unlink(missing_ok=True)
-    _record(job["path"], None)
+    core.record_installed(job["path"], None)
 
 
 def restart(name: str) -> None:

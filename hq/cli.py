@@ -505,6 +505,22 @@ def cmd_service(args):
         print(f"{args.job}: restarted")
 
 
+def cmd_setup(args):
+    from . import setup
+    notes = setup.remove() if args.remove else setup.setup(args.yes, args.link, args.force)
+    print("\n".join(notes))
+
+
+def cmd_doctor(args):
+    from . import setup
+    rows = setup.doctor()
+    mark = {"ok": "ok  ", "warn": "WARN", "fail": "FAIL"}
+    out(args, rows, "\n".join(f"{mark[r['status']]}  {r['check']}: {r['detail']}" + (f"\n        fix: {r['fix']}"
+                                                                                  if r["fix"] else "") for r in rows))
+    if any(r["status"] == "fail" for r in rows):
+        sys.exit(1)
+
+
 def cmd_awake_holder(args):
     awake.run_holder()
 
@@ -682,6 +698,14 @@ def build_parser() -> argparse.ArgumentParser:
              + "; ".join(f"{j.name}: {j.help}" for j in service.jobs().values()), True)
     sp.add_argument("action", choices=["start", "stop", "restart", "status"])
     sp.add_argument("job", nargs="?", choices=list(service.jobs()))
+    sp = cmd(sub, "setup", cmd_setup, "put hq in place: ~/.hq, a starter config.toml, and hq's skills in each enabled "
+             "agent CLI's skills folder. Safe to run again; --remove takes back everything it placed")
+    sp.add_argument("--yes", action="store_true", help="take the defaults instead of asking")
+    sp.add_argument("--link", action="store_true", help="link the skills instead of copying (a checkout you work on)")
+    sp.add_argument("--force", action="store_true", help="replace skill folders hq did not place")
+    sp.add_argument("--remove", action="store_true", help="stop hq's jobs and remove every file hq placed")
+    cmd(sub, "doctor", cmd_doctor, "check hq's health: config, harnesses, skills, jobs, cockpit, intake; each "
+        "failure says what fixes it (exit 1 on a failure)", True)
     parts.add_commands(sub, cmd)
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)

@@ -5,8 +5,9 @@ name = "claude"
 binary = "claude"
 style = "managed"                      # the CLI runs and lists its own background sessions
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
+skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
-       "permission_mode"]
+       "permission_mode", "connectors"]
 
 [commands]
 list     = ["agents", "--json"]
@@ -19,6 +20,7 @@ remove   = ["rm", "{handle}"]          # and its worktree when that is safe (Cla
 attach   = ["attach", "{handle}"]      # what a cockpit window runs
 logs     = ["logs", "{handle}"]        # a background session's screen, for the cockpit's cards
 headless = ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "{tools...}", "--no-session-persistence"]
+connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`hq doctor` checks listeners')
 
 [options]
 worktree        = ["-w", "{worktree}"]
@@ -39,6 +41,9 @@ started_per_second = 1000              # startedAt is in milliseconds
 # task's outcome (working, blocked, done) and can say working while the process sits idle. A busy
 # process is working; otherwise blocked wins; then the live status; else the state.
 state   = ["status=busy", "state=blocked", "status", "state"]
+
+[connectors]
+connected = '^(?P<name>.+?): \S+.* - ✔'   # one line per server; this marks a connected one
 
 [ring]
 # Claude Code has no command that types into a running session, but a background session stopped

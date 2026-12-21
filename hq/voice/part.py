@@ -35,6 +35,20 @@ def cmd_learn(args):
                               else f"reverted to {v['model']}") for v in learn.versions()) or "no rounds yet")
 
 
+def _checks() -> list[dict]:
+    from ..setup import extra_installed, result
+    if not extra_installed("cactus"):
+        return [result("voice", "ok", "not installed (hq[voice] adds it)")]
+    from . import settings
+    model = settings.model_path(settings.load())
+    if model.exists():
+        return [result("voice", "ok", f"model {model}")]
+    return [result("voice", "warn", f"model {model} is missing", "set model in ~/.hq/voice.json, or train one (`hq learn`)")]
+
+
+CHECKS = [_checks]
+
+
 def commands(sub, cmd) -> None:
     sp = cmd(sub, "learn", cmd_learn, "Needle's learning loop: status, run a round (spends one Cactus platform run), "
              "versions, revert to the previous model", True)

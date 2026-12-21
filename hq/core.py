@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 EVENTS_FILE = "events.jsonl"
+INSTALLED_FILE = "installed.json"     # what hq placed outside its home, so it can refresh or remove it
 
 
 class HQError(Exception):
@@ -26,6 +27,24 @@ def home() -> Path:
     path = Path(os.environ.get("HQ_HOME") or Path.home() / ".hq")
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def installed() -> dict[str, str]:
+    """path -> what placed it (`hq setup`, `hq service start listen`), for every file hq put outside ~/.hq."""
+    try:
+        return json.loads((home() / INSTALLED_FILE).read_text())["files"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def record_installed(path: Path | str, by: str | None) -> None:
+    """Write down a file hq placed (`by` says what placed it), or forget it (`by` None)."""
+    files = installed()
+    if by:
+        files[str(path)] = by
+    else:
+        files.pop(str(path), None)
+    (home() / INSTALLED_FILE).write_text(json.dumps({"files": files}, indent=1) + "\n")
 
 
 def log_path() -> Path:

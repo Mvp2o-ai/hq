@@ -7,7 +7,10 @@ pause and wake, keep-awake, and the state the CLI Cockpit shows. See `plans/PLAN
 ## Install
 
     uv tool install "hq[desk] @ git+ssh://git@github.com/Mvp2o-ai/hq.git"     # [voice] adds voice
-    uv tool upgrade hq
+    hq setup          # ~/.hq, a starter config.toml, hq's skills in each agent CLI it finds
+    hq doctor         # everything hq needs, checked; each failure says what fixes it
+
+Upgrade: `uv tool upgrade hq`, then `hq setup`. `hq setup --remove` takes back everything it placed.
 
 The core is standard library only (Python 3.11+); `desk` adds the cockpit's packages, `voice` adds
 Cactus. Settings live in `~/.hq/config.toml` (see `hq/config.py`).
@@ -15,6 +18,7 @@ Cactus. Settings live in `~/.hq/config.toml` (see `hq/config.py`).
 ## Working on hq
 
     uv tool install --editable ".[voice]" --force    # `hq` on PATH runs this checkout
+    hq setup --link                                  # the agent CLIs read the skills from this checkout
     uv venv && uv pip install -e ".[voice]"          # the .venv the tests use
     .venv/bin/python -m unittest discover -s tests   # without the extras, the desk and voice tests skip
 

@@ -32,6 +32,7 @@ IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "HQ_SESSIO
 
 class FakeHarness:
     name = "claude"
+    can = {"list", "launch", "resume", "stop", "remove", "ring"}
 
     def __init__(self):
         self.live: dict[str, str] = {}       # session -> raw state
@@ -489,6 +490,12 @@ class StateAndQuestions(HQTest):
         self.fake.live.pop("cf-s", None)
         self.assertEqual(self.member(oid, "studio")["state"], "stopped")
         self.assertEqual(self.as_json("orch", "show", oid)["health"], "stalled")
+
+    def test_skills_say_human_for_the_person(self):
+        self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("pause", "waiting on the person", "--on", "human")
+            self.assertEqual(self.as_json("orch", "show")["members"][0]["paused"]["on"], "sam")
 
     def test_everyone_paused_is_paused_not_stalled(self):
         oid = self.start_orch()

@@ -50,7 +50,10 @@ def split(address: str) -> tuple[str, str | None]:
 
 
 def validate(address: str) -> str:
-    """Accept project, project/task, @orch, all, or the human."""
+    """Accept project, project/task, @orch, all, or the human (their handle, or `human`, which skills say
+    so they work for anyone)."""
+    if address == "human":
+        return HUMAN
     if address in (BROADCAST, HUMAN):
         return address
     if address.startswith("@"):

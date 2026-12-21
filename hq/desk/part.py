@@ -36,6 +36,23 @@ JOBS = [service.Job("desk", "the CLI Cockpit's server; kept alive, started by `h
                     keep_alive=True, check=_not_started_by_hand)]
 
 
+def _checks() -> list[dict]:
+    from ..setup import extra_installed, result
+    if not extra_installed("aiohttp", "pyte"):
+        return [result("cockpit", "warn", "its packages are not installed", "install hq with the desk extra, hq[desk]")]
+    job = next(r for r in service.status(["desk"]))
+    pid = _running_pid()
+    if not job["on"]:
+        return [result("cockpit", "ok", "installed; not running (`hq desk` starts it)")]
+    if pid and pid == job["pid"]:
+        return [result("cockpit", "ok", f"running (pid {pid}); `hq desk --url` gives the link")]
+    return [result("cockpit", "fail", f"its job is on but nothing answers (desk.json pid {pid}); see {job['log']}",
+                   "hq service restart desk")]
+
+
+CHECKS = [_checks]
+
+
 def cmd_desk(args):
     try:
         from . import server

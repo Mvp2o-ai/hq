@@ -17,16 +17,15 @@ import re
 from pathlib import Path
 
 from . import address as addr
-from . import config, core, doorbell, harness, launch, projects, state
+from . import config, core, doorbell, harness, launch, projects, service, state
 from . import orch as orch_mod
 from .core import HQError
-from .service import Job
 
 SENDER = "hq/intake"
 MODES = ("live", "seed", "dry")       # seed: record as seen, launch nothing; dry: print only
 KINDS = ("ticket", "pr", "thread", "message")
-JOBS = [Job("listen", "intake: `hq listen --once` every intake.every; on across logins until stopped",
-            lambda options: ["listen", "--once"], every="intake.every", at_login=True)]
+JOBS = [service.Job("listen", "intake: `hq listen --once` every intake.every; on across logins until stopped",
+                    lambda options: ["listen", "--once"], every="intake.every", at_login=True)]
 _BOT = re.compile(r"(\[bot\]|^dependabot|^renovate|^github-actions)", re.I)
 
 
@@ -312,6 +311,47 @@ def listeners() -> dict[str, dict]:
         prompt = _SETTING.sub(lambda m: settings.get(m.group(1)) or m.group(0), text)
         out[name] = {"tools": tools, "prompt": prompt.strip(), "missing": missing}
     return out
+
+
+def _checks() -> list[dict]:
+    from .setup import result
+    sources = config.get("intake.sources")
+    on = any(r["on"] for r in service.status(["listen"]))
+    if not on and not sources:
+        return [result("intake", "ok", "off (`hq service start listen` turns it on)")]
+    out = []
+    receiver = os.environ.get("HQ_INTAKE_DEFAULT") or config.get("intake.receiver")
+    if not receiver or not (projects.dev_dir() / receiver).is_dir():
+        out.append(result("intake receiver", "fail", f"{receiver or 'not set'}: no such repo in {projects.dev_dir()}",
+                          f"set intake.receiver in {core.home() / config.FILE}"))
+    found = listeners()
+    names = sources or list(found)
+    adapter = harness.adapter(config.get("intake.harness"))
+    try:
+        connected = adapter.connectors() if "connectors" in adapter.can else None
+    except HQError as exc:
+        connected, out = None, out + [result("intake connectors", "warn", f"could not list them: {exc}")]
+    for name in names:
+        spec = found.get(name)
+        if spec is None:
+            out.append(result(f"listener {name}", "fail", "no such listener", "take it out of intake.sources"))
+            continue
+        if spec["missing"]:
+            out.append(result(f"listener {name}", "fail", "settings missing: " + ", ".join(spec["missing"]),
+                              f"set them under [listeners.{name}] in {core.home() / config.FILE}"))
+            continue
+        servers = sorted({harness.connector_key(t) for t in spec["tools"] if t.startswith("mcp__")})
+        lacking = [s for s in servers if connected is not None and s not in connected]
+        if lacking:
+            out.append(result(f"listener {name}", "fail", f"{adapter.name} has no connected {', '.join(lacking)}",
+                              f"connect it in {adapter.name} (for Claude Code: `claude mcp add`, or /mcp)"))
+        else:
+            out.append(result(f"listener {name}", "ok", "ready" + ("" if connected is not None else
+                                                                 f" (cannot check {adapter.name}'s connectors)")))
+    return out
+
+
+CHECKS = [_checks]
 
 
 def listen_once(names: list[str] | None, mode: str, model: str = "haiku") -> dict[str, str]:

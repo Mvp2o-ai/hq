@@ -195,6 +195,19 @@ class Managed:
         """One headless turn (a listener): only the named tools, nothing saved as a session to resume."""
         return self._run("headless", cwd=cwd, timeout=600, env=env, prompt=prompt, model=model, tools=tools)
 
+    def connectors(self) -> set[str]:
+        """The connected MCP servers its turns can use, as tool-prefix names (`server_name`)."""
+        pattern = re.compile(self.p.get("connectors", {}).get("connected", r"$^"), re.M)
+        return {connector_key(m.group("name")) for m in pattern.finditer(self._run("connectors", timeout=60))}
+
+
+def connector_key(name: str) -> str:
+    """A server's name as tool names carry it: "plugin:slack:slack" and "mcp__plugin_slack_slack__x"
+    both give plugin_slack_slack."""
+    if name.startswith("mcp__"):
+        name = name[5:].split("__")[0]
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
 
 STYLES = {"managed": Managed}
 ADAPTERS: dict[str, Adapter] = {}      # adapters set in code; tests put fakes here
