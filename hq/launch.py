@@ -23,7 +23,8 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
     text = (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
             f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
             f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
-            f"replies with `hq wait` in the background. Act only on this orchestration.")
+            f"replies with `hq wait` in the background. Act only on this orchestration. Follow the "
+            f"join-orchestration skill: review the plan against your repo and push back where it does not fit.")
     if o.queued:
         text += (" " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
                  + " Send your plan to the lead with `hq msg send`.")
@@ -35,10 +36,10 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {addr.NAME} from the "
             f"CLI Cockpit. Goal: {o.description} Members {addr.NAME} chose: {listed}. Plan the work, then brief "
             f"and launch each member with `hq orch add <project> --cwd <path> --role <role> --brief-file "
-            f"<file> --launch` (each gets its own worktree). Use the orchestrate skill's judgment (roles, "
-            f"pushback, peer review, sign-offs, decisions ledger) with hq for the mechanics instead of "
-            f"agent-messages: `hq orch show`, `hq progress`, `hq status`, `hq ask --blocking` for {addr.NAME}, "
-            f"`hq wait` in the background, `hq done` once every member has stood down.")
+            f"<file> --launch` (each gets its own worktree). Lead it with the orchestrate skill (roles, pushback, "
+            f"peer review, sign-offs, decisions ledger, all on hq): `hq orch show`, `hq progress`, `hq status`, "
+            f"`hq ask --blocking` for {addr.NAME}, `hq wait` in the background, `hq done` once every member has "
+            f"stood down.")
 
 
 def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:

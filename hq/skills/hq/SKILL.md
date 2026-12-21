@@ -1,6 +1,6 @@
 ---
 name: hq
-description: Local agent HQ on this machine - orchestration status and progress, questions waiting on the person, answering them, waking paused or stopped agents, messages between agents addressed by project/task, reporting your own progress, pausing, and keeping the machine awake. Use when asked for the state of orchestrations ("check all active orchestrations", "what am I blocking", "what's waiting on me"), to answer an agent's question, to wake an orchestration, to message another agent, or when you are a member of an orchestration (your kickoff names your address).
+description: Local agent HQ on this machine - orchestration status and progress, questions waiting on the person, answering them, waking paused or stopped agents, messages between agents addressed by project/task, reporting your own progress, pausing, and keeping the machine awake. Use when asked for the state of orchestrations ("check all active orchestrations", "what am I blocking", "what's waiting on me"), to answer an agent's question, to wake an orchestration, when the user says "check your messages", "check inbox", "send a message to <project>", "talk to the <project> agent" or "go have a meeting", or when you are a member of an orchestration (your kickoff names your address).
 ---
 
 # hq
@@ -26,6 +26,9 @@ awareness only.
 | "status of all orchestrations" | `hq orchs` (finished ones too: `--all`) |
 | "what am I blocking" | `hq asks --blocking`, then summarize each question for them |
 | they answer one | `hq answer <id> "<their words>"`; it reaches the asker and wakes it |
+| "check your messages" | `hq msg read`, then summarize each for them: who, what they want, the seq. Reply only when they ask, or inside an orchestration |
+| "send a message to <project>" | `hq msg send <address> "<title>" "<body>"` (`--file` for a long one). An orchestration member's address is in `hq orchs`; a bare `<project>` is new work for whichever agent there claims it |
+| "talk to the <project> agent" / "go have a meeting" | send, then `hq wait` in the background; on each batch `hq msg read`, answer with `hq msg reply <seq>`, run `hq wait` again. Inside the meeting, send without asking. Stop when the business is done and say so in a last message; tell them what was agreed and what anyone still owes |
 | "wake up <orchestration>" | `hq wake <orch id>` |
 | one orchestration in detail | `hq orch show <id>` (members, questions, timeline) |
 | "tell me when something needs me" | keep `hq asks --wait` running in the background; it exits 0 with each new question to the person or agent paused on them, or 2 after an hour with nothing. Bring each result to them, then run the `Next:` line it prints so nothing is missed in between |
