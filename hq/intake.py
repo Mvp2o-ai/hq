@@ -101,11 +101,11 @@ def skip_reason(item: dict) -> str | None:
 
 def receiver_for(project: str | None) -> str:
     """The project named, when it is a repo here; else the default. Nothing maps a source's own names."""
-    if project and addr.slug(project, 40) == project and (projects.dev_dir() / project).is_dir():
+    if project and addr.slug(project, 40) == project and projects.where(project):
         return project
     receiver = os.environ.get("HQ_INTAKE_DEFAULT") or config.get("intake.receiver")
     if not receiver:
-        raise HQError(f"no receiver for new work: set intake.receiver (a repo in {projects.dev_dir()}) in "
+        raise HQError(f"no receiver for new work: set intake.receiver (a repo's name) in "
                       f"{core.home() / config.FILE}.")
     return receiver
 
@@ -125,7 +125,7 @@ You may be the wrong project for this; that is fine, you decide who leads.
 
 1. Read the item: `hq intake show {key}` (the raw text and the source's metadata).
 2. Decide the lead project and any other projects it needs. If the metadata names a project, start
-   there; repos are in {projects.dev_dir()}. `hq orchs` shows what is already running.
+   there; {projects.where_text()}. `hq orchs` shows what is already running.
 3. Set it up: `hq orch receive --intake {key} --title "<short title>" --description "<the goal>"
    --lead <project> [--member <project> ...]`. It is created as received (queued for {addr.NAME}) and its lead
    is launched to plan with the members it needs. Nothing is built until {addr.NAME} presses Start.
@@ -136,9 +136,9 @@ Do not change code, make branches, deploy, or reply in {item['source']}.
 
 
 def _launch_receiver(project: str, seq: int, item: dict) -> str:
-    path = projects.dev_dir() / project
-    if not path.is_dir():
-        return f"no folder {path}; new work {seq} waits for any {project} agent to claim it"
+    path = projects.where(project)
+    if not path:
+        return f"no folder found for {project}; new work {seq} waits for any {project} agent to claim it"
     env = {"HQ_HOME": str(core.home())} if os.environ.get("HQ_HOME") else {}
     prompt = (f"hq: new work for {project} arrived from {item['source']}: {item['title']}. "
               f"Run `hq msg claim {seq}`, then `hq msg read {seq}` and follow it.")
@@ -241,9 +241,10 @@ def setup(key: str, title: str, description: str, lead: str, members: list[str])
         o = orch_mod.get(known["orch"])
         if o.active:
             raise HQError(f"{key} already has the orchestration {o.id} ({o.title}).")
-    path = projects.dev_dir() / lead
-    if not path.is_dir():
-        raise HQError(f"no folder {path} for the lead; name a repo in {projects.dev_dir()}.")
+    path = projects.where(lead)
+    if not path:
+        raise HQError(f"no folder found for the lead {lead}: name a repo an agent has worked in, or add its "
+                      f"folder to projects.root in {core.home() / config.FILE}.")
     for p in members:
         addr.validate(p)
     by = addr.whoami().address
@@ -321,8 +322,8 @@ def _checks() -> list[dict]:
         return [result("intake", "ok", "off (`hq service start listen` turns it on)")]
     out = []
     receiver = os.environ.get("HQ_INTAKE_DEFAULT") or config.get("intake.receiver")
-    if not receiver or not (projects.dev_dir() / receiver).is_dir():
-        out.append(result("intake receiver", "fail", f"{receiver or 'not set'}: no such repo in {projects.dev_dir()}",
+    if not receiver or not projects.where(receiver):
+        out.append(result("intake receiver", "fail", f"{receiver or 'not set'}: no folder found for it",
                           f"set intake.receiver in {core.home() / config.FILE}"))
     found = listeners()
     names = sources or list(found)

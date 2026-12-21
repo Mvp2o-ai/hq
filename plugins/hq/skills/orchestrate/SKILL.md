@@ -40,7 +40,7 @@ Both roles stay engaged until integration, review dispositions and production ve
 
 Write each sister's kickoff from the template below to a file, then, one per sister:
 
-- **No agent running there:** `hq orch add <project> --cwd <repo path> --role <role> --brief-file <kickoff file> --launch`. hq starts its session in its own worktree with its address, and the kickoff waits for it as its first message.
+- **No agent running there:** `hq orch add <project> --role <role> --brief-file <kickoff file> --launch`. hq finds the repo by name where agents have worked (`hq where <project>`); give `--cwd <repo path>` when it can't. hq starts its session in its own worktree with its address, and the kickoff waits for it as its first message.
 - **An agent already working there** (`hq sessions` lists them, with each one's first prompt): `hq orch seat <session id>`, then `hq msg send <its address> "Brief" --file <kickoff file>`. hq rings it with its kickoff; one in a Terminal tab moves to the cockpit once the person types /exit there. `--replace <address>` puts it in place of a member (that member's session is stopped).
 
 Then run `hq wait` in the background and set your own `hq status` and `hq progress`.

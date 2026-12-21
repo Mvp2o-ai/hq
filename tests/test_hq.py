@@ -132,6 +132,7 @@ class HQTest(unittest.TestCase):
             self.saved_mac[name] = getattr(mac, name)
             setattr(mac, name, getattr(self.mac, name))
         self.saved_terminal = cli.typed_at_a_terminal
+        projects._SEEN = (float("inf"), [])      # no folders from this machine's own transcripts
 
     def tearDown(self):
         for name, fn in self.saved_mac.items():
@@ -1077,11 +1078,41 @@ class PersonalSettings(HQTest):
         os.environ["HQ_ZSHRC"] = str(Path(self.tmp.name, "no-zshrc"))
         try:
             self.config('[projects]\nroot = "~/code"\n[projects.colors]\nacme = { bg = "#101010", fg = "#fafafa" }\n')
-            self.assertEqual(projects.dev_dir(), Path.home() / "code")
+            self.assertEqual(projects.roots(), [Path.home() / "code"])
             self.assertEqual(projects.colors()["acme"]["bg"], "#101010")
             self.assertEqual(projects.colors()["acme"]["cursor"], "#fafafa")
         finally:
             os.environ.pop("HQ_ZSHRC")
+
+
+class RepoFolders(HQTest):
+    """Sam: my repos are all over the place; hq finds each by name where my agents have worked."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = Path(self.tmp.name, "anywhere", "web")
+        (self.repo / ".git").mkdir(parents=True)
+        transcripts = Path(self.tmp.name, "transcripts", "one")
+        transcripts.mkdir(parents=True)
+        (transcripts / "s1.jsonl").write_text(
+            json.dumps({"type": "start"}) + "\n" +
+            json.dumps({"cwd": str(self.repo / ".claude" / "worktrees" / "fix")}) + "\n")
+        folder = Path(self.tmp.name, "harnesses")
+        folder.mkdir()
+        (folder / "claude.toml").write_text(
+            f'name = "claude"\nbinary = "claude"\ntranscript = {json.dumps(str(transcripts.parent / "*" / "{session}.jsonl"))}\n'
+            'can = []\n[commands]\n')
+        projects._SEEN = (0.0, [])
+
+    def test_a_repo_is_found_where_an_agent_worked_even_from_a_worktree_in_it(self):
+        self.assertEqual(self.hq("where", "web").strip(), str(self.repo))
+        self.assertIn("no folder found for nope", self.hq("where", "nope", code=1))
+
+    def test_a_member_launches_in_its_repo_without_a_folder_given(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "web", "--orch", oid, "--launch", "--no-worktree")
+        self.assertEqual(os.path.realpath(self.fake.launched[0]["cwd"]), os.path.realpath(self.repo))
 
 
 class Seats(HQTest):

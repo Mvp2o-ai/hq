@@ -52,7 +52,7 @@ class Setup(SetupTest):
 
     def test_setup_writes_a_starter_config_and_links_the_skills_to_one_copy(self):
         out = self.hq("setup", "--yes")
-        self.assertIn('handle = "sam"', self.config())
+        self.assertNotIn('\nhandle', self.config(), "setup asks and writes nothing about the person")
         self.assertIn('enabled = ["cli"]', self.config(), "the agent CLIs found on PATH")
         central = Path(self.tmp.name, "skills", "hq")
         self.assertTrue(central.is_dir() and not central.is_symlink(), "~/.hq/skills holds the one copy")
@@ -96,27 +96,14 @@ class Setup(SetupTest):
         self.assertTrue(Path(self.tmp.name, "config.toml").exists(), "~/.hq stays")
 
 
-    def test_setup_asks_where_the_repos_live(self):
-        answers = iter(["sam", "Sam", "~/work"])
+    def test_setup_asks_nothing(self):
         import builtins
-        saved, builtins.input = builtins.input, lambda prompt="": next(answers)
+        saved, builtins.input = builtins.input, lambda prompt="": self.fail(f"setup asked: {prompt}")
         try:
             self.hq("setup")
         finally:
             builtins.input = saved
-        self.assertIn('root = "~/work"', self.config())
-
-    def test_the_repos_guess_is_a_usual_folder_with_a_git_repo_in_it(self):
-        from hq import setup
-        home = Path(self.out.name, "home")
-        (home / "code" / "web" / ".git").mkdir(parents=True)
-        (home / "dev" / "notes").mkdir(parents=True)                  # a folder, but no repo in it
-        saved = os.environ.get("HOME")
-        os.environ["HOME"] = str(home)
-        try:
-            self.assertEqual(setup.guess_repos(), "~/code")
-        finally:
-            os.environ["HOME"] = saved
+        self.assertNotIn("\nroot", self.config())
 
     def test_an_agent_cli_that_is_not_installed_gets_nothing_and_a_note(self):
         Path(self.tmp.name, "harnesses", "ghost.toml").write_text(
@@ -125,17 +112,6 @@ class Setup(SetupTest):
         Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["ghost"]\n')
         self.assertIn("ghost: not installed, so nothing placed for it", self.hq("setup", "--yes"))
         self.assertFalse(self.skills.exists())
-
-    def test_the_defaults_come_from_the_accounts_full_name(self):
-        from hq import setup
-        saved_env, saved_pwd = os.environ.pop("HQ_HUMAN", None), setup.pwd.getpwuid
-        setup.pwd.getpwuid = lambda uid: type("P", (), {"pw_gecos": "Ana María López"})()
-        try:
-            self.assertEqual(setup.guess_person(), ("ana", "Ana"))
-        finally:
-            setup.pwd.getpwuid = saved_pwd
-            if saved_env is not None:
-                os.environ["HQ_HUMAN"] = saved_env
 
     def test_config_only_writes_the_config_and_places_nothing(self):
         out = self.hq("setup", "--yes", "--config-only")

@@ -1,28 +1,114 @@
 """Projects and their colors.
 
-- Where a repo lives: HQ_DEV_DIR, else projects.root in config.toml (default ~/Documents/dev) / <repo>.
+- Where a repo lives: found, not configured. Repos sit anywhere, so a name is looked up in the folders
+  in HQ_DEV_DIR and projects.root (optional: one folder or a list), then where agents have worked: the
+  live sessions' folders and the ones each harness's transcripts record (its profile's `transcript`).
 - Colors: [projects.colors] in config.toml. On a Mac with the project-labels block in ~/.zshrc, each
   repo's Terminal.app profile (background, text, cursor) counts too; config wins for the same repo.
 A repo with no colors gets the neutral look.
 """
 from __future__ import annotations
 
+import glob
+import json
 import os
 import plistlib
 import re
 import subprocess
+import time
 from functools import lru_cache
 from pathlib import Path
 
 from . import address as addr
-from . import config
+from . import config, harness
 
 NEUTRAL = {"bg": "#1b2331", "fg": "#e8edf4", "cursor": "#e8edf4"}
 _CASE = re.compile(r'^\s*([A-Za-z0-9._-]+)\)\s*profile="([^"]+)"\s*;;', re.M)
 
 
-def dev_dir() -> Path:
-    return Path(os.environ.get("HQ_DEV_DIR") or config.get("projects.root")).expanduser()
+def roots() -> list[Path]:
+    """Folders that hold repos, when the person named any: HQ_DEV_DIR, then projects.root."""
+    named = config.get("projects.root") or []
+    named = [named] if isinstance(named, str) else list(named)
+    if os.environ.get("HQ_DEV_DIR"):
+        named.insert(0, os.environ["HQ_DEV_DIR"])
+    return [Path(r).expanduser() for r in named]
+
+
+def _transcript_folders() -> list[tuple[float, str]]:
+    """(when, folder) for every folder a harness's transcripts say a session ran in: each transcript
+    folder's newest file, its first lines carrying `cwd`."""
+    out = []
+    for profile in harness.profiles().values():
+        pattern = profile.get("transcript")
+        if not pattern:
+            continue
+        newest: dict[str, tuple[float, str]] = {}
+        for f in glob.glob(os.path.expanduser(pattern.replace("{session}", "*"))):
+            try:
+                when = os.path.getmtime(f)
+            except OSError:
+                continue
+            parent = os.path.dirname(f)
+            if when > newest.get(parent, (0.0, ""))[0]:
+                newest[parent] = (when, f)
+        for when, f in newest.values():
+            try:
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    for _, line in zip(range(20), fh):
+                        cwd = json.loads(line).get("cwd") if '"cwd"' in line else None
+                        if cwd:
+                            out.append((when, cwd))
+                            break
+            except (OSError, ValueError, AttributeError):
+                continue
+    return out
+
+
+_SEEN: tuple[float, list[str]] = (0.0, [])
+
+
+def seen_folders() -> list[str]:
+    """Folders agents have worked in, most recent first: live sessions, then transcripts. Cached a minute."""
+    global _SEEN
+    if time.time() - _SEEN[0] < 60:
+        return _SEEN[1]
+    found = _transcript_folders()
+    try:
+        found += [(time.time(), s.cwd) for s in harness.all_sessions()[0] if s.cwd]
+    except Exception:              # a harness that fails to list leaves the transcripts to go on
+        pass
+    folders = list(dict.fromkeys(cwd for _, cwd in sorted(found, reverse=True)))
+    _SEEN = (time.time(), folders)
+    return folders
+
+
+def _repo_above(folder: str, repo: str) -> Path | None:
+    """The repo named `repo` that holds this folder: the folder itself or a parent (a worktree inside the
+    repo counts), with a .git in it."""
+    for p in [Path(folder), *Path(folder).parents]:
+        if p.name == repo and (p / ".git").exists():
+            return p
+    return None
+
+
+def where(repo: str) -> Path | None:
+    """The folder of the repo named `repo`: in a named root, else where agents last worked in it."""
+    if not repo:
+        return None
+    for root in roots():
+        if (root / repo).is_dir():
+            return root / repo
+    for folder in seen_folders():
+        found = _repo_above(folder, repo)
+        if found and found.is_dir():
+            return found
+    return None
+
+
+def where_text() -> str:
+    """Where repos are found, for prompts that send an agent to one."""
+    return "`hq where <project>` prints a repo's folder"
 
 
 def zshrc() -> Path:
@@ -94,8 +180,8 @@ def known() -> list[dict]:
     """Projects with colors, with the folder each lives in (for starting new work there)."""
     out = []
     for repo, c in sorted(colors().items()):
-        path = dev_dir() / repo
-        out.append({"repo": repo, **c, "path": str(path) if path.is_dir() else None})
+        path = where(repo)
+        out.append({"repo": repo, **c, "path": str(path) if path else None})
     return out
 
 

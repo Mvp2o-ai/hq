@@ -5,7 +5,7 @@
     name = "Sam"                 # what prompts and the page call them
 
     [projects]
-    root = "~/Documents/dev"     # where repos live
+    root = ["~/code", "~/work"]  # optional: folders that hold repos; hq also finds them where agents worked
     [projects.colors]            # the cockpit's colors per repo; on a Mac, Terminal profiles also count
     web = { bg = "#16324f", fg = "#e8edf4" }
 
@@ -39,7 +39,7 @@ DEFAULTS = {
     "harnesses.enabled": ["claude"],   # whose sessions hq lists (hq/harnesses/*.toml, ~/.hq/harnesses)
     "harnesses.default": "claude",     # what hq launches when nobody names a harness
     "desk.port": 4700,
-    "projects.root": "~/Documents/dev",
+    "projects.root": None,     # folders that hold repos (one or a list); repos are also found where agents worked
     "projects.colors": {},
     "intake.sources": None,
     "intake.every": "15m",

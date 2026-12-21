@@ -1,8 +1,9 @@
 """`hq setup` and `hq doctor`: put hq in place for the agent CLIs on this machine, and check hq's health.
 
 setup, safe to run again:
-1. ~/.hq and, if there is none, a starter config.toml: the person's handle and name, where their repos
-   live, and the agent CLIs found on PATH (from the harness profiles) as harnesses.enabled.
+1. ~/.hq and, if there is none, a starter config.toml: the agent CLIs found on PATH (from the harness
+   profiles) as harnesses.enabled. It asks nothing: the person's handle is their login name and repos
+   are found where agents work, each changeable in the config.
 2. hq's skills (plugins/hq/skills, shipped in the package as hq/skills) in one place, ~/.hq/skills (a
    copy of this hq's, or with --link a link to a checkout you work on), and each agent CLI's skills
    folder linked to it: the harnesses' `skills_dir`, and the folders other installed CLIs read
@@ -23,13 +24,10 @@ fixes it. Parts add their own checks (`CHECKS` in a part module; hq/parts.py).
 from __future__ import annotations
 
 import filecmp
-import getpass
 import importlib.metadata
 import importlib.util
 import json
 import os
-import pwd
-import re
 import shutil
 import subprocess
 import sys
@@ -64,34 +62,19 @@ def missing_harnesses() -> list[str]:
     return [name for name in harness.enabled() if name in harness.profiles() and not on_path(name)]
 
 
-REPO_FOLDERS = ("~/Documents/dev", "~/dev", "~/Developer", "~/code", "~/src", "~/projects", "~/repos", "~/git",
-                "~/workspace", "~/Documents/GitHub")
-
-
-def guess_repos() -> str:
-    """The first usual repos folder that holds a git repo; else the default."""
-    for folder in REPO_FOLDERS:
-        try:
-            if any((c / ".git").exists() for c in Path(folder).expanduser().iterdir() if c.is_dir()):
-                return folder
-        except OSError:
-            continue
-    return config.DEFAULTS["projects.root"]
-
-
-def starter_config(handle: str, name: str, enabled: list[str], repos: str) -> str:
+def starter_config(enabled: list[str]) -> str:
     listed = ", ".join(f'"{h}"' for h in enabled)
     return f"""# hq settings. Every key is optional; see hq/config.py for all of them and their defaults.
-
-[human]
-handle = "{handle}"{' ' * max(1, 16 - len(handle))}# your address on the bus
-name = "{name}"{' ' * max(1, 18 - len(name))}# what prompts and the cockpit call you
 
 [harnesses]
 enabled = [{listed}]{' ' * max(1, 12 - len(listed))}# agent CLIs whose sessions hq lists
 
-[projects]
-root = "{repos}"{' ' * max(1, 18 - len(repos))}# where your repos live: each folder in it is a project
+# [human]
+# handle = "sam"             # how agents address you; default your login name
+# name = "Sam"               # what prompts and the cockpit call you; default the handle, capitalized
+
+# [projects]
+# root = ["~/code"]          # folders that hold repos; hq also finds repos where agents have worked
 
 # [intake]
 # sources = ["linear"]       # listeners that bring in new work (`hq service start listen` turns it on)
@@ -287,33 +270,14 @@ def take_back(names: set[str]) -> list[str]:
     return notes
 
 
-def guess_person() -> tuple[str, str]:
-    """(handle, name) from the account's full name: "Sam Lee" gives ("sam", "Sam"); else the login name."""
-    try:
-        first = (pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].split() or [""])[0]
-    except KeyError:
-        first = ""
-    handle = os.environ.get("HQ_HUMAN") or re.sub(r"[^a-z0-9-]", "", first.lower()) or getpass.getuser().lower()
-    return handle, first or handle.capitalize()
-
-
-def ask(question: str, default: str) -> str:
-    return input(f"{question} [{default}]: ").strip() or default
-
-
 def setup(yes: bool = False, link: bool = False, force: bool = False, config_only: bool = False) -> list[str]:
     notes = []
     path = core.home() / config.FILE
     if not path.exists():
         found = found_harnesses()
-        (handle, name), repos = guess_person(), guess_repos()
-        if not yes:
-            handle = ask("Your handle on the bus", handle)
-            name = ask("What agents call you", name)
-            repos = ask("Where your repos live", repos)
         if not found:
             notes.append(f"no agent CLI found on PATH (hq knows: {', '.join(harness.profiles())})")
-        path.write_text(starter_config(handle, name, found or [harness.default()], repos))
+        path.write_text(starter_config(found or [harness.default()]))
         notes.append(f"wrote {path}")
     else:
         notes.append(f"{path} is there; left as it is")

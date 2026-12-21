@@ -154,7 +154,10 @@ def cmd_orch_start(args):
 
 def cmd_orch_add(args):
     if args.launch and not args.cwd:
-        raise HQError("--launch needs --cwd: the folder the agent starts in.")
+        found = projects.where(args.project)
+        if not found:
+            raise HQError(f"--launch needs --cwd: no folder found for {args.project} (no agent has worked in it).")
+        args.cwd = str(found)
     if args.session and args.launch:
         raise HQError("--session seats a session that exists; --launch starts a new one. Pick one.")
     if args.session:                       # the same as `hq orch seat`, checks included
@@ -203,9 +206,9 @@ def cmd_orch_adopt(args):
         live = by_id.get(m["session"]) or next((s for s in sessions if s.handle == m["session"]), None)
         if live:
             m["session"], m["cwd"], m["harness"] = live.session, live.cwd, live.harness
-        elif (projects.dev_dir() / m["project"]).is_dir():
+        elif projects.where(m["project"]):
             # A stopped session resumes from its project's folder, where its harness keeps it.
-            m["cwd"] = str(projects.dev_dir() / m["project"])
+            m["cwd"] = str(projects.where(m["project"]))
     o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
     out(args, {"id": o.id, "members": list(o.members)},
         f"adopted {o.id}: {o.title}\n" + "\n".join(f"  {m.address} ({m.role}) session {m.session}"
@@ -331,6 +334,14 @@ def cmd_orchs(args):
 
 def cmd_state(args):
     print(json.dumps(state.state(include_finished=True), indent=1, ensure_ascii=False))
+
+
+def cmd_where(args):
+    found = projects.where(args.project)
+    if not found:
+        raise HQError(f"no folder found for {args.project}: no agent has worked in it and no projects.root "
+                      f"holds it. Pass the folder yourself (--cwd).")
+    print(found)
 
 
 def cmd_sessions(args):
@@ -703,6 +714,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all", action="store_true", help="include finished ones")
     cmd(sub, "state", cmd_state, "the full state as JSON (what the cockpit reads)")
     cmd(sub, "sessions", cmd_sessions, "every live agent session on this Mac", True)
+    sp = cmd(sub, "where", cmd_where, "the folder of a repo, by name: where agents last worked in it (or in "
+             "projects.root)")
+    sp.add_argument("project", help="the repo's name")
     sp = cmd(sub, "bring", cmd_bring, "move a session open in a Terminal tab into the cockpit: the person types "
              "/exit there and it continues in the background")
     sp.add_argument("session", help="its id, handle or id prefix")

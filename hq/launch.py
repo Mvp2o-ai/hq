@@ -48,7 +48,7 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
             + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
             f" Add the members you need with `hq orch add <project> --cwd <path> --role <role> --brief-file "
-            f"<file> --launch` (repos are in {projects.dev_dir()}); "
+            f"<file> --launch` ({projects.where_text()}; --cwd is optional for a repo it finds); "
             f"they plan their parts too. Post the whole plan to the orchestration with "
             f"`hq msg send @{o.id} \"Plan\" --file <file>` before you pause.")
 

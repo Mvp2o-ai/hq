@@ -10,7 +10,7 @@ Everything runs on your Mac: the bus is a log in `~/.hq`, nothing is sent anywhe
 ## Install
 
 The easy way: ask your agent to "set up hq from github.com/Mvp2o-ai/hq". It follows
-[AGENT_README.md](AGENT_README.md) and asks you only what it can't know.
+[AGENT_README.md](AGENT_README.md) and asks you nothing.
 
 As a plugin, in the agent CLI you use. Each brings hq's skills and its MCP server, and installs the
 `hq` CLI itself the first time the MCP server starts (give it a minute, or restart the session once):
@@ -45,7 +45,7 @@ pause while macOS asks whether Python may read the folder your repos are in: cli
 
 If a person asked you to set up hq, follow [AGENT_README.md](AGENT_README.md)
 (raw: `https://raw.githubusercontent.com/Mvp2o-ai/hq/main/AGENT_README.md`). You do every step:
-plugins, the CLI, their config, voice, `hq doctor` and the cockpit, and you report skills of theirs
+plugins, the CLI, voice, `hq doctor` and the cockpit, and you report skills of theirs
 that overlap hq's without touching them.
 
 ### Update or remove
