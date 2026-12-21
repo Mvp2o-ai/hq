@@ -122,6 +122,8 @@ class Desk:
             o["lead_project"] = addr.split(o["lead"])[0]
         for s in data["sessions"]:
             s["project"] = projects.of_folder(s["cwd"])
+            if s["kind"] != "background":
+                s["host"] = terminal.host_name(s["handle"])
         data["colors"] = {}
         for s in data["sessions"]:     # sessions first: the palette's first, most distinct colors go to repos in use
             if s["project"] and s["project"] not in data["colors"]:
@@ -224,9 +226,9 @@ class Desk:
             sessions, _ = harness.all_sessions()
             live = next((s for s in sessions if s.session == a["session"]), None)
             if live is None or live.kind == "background":
-                raise HQError("that session is not open in a Terminal tab.")
-            terminal.show(live.handle)                              # an interactive session's handle is its pid
-            return {"shown": a["session"]}
+                raise HQError("that session runs in the background: open it here.")
+            note = terminal.show(live.handle)                       # an interactive session's handle is its pid
+            return {"shown": a["session"], "notes": [note]}
         if name == "session.bring.cancel":
             seat.unbring(a["session"], by=addr.HUMAN)
             return {}
@@ -256,7 +258,8 @@ def _live_json(live: harness.Session | None) -> dict | None:
     if live is None:
         return None
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name,
-            "prompt": harness.first_prompt(live), "attachable": live.kind == "background"}
+            "prompt": harness.first_prompt(live), "attachable": live.kind == "background",
+            "host": None if live.kind == "background" else terminal.host_name(live.handle)}
 
 
 def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:

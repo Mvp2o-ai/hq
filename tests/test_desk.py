@@ -249,6 +249,22 @@ class DeskTest(HQTest):
     def test_show_in_terminal_only_for_a_session_in_a_tab(self):
         from hq import terminal
         self.assertEqual(terminal.tty_path("ttys012\n"), "/dev/ttys012")
+
+    def test_a_session_is_named_by_the_app_it_is_open_in(self):
+        from hq import terminal
+        tree = {"10": "20 /opt/bin/claude", "20": "30 -zsh",
+                "30": "1 /Applications/Cursor.app/Contents/Frameworks/Cursor Helper.app/Contents/MacOS/Cursor Helper",
+                "11": "1 /usr/local/bin/claude"}
+        saved = terminal.subprocess.run
+        terminal.subprocess.run = lambda argv, **kw: type("R", (), {"stdout": tree.get(argv[-1], "")})()
+        terminal.host.cache_clear()
+        try:
+            self.assertEqual(terminal.host(10), ("Cursor", "/Applications/Cursor.app"))
+            self.assertIn("in Cursor: type /exit in it, or close that chat", terminal.where(10))
+            self.assertEqual(terminal.host_name(11), "a terminal", "tmux or ssh: no app")
+        finally:
+            terminal.subprocess.run = saved
+            terminal.host.cache_clear()
         self.assertIsNone(terminal.tty_path("??"))
         self.assertIsNone(terminal.tty_path(""))
         self.fake.live["bg-s"] = "idle"
@@ -256,7 +272,7 @@ class DeskTest(HQTest):
         for sid in ("bg-s", "gone"):
             status, body = self.act("session.show", {"session": sid})
             self.assertEqual((status, body["ok"]), (200, False), sid)
-            self.assertIn("not open in a Terminal tab", body["error"])
+            self.assertIn("runs in the background", body["error"])
 
     def test_a_terminal_for_a_session_that_is_not_running_says_so(self):
         self.keyed()

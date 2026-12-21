@@ -175,9 +175,9 @@ function tile(s){
   const bringing=D().bringing.includes(s.session),bg=s.kind==="background";
   const one=A({session:s.session}),many=A({sessions:[s.session]});
   const action=bg?`<button data-cmd="session.open" data-args="${one}">Open</button><button data-cmd="session.stop" data-args="${many}" title="Stops it; Resume under Closed brings it back">Stop</button><button data-cmd="session.track" data-args="${one}" title="Make it a one-agent orchestration: mail, waking, a gauge, done">Track it</button>`
-    :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for /exit in Terminal · stop waiting</button>`
+    :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for it to end in ${esc(hostOf(s))} · stop waiting</button>`
     :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`
-     +`<button data-cmd="session.show" data-args="${A({session:s.session})}">Show in Terminal</button>`;
+     +`<button data-cmd="session.show" data-args="${A({session:s.session})}">Show in ${esc(hostOf(s))}</button>`;
   // Claude's own name drifts (cuttingfloor-23 became cuttingfloor-e4): the first prompt and the id's start don't.
   return `<div class="tile" style="${pc(s.project)}" draggable="true" data-session="${esc(s.session)}" title="Drag onto an orchestration to add it, or onto one of its agents to replace that agent"><span class="nm">${esc(s.name||s.session.slice(0,8))} <span class="sid">${esc(s.session.slice(0,8))}</span></span>${s.prompt?`<span class="prompt" title="${esc(s.prompt)}">${esc(s.prompt)}</span>`:""}<span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span><span class="acts">${action}</span></div>`;
 }
@@ -190,15 +190,18 @@ function windowOf(m){
   if(live&&live.attachable)return{wid:"claude:"+m.session};
   if(live){
     const waiting=D().bringing.includes(m.session);
-    return{title:"Open in a Terminal tab",text:waiting?"Waiting for it to exit there. Type /exit in that tab and it continues here.":"Its session is open in Terminal, where only that tab can type to it. Bring it here: type /exit in that tab and it continues in this window.",
-      cmd:waiting?["session.bring.cancel","Stop waiting"]:["session.bring","Bring here"],args:{session:m.session,cwd:m.cwd,harness:m.harness},show:m.session};
+    const h=hostOf(live);
+    return{title:"Open in "+h,text:waiting?`Waiting for it to end there: ${endIn(h)}, and it continues here.`:`Its session is open in ${h}, where only that window can type to it. Bring it here: ${endIn(h)}, and it continues in this window.`,
+      cmd:waiting?["session.bring.cancel","Stop waiting"]:["session.bring","Bring here"],args:{session:m.session,cwd:m.cwd,harness:m.harness},show:m.session,host:h};
   }
   if(m.state==="unknown")return{title:"Sessions could not be listed",text:(D().errors||[]).join("; ")};
   if(!m.session)return{title:"Not launched yet",text:"The lead launches it with `hq orch add … --launch`."};
   const why=m.paused?"Paused: "+m.paused.reason:m.done?"Stood down: "+m.done.summary:"Its session is not running.";
   return{title:STATE_LABEL[m.state]||m.state,text:why,cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
 }
-const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}${w.show?` <button class="btn" data-cmd="session.show" data-args="${A({session:w.show})}">Show in Terminal</button>`:""}</div>`;
+const hostOf=x=>(x&&x.host)||"Terminal";
+const endIn=h=>h==="a terminal"?"type /exit in its terminal":["Terminal","iTerm2","Warp","Ghostty","kitty","Alacritty","WezTerm","a terminal"].includes(h)?`type /exit in its ${h} tab`:`type /exit in it in ${h}, or close that chat`;
+const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}${w.show?` <button class="btn" data-cmd="session.show" data-args="${A({session:w.show})}">Show in ${esc(w.host||"Terminal")}</button>`:""}</div>`;
 const winbar=(name,sub,state,closeCmd,single)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
   ${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
 
@@ -281,8 +284,8 @@ function singleView(){
   }else{
     const s=D().sessions.find(x=>x.session===S.session);
     if(!s)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
-    name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":"Terminal"}`;state=s.state;theme=colorOf(s.project);
-    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in a Terminal tab",text:"Type /exit in that tab and Bring it here.",cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session};
+    name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":hostOf(s)}`;state=s.state;theme=colorOf(s.project);
+    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in "+hostOf(s),text:`Bring it here: ${endIn(hostOf(s))}, and it continues here.`,cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session,host:hostOf(s)};
   }
   return{wid:w.wid,theme,big:S.max,
    skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn home" data-cmd="dashboard.show">← Cockpit</button></div>
@@ -359,7 +362,7 @@ const COMMANDS={
  "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:[ORCH],async run(a){await act("orch.wake",a)}},
  "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
  "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
- "session.bring":{title:"Bring a Terminal session here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast("Type /exit in that Terminal tab. It continues here once it has exited.")}},
+ "session.bring":{title:"Bring a session open elsewhere (Terminal, an editor, the Claude app) here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}},
  "orch.done":{title:"Mark an orchestration done (moves it to Finished; stops nothing)",args:[ORCH,arg("summary","string","A note for Finished",{optional:true})],async run(a){const r=await act("orch.done",a);if(r)toast("Marked done. Reopen is on its row under Finished.")}},
  "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
  "orch.go":{title:"Start a received orchestration (its agents do the work they planned)",args:[ORCH],async run(a){const r=await act("orch.go",a);if(r)toast("Started. "+(r.notes||[]).join("; "))}},
@@ -370,7 +373,7 @@ const COMMANDS={
  "session.track":{title:"Track a loose session as a one-agent orchestration",args:[SESSION],async run(a){const r=await act("session.track",a);if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}},
  "closed.toggle":{title:"Show or hide closed sessions",run(){S.closed=!S.closed}},
  "finished.toggle":{title:"Show or hide finished orchestrations",voice:false,run(){S.finished=!S.finished}},
- "session.show":{title:"Show a session's Terminal tab (brings Terminal to the front)",args:[SESSION],async run(a){await act("session.show",a)}},
+ "session.show":{title:"Show a session where it is open (its Terminal or iTerm2 tab, or the app it is in)",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
  "member.seat":{title:"Put a session into an orchestration, or in place of one of its agents (that agent's session is stopped)",voice:false,
    args:[ORCH,SESSION,arg("replace","string","The agent it takes over from, by address",{choices:"member",optional:true})],
@@ -408,7 +411,7 @@ function entries(){
   if(S.view==="orch"){const o=byId(S.orch);if(o){o.members.forEach(m=>e.push(["Focus "+label(o,m),"window.focus",{orch:o.id,member:m.address}]));e.push(["Wake "+o.title,"orch.wake",{orch:o.id}])}}
   if(S.view!=="wall")e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}]);
   looseSessions().filter(s=>s.kind==="background").forEach(s=>{const n=s.name||s.session.slice(0,8);e.push(["Open session "+n,"session.open",{session:s.session}],["Stop session "+n,"session.stop",{sessions:[s.session]}],["Track session "+n,"session.track",{session:s.session}])});
-  looseSessions().filter(s=>s.kind!=="background").forEach(s=>e.push(["Show in Terminal: "+(s.name||s.session.slice(0,8)),"session.show",{session:s.session}]));
+  looseSessions().filter(s=>s.kind!=="background").forEach(s=>e.push([`Show in ${hostOf(s)}: `+(s.name||s.session.slice(0,8)),"session.show",{session:s.session}]));
   (D().closed||[]).forEach(c=>e.push(["Resume closed session "+(c.name||c.session.slice(0,8)),"session.reopen",{session:c.session}]));
   D().orchestrations.forEach(o=>e.push(["Mark "+o.title+" done","orch.done",{orch:o.id}]));
   D().finished.forEach(o=>e.push(["Reopen "+o.title,"orch.reopen",{orch:o.id}]));

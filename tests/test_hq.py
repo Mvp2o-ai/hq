@@ -1259,7 +1259,7 @@ class Seats(HQTest):
         self.fake.live["tab-s"] = "busy"
         self.fake.kinds["tab-s"] = "interactive"
         out = self.seat("tab-s", "--project", "studio")
-        self.assertIn("type /exit in tab-s's Terminal tab", out)
+        self.assertIn("end tab-s where it is open (type /exit in its terminal)", out)
         self.assertEqual(list(seat.pending()), ["tab-s"])
         self.assertEqual(seat.finish_brings(self.fake.sessions()), [], "still open in its tab")
         self.fake.live.pop("tab-s")                      # the person typed /exit

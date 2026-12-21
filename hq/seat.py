@@ -149,7 +149,8 @@ def _vacate(old: str, project: str, sessions: list[harness.Session]) -> str:
     if live is None or not running(live):
         return f"the replaced session {old[:8]} was not running"
     if live.kind != "background":
-        return (f"the replaced session {old[:8]} is open in a Terminal tab: type /exit there "
+        from . import terminal
+        return (f"the replaced session {old[:8]} is still open ({terminal.where(live.handle)}) "
                 "(it no longer holds the address)")
     try:
         harness.adapter(live.harness).stop(live)
@@ -171,8 +172,9 @@ def bring(session: str, prompt: str | None = None, by: str | None = None,
         return f"{live.session[:8]} already runs in the background: open it in the cockpit."
     core.append({"kind": "session.bring", "from": by or addr.whoami().address, "session": live.session,
                  "harness": live.harness, "cwd": live.cwd, "prompt": prompt})
-    return (f"type /exit in {live.name or live.session[:8]}'s Terminal tab; the cockpit continues it in the "
-            "background (it shows \"Waiting for /exit\" until then)")
+    from . import terminal
+    return (f"end {live.name or live.session[:8]} where it is open ({terminal.where(live.handle)}); the cockpit "
+            "continues it in the background (it shows \"Waiting for /exit\" until then)")
 
 
 def unbring(session: str, by: str | None = None) -> None:
