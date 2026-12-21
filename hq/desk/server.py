@@ -122,12 +122,14 @@ class Desk:
             o["lead_project"] = addr.split(o["lead"])[0]
         for s in data["sessions"]:
             s["project"] = projects.of_folder(s["cwd"])
-        data["projects"] = projects.known()
-        data["colors"] = {p["repo"]: {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]} for p in data["projects"]}
-        for s in data["sessions"]:                  # a session in a folder no list has still gets its own color
+        data["colors"] = {}
+        for s in data["sessions"]:     # sessions first: the palette's first, most distinct colors go to repos in use
             if s["project"] and s["project"] not in data["colors"]:
-                c = projects.auto_color(s["project"])
+                c = projects.color(s["project"])
                 data["colors"][s["project"]] = {"bg": c["bg"], "fg": c["fg"], "cursor": c["cursor"]}
+        data["projects"] = projects.known()
+        for p in data["projects"]:
+            data["colors"].setdefault(p["repo"], {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]})
         data["shells"] = [{**w, "project": projects.of_folder(w["cwd"])} for w in self.terms.shells()]
         data["bringing"] = list(seat.pending(snap.events))
         data["notes"] = self.notes[-5:]

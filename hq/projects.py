@@ -5,14 +5,13 @@
   live sessions' folders, the ones each harness's transcripts record (its profile's `transcript`), and
   the history other agent CLIs keep (HISTORY: Codex's sessions, Cursor's projects and editor windows).
 - Colors: [projects.colors] in config.toml. On a Mac with the project-labels block in ~/.zshrc, each
-  repo's Terminal.app profile (background, text, cursor) counts too; config wins for the same repo.
-  Any other repo gets its own dark color from its name, the same every time.
+  repo's Terminal.app profile (background, text, cursor) counts too. Any repo with none takes the next
+  unused color of PALETTE, kept in ~/.hq/colors.json so it never changes; `hq color` sets one (an agent
+  can, for the person). Config wins, then `hq color`, then the Terminal profile, then the palette.
 """
 from __future__ import annotations
 
-import colorsys
 import glob
-import hashlib
 import json
 import os
 import plistlib
@@ -24,7 +23,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 from . import address as addr
-from . import config, harness
+from . import config, core, harness
+from .core import HQError
 
 NEUTRAL = {"bg": "#1b2331", "fg": "#e8edf4", "cursor": "#e8edf4"}
 _CASE = re.compile(r'^\s*([A-Za-z0-9._-]+)\)\s*profile="([^"]+)"\s*;;', re.M)
@@ -264,28 +264,106 @@ def _profiles(_mtime: float) -> dict[str, dict]:
 
 
 def colors() -> dict[str, dict]:
-    """repo -> {bg, fg, cursor, profile}. Recolor a profile in Terminal and this follows."""
+    """repo -> {bg, fg, cursor, profile} for every repo with colors chosen for it: config, `hq color`,
+    then its Terminal profile (recolor a profile in Terminal and this follows)."""
     out = {}
     terminal = profile_map()
     if terminal:
         profiles = _profiles(_terminal_prefs_mtime())
         out = {repo: {**profiles.get(profile, NEUTRAL), "profile": profile} for repo, profile in terminal.items()}
+    for repo, c in _store().get("set", {}).items():
+        out[repo] = {**c, "cursor": c["fg"], "profile": None}
     for repo, c in (config.get("projects.colors") or {}).items():
         out[repo] = {**NEUTRAL, "cursor": c.get("fg", NEUTRAL["fg"]), **c, "profile": None}
     return out
 
 
-def auto_color(repo: str) -> dict:
-    """A dark background of the repo's own hue (from its name, so it never changes) and light text."""
-    hue = int(hashlib.sha1(repo.encode()).hexdigest()[:8], 16) % 360 / 360
-    r, g, b = colorsys.hls_to_rgb(hue, 0.24, 0.5)
-    return {"bg": "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255)),
-            "fg": "#eef2f7", "cursor": "#eef2f7", "profile": None}
+# 20 dark, saturated backgrounds under near-white text (each at least 7:1), in an order where neighbors
+# differ most, so the first repos, the ones most often on screen together, are the easiest to tell apart.
+FG = "#f5f7fa"
+PALETTE = ["#a01212", "#0a5959", "#6e16c7", "#6f480c", "#124ca4", "#901084", "#0a5d13", "#8b340f",
+           "#0d5675", "#981162", "#47560a", "#471fe6", "#0a5b43", "#9e123c", "#59510a", "#8512a2",
+           "#325a0a", "#1b2fe6", "#0a5c2b", "#3a4250"]
+
+
+def _store_path() -> Path:
+    return core.home() / "colors.json"
+
+
+def _store() -> dict:
+    try:
+        return json.loads(_store_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(store: dict) -> None:
+    path = _store_path()
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(store, indent=1, sort_keys=True))
+    os.replace(tmp, path)
+
+
+def palette_color(repo: str, give: bool = True) -> dict | None:
+    """The repo's palette color: the one it was given, else (give) the next one no repo has, round again
+    after all 20, kept so it never changes. Repos are given one when an agent works in them, so the
+    palette goes to repos in use, not to every folder found."""
+    store = _store()
+    given = store.setdefault("given", {})
+    if repo not in given:
+        if not give:
+            return None
+        used = list(given.values())
+        free = [i for i in range(len(PALETTE)) if i not in used]
+        given[repo] = free[0] if free else len(given) % len(PALETTE)
+        _save(store)
+    return {"bg": PALETTE[given[repo] % len(PALETTE)], "fg": FG, "cursor": FG, "profile": None}
 
 
 def color(repo: str) -> dict:
-    """The repo's colors: set (config, Terminal profile) or its own automatic one."""
-    return colors().get(repo) or auto_color(repo)
+    """The repo's colors: chosen (config, `hq color`, Terminal profile) or its palette color."""
+    return colors().get(repo) or palette_color(repo)
+
+
+def _luminance(hex_color: str) -> float:
+    def channel(c: float) -> float:
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG contrast ratio of two #rrggbb colors (1 to 21)."""
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def set_color(repo: str, bg: str | None, fg: str | None = None) -> dict:
+    """`hq color`: choose a repo's colors (text defaults to whichever of near-white or near-black reads
+    better), or with no bg go back to its palette color. Refuses a pair too close to read (under 4.5:1)."""
+    store = _store()
+    chosen = store.setdefault("set", {})
+    if bg is None:
+        chosen.pop(repo, None)
+        _save(store)
+        return color(repo)
+    def norm(c: str) -> str:
+        m = _HEX.match(c.strip())
+        if not m:
+            raise HQError(f"{c!r} is not a color: give it as #rrggbb.")
+        return "#" + m.group(1).lower()
+    bg = norm(bg)
+    fg = norm(fg) if fg else max((FG, "#111418"), key=lambda f: contrast(bg, f))
+    ratio = contrast(bg, fg)
+    if ratio < 4.5:
+        raise HQError(f"{fg} on {bg} is {ratio:.1f}:1; text needs at least 4.5:1 to read. Pick a darker or "
+                      f"lighter background, or another text color.")
+    chosen[repo] = {"bg": bg, "fg": fg}
+    _save(store)
+    return color(repo)
 
 
 def _repo_root(folder: str) -> Path | None:
@@ -330,7 +408,8 @@ def known() -> list[dict]:
     out = []
     for repo in sorted(set(found) | set(set_colors)):
         path = found.get(repo) or where(repo)
-        out.append({"repo": repo, **(set_colors.get(repo) or auto_color(repo)),
+        out.append({"repo": repo, **(set_colors.get(repo) or palette_color(repo, give=False)
+                                     or {**NEUTRAL, "profile": None}),
                     "path": str(path) if path else None})
     return out
 

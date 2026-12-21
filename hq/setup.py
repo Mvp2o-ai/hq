@@ -348,6 +348,40 @@ def update(ref: str | None = None) -> None:
     run = subprocess.run(["sh", "-c", f'curl -LsSf "{INSTALL}" | sh -s -- "$@"', "install.sh", *flags])
     if run.returncode:
         raise HQError(f"the installer exited {run.returncode}")
+    for line in update_plugins() + restart_desk():
+        print(line)
+
+
+# The hq plugin in each agent CLI that has one, brought up to the release: (CLI, command). Codex refreshes
+# its marketplaces on start by itself.
+PLUGIN_UPDATES = {
+    "claude": ["claude", "plugin", "update", "hq@hq"],
+    "cursor": ["cursor-agent", "plugin", "marketplace", "update", "https://github.com/Mvp2o-ai/hq"],
+}
+
+
+def update_plugins() -> list[str]:
+    notes = []
+    for name, argv in PLUGIN_UPDATES.items():
+        if not shutil.which(argv[0]) or (name == "claude" and name not in plugin_harnesses()):
+            continue
+        try:
+            ok = subprocess.run(argv, capture_output=True, text=True, timeout=90).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        notes.append(f"{name}: hq plugin updated; new sessions get it" if ok else
+                     f"{name}: could not update the hq plugin; run `{' '.join(argv)}`")
+    return notes
+
+
+def restart_desk() -> list[str]:
+    """A running cockpit restarts on the new hq (the installed one, not this process's old code)."""
+    if not any(r["on"] for r in service.status(["desk"])):
+        return []
+    hq = shutil.which("hq") or str(Path.home() / ".local" / "bin" / "hq")
+    run = subprocess.run([hq, "service", "restart", "desk"], capture_output=True, text=True)
+    return ["cockpit restarted on the new version" if run.returncode == 0 else
+            f"cockpit: restart it with `hq service restart desk` ({(run.stderr or run.stdout).strip()[:200]})"]
 
 
 # ----- doctor ---------------------------------------------------------------------------------------

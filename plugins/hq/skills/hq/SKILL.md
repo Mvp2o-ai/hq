@@ -34,6 +34,8 @@ reply to you is new work for that project.
 | one orchestration in detail | `hq orch show <id>` (members, questions, timeline) |
 | "tell me when something needs me" | keep `hq asks --wait` running in the background; it exits 0 with each new question to the person or agent paused on them, or 2 after an hour with nothing. Bring each result to them, then run the `Next:` line it prints so nothing is missed in between |
 | "open the cockpit" | `hq desk` (a background job; `hq service stop desk` stops it) |
+| "make <project> orange" / "change the colors" | `hq color <project> '#rrggbb'` (text picks itself; `--fg` to choose it); `--auto` goes back to its palette color; `hq color <project>` shows it. Pick a real color for what they said; it refuses one too hard to read |
+| "update hq" | `hq update`: the latest release, its plugins, and the cockpit restarted |
 | "is intake running" | `hq service status`; on or off: `hq service start listen` / `hq service stop listen` |
 | "add this session (or me) to <orchestration>" | `hq orch seat <session id> --orch <id>` (your own id: `hq whoami`). To take over an agent's place: `--replace <its address>`; its session is stopped. A session in a Terminal tab moves to the cockpit once the person types /exit there; say so |
 | "move this to the cockpit" / "bring it here" | `hq bring <session id>`, then tell the person to type /exit in that Terminal tab; the cockpit continues it in the background |

@@ -336,6 +336,17 @@ def cmd_state(args):
     print(json.dumps(state.state(include_finished=True), indent=1, ensure_ascii=False))
 
 
+def cmd_color(args):
+    if args.auto and args.bg:
+        raise HQError("--auto goes back to the palette color; give a color or --auto, not both.")
+    if args.bg or args.auto:
+        c = projects.set_color(args.project, None if args.auto else args.bg, args.fg)
+    else:
+        c = projects.color(args.project)
+    out(args, {"repo": args.project, "bg": c["bg"], "fg": c["fg"]},
+        f"{args.project}: {c['bg']} with {c['fg']} text ({projects.contrast(c['bg'], c['fg']):.1f}:1)")
+
+
 def cmd_where(args):
     found = projects.where(args.project)
     if not found:
@@ -714,6 +725,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all", action="store_true", help="include finished ones")
     cmd(sub, "state", cmd_state, "the full state as JSON (what the cockpit reads)")
     cmd(sub, "sessions", cmd_sessions, "every live agent session on this Mac", True)
+    sp = cmd(sub, "color", cmd_color, "a repo's colors in the cockpit: show them, set them (`hq color web "
+             "'#16324f'`; text picks itself unless --fg), or --auto for its palette color again", True)
+    sp.add_argument("project", help="the repo's name")
+    sp.add_argument("bg", nargs="?", help="background as #rrggbb")
+    sp.add_argument("--fg", help="text color as #rrggbb (default: near-white or near-black, whichever reads)")
+    sp.add_argument("--auto", action="store_true", help="drop the color set here; back to its palette color")
     sp = cmd(sub, "where", cmd_where, "the folder of a repo, by name: where agents last worked in it (or in "
              "projects.root)")
     sp.add_argument("project", help="the repo's name")

@@ -49,12 +49,11 @@ plugins, the CLI, voice, `hq doctor` and the cockpit.
 
 ### Update or remove
 
-    hq update            # the latest release, with the extras you have, then setup again
+    hq update            # the latest release and its plugins, setup again, the cockpit restarted
     hq setup --remove    # stops hq's jobs and takes back every file and registration it placed
     uv tool uninstall hq
 
-Plugins update from their CLI (`claude plugin update hq@hq`; Codex refreshes on start;
-`cursor-agent plugin marketplace update hq`).
+Or ask your agent to "update hq". Agent sessions started after the update get the new plugin.
 
 ## CLI and MCP
 
@@ -65,11 +64,13 @@ hour. `hq setup` registers the server where there's no plugin; `hq doctor` check
 
 ## Project colors
 
-Every repo gets its own dark color in the cockpit, picked from its name and the same every time. To
-choose one, set it in `~/.hq/config.toml`:
+Each repo you work in takes the next of 20 high-contrast colors and keeps it. Ask your agent to change
+one ("make web orange"), or set it yourself:
 
-    [projects.colors]
-    web = { bg = "#16324f", fg = "#e8edf4" }
+    hq color web '#c2410c'   # text picks itself; --fg to choose it; --auto goes back to the palette
+
+`[projects.colors]` in `~/.hq/config.toml` wins over both, and on a Mac each repo's Terminal profile
+from `project-labels` counts too.
 
 ## Voice
 

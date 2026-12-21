@@ -1155,24 +1155,57 @@ class RepoFolders(HQTest):
         projects.HISTORY = [(projects._cursor_windows, str(windows.parent))]
         self.assertEqual(projects.where("app"), app)
 
-    def test_every_found_repo_is_listed_with_its_own_lasting_color(self):
-        os.environ["HQ_ZSHRC"] = str(Path(self.tmp.name, "no-zshrc"))
-        try:
-            known = {p["repo"]: p for p in projects.known()}
-            self.assertEqual(known["web"]["path"], str(self.repo))
-            self.assertNotEqual(known["web"]["bg"], projects.NEUTRAL["bg"])
-            self.assertEqual(projects.auto_color("web"), projects.auto_color("web"))
-            self.assertNotEqual(projects.auto_color("web")["bg"], projects.auto_color("api")["bg"])
-            Path(self.tmp.name, "config.toml").write_text('[projects.colors]\nweb = { bg = "#101010", fg = "#fafafa" }\n')
-            self.assertEqual({p["repo"]: p for p in projects.known()}["web"]["bg"], "#101010", "a set color wins")
-        finally:
-            os.environ.pop("HQ_ZSHRC")
+    def test_every_found_repo_is_listed(self):
+        self.assertEqual({p["repo"]: p for p in projects.known()}["web"]["path"], str(self.repo))
 
     def test_a_member_launches_in_its_repo_without_a_folder_given(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "web", "--orch", oid, "--launch", "--no-worktree")
         self.assertEqual(os.path.realpath(self.fake.launched[0]["cwd"]), os.path.realpath(self.repo))
+
+
+class Colors(HQTest):
+    """Sam: each repo I work in gets its own easy-to-tell-apart color, and my agent can change one."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["HQ_ZSHRC"] = str(Path(self.tmp.name, "no-zshrc"))
+
+    def tearDown(self):
+        os.environ.pop("HQ_ZSHRC", None)
+        super().tearDown()
+
+    def test_repos_take_the_palette_in_order_and_keep_their_color(self):
+        self.assertEqual(projects.color("web")["bg"], projects.PALETTE[0])
+        self.assertEqual(projects.color("api")["bg"], projects.PALETTE[1])
+        self.assertEqual(projects.color("web")["bg"], projects.PALETTE[0], "kept")
+        for i in range(25):
+            projects.color(f"r{i}")
+        self.assertEqual(projects.color("web")["bg"], projects.PALETTE[0], "still kept after the palette wraps")
+
+    def test_every_palette_color_reads_easily(self):
+        self.assertEqual(len(set(projects.PALETTE)), 20)
+        for bg in projects.PALETTE:
+            self.assertGreaterEqual(projects.contrast(bg, projects.FG), 7, bg)
+
+    def test_an_agent_sets_a_color_and_can_go_back(self):
+        palette = projects.color("web")["bg"]
+        self.assertIn("#ff8800", self.hq("color", "web", "#FF8800"))
+        c = projects.color("web")
+        self.assertEqual(c["bg"], "#ff8800")
+        self.assertEqual(c["fg"], "#111418", "dark text on a light background")
+        self.hq("color", "web", "--auto")
+        self.assertEqual(projects.color("web")["bg"], palette)
+
+    def test_a_color_that_cannot_be_read_is_refused(self):
+        self.assertIn("at least 4.5:1", self.hq("color", "web", "#333333", "--fg", "#444444", code=1))
+        self.assertIn("not a color", self.hq("color", "web", "orange", code=1))
+
+    def test_the_config_wins(self):
+        self.hq("color", "web", "#ff8800")
+        Path(self.tmp.name, "config.toml").write_text('[projects.colors]\nweb = { bg = "#101010", fg = "#fafafa" }\n')
+        self.assertEqual(projects.color("web")["bg"], "#101010")
 
 
 class Seats(HQTest):
