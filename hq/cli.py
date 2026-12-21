@@ -529,6 +529,11 @@ def cmd_doctor(args):
         sys.exit(1)
 
 
+def cmd_mcp(args):
+    from . import mcp
+    mcp.serve()
+
+
 def cmd_awake_holder(args):
     awake.run_holder()
 
@@ -718,6 +723,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--remove", action="store_true", help="stop hq's jobs and remove every file hq placed")
     cmd(sub, "doctor", cmd_doctor, "check hq's health: config, harnesses, skills, jobs, cockpit, intake; each "
         "failure says what fixes it (exit 1 on a failure)", True)
+    cmd(sub, "mcp", cmd_mcp, "serve hq's commands as MCP tools over stdio (an agent CLI starts it per session; "
+        "`hq setup` registers it)")
     parts.add_commands(sub, cmd)
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
