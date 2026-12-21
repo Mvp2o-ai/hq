@@ -3,9 +3,11 @@
 setup, safe to run again:
 1. ~/.hq and, if there is none, a starter config.toml: the person's handle and name, where their repos
    live, and the agent CLIs found on PATH (from the harness profiles) as harnesses.enabled.
-2. hq's skills (plugins/hq/skills, shipped in the package as hq/skills) into each enabled CLI's skills
-   folder (its profile's `skills_dir`): copied, or linked with --link (a checkout you work on). A skill
-   folder hq did not place is left alone unless --force.
+2. hq's skills (plugins/hq/skills, shipped in the package as hq/skills) in one place, ~/.hq/skills (a
+   copy of this hq's, or with --link a link to a checkout you work on), and each agent CLI's skills
+   folder linked to it: the harnesses' `skills_dir`, and the folders other installed CLIs read
+   (SKILL_READERS). One source, so `hq update` reaches every CLI at once. A skill folder hq did not
+   place is left alone unless --force.
 3. `hq mcp` registered in each enabled CLI that can take an MCP server (`mcp` in its profile), so
    its agents get hq's commands as tools as well as the CLI.
    A CLI with the hq plugin (plugins/hq) gets its skills and MCP from the plugin: setup leaves both
@@ -153,14 +155,54 @@ def same_tree(a: Path, b: Path) -> bool:
             and all(same_tree(a / d, b / d) for d in cmp.common_dirs))
 
 
-def place_skills(link: bool, force: bool, skip: set[str] = frozenset()) -> list[str]:
-    notes, placed = [], core.installed()
-    for name, skill, target in skill_targets(skip):
-        ours = str(target) in placed
+def central() -> Path:
+    """~/.hq/skills: the one copy of hq's skills that every agent CLI's skills folder links to."""
+    return core.home() / "skills"
+
+
+def fill_central(link: bool) -> list[str]:
+    """Put hq's skills in ~/.hq/skills: a copy of this hq's, or with --link a link to them (a checkout,
+    so edits are live everywhere). A copy is replaced when it differs, which is how `hq update` reaches
+    every agent CLI at once."""
+    notes = []
+    for skill in sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file()):
+        dest = central() / skill.name
         if link:
-            current = target.is_symlink() and target.resolve() == skill.resolve()
+            current = dest.is_symlink() and dest.resolve() == skill.resolve()
         else:
-            current = not target.is_symlink() and same_tree(skill, target)
+            current = not dest.is_symlink() and same_tree(skill, dest)
+        if current:
+            continue
+        _remove_path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if link:
+            dest.symlink_to(skill.resolve(), target_is_directory=True)
+        else:
+            shutil.copytree(skill, dest, ignore=shutil.ignore_patterns("__pycache__"))
+        core.record_installed(dest, "hq setup")
+        notes.append(f"{dest}: linked to {skill.resolve()}" if link else f"{dest}: hq {__version__}'s skill")
+    return notes
+
+
+def clear_central() -> list[str]:
+    """No agent CLI links to ~/.hq/skills (a plugin brings the skills everywhere): take it back."""
+    notes = []
+    for path in core.installed():
+        if Path(path).parent == central():
+            _remove_path(Path(path))
+            core.record_installed(path, None)
+            notes.append(f"{path}: removed; nothing links to it")
+    return notes
+
+
+def place_skills(link: bool, force: bool, skip: set[str] = frozenset()) -> list[str]:
+    """Link each agent CLI's skill folders to ~/.hq/skills."""
+    targets = skill_targets(skip)
+    notes = fill_central(link) if targets else clear_central()
+    placed = core.installed()
+    for name, skill, target in targets:
+        ours, source = str(target) in placed, central() / skill.name
+        current = target.is_symlink() and target.resolve() == source.resolve()
         if current:
             notes.append(f"{target}: up to date" if ours else f"{target}: already this skill (not placed by hq)")
             continue
@@ -172,12 +214,9 @@ def place_skills(link: bool, force: bool, skip: set[str] = frozenset()) -> list[
         elif target.exists():
             shutil.rmtree(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if link:
-            target.symlink_to(skill.resolve(), target_is_directory=True)
-        else:
-            shutil.copytree(skill, target, ignore=shutil.ignore_patterns("__pycache__"))
+        target.symlink_to(source, target_is_directory=True)
         core.record_installed(target, f"hq setup ({name})")
-        notes.append(f"{target}: {'linked' if link else 'copied'} ({name})")
+        notes.append(f"{target}: linked to {source} ({name})")
     return notes
 
 
@@ -376,7 +415,7 @@ def core_checks() -> list[dict]:
             out.append(result(f"skill {skill.name} ({name})", "fail", f"missing at {target}",
                               "hq setup, or install the hq plugin"))
         elif same_tree(skill, target):
-            out.append(result(f"skill {skill.name} ({name})", "ok", str(target)))
+            out.append(result(f"skill {skill.name} ({name})", "ok", f"{target} -> {target.resolve()}"))
         else:
             out.append(result(f"skill {skill.name} ({name})", "warn", f"{target} differs from hq {__version__}'s",
                               "hq setup" + ("" if str(target) in core.installed() else " --force")))

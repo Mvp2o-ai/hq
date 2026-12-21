@@ -24,9 +24,10 @@ Or with the installer, which works without any plugin and asks a few questions:
     curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh
 
 It installs [uv](https://docs.astral.sh/uv/) if you don't have it, then hq from the latest release (no
-git or developer tools needed), then runs `hq setup`, which puts hq's skills where each agent CLI you
-have reads them: `~/.claude/skills` (Claude Code; Cursor reads it too) and `~/.agents/skills` (Codex),
-and registers `hq mcp` in Claude Code. Options after `sh -s --`: `--voice` adds voice,
+git or developer tools needed), then runs `hq setup`. Setup keeps one copy of hq's skills in `~/.hq/skills`
+and links each agent CLI's skills folder to it: `~/.claude/skills` (Claude Code; Cursor reads it too)
+and `~/.agents/skills` (Codex). One source, so `hq update` reaches them all. It also registers
+`hq mcp` in Claude Code. Options after `sh -s --`: `--voice` adds voice,
 `--yes` asks nothing.
 
 Then:
@@ -131,7 +132,7 @@ The cockpit and intake run as jobs the OS keeps, not inside a terminal (`hq serv
 ## Working on hq
 
     uv tool install --editable ".[voice]" --force    # `hq` on PATH runs this checkout
-    hq setup --link                                  # the agent CLIs read the skills from this checkout
+    hq setup --link                                  # ~/.hq/skills links to this checkout: edits are live everywhere
     uv venv && uv pip install -e ".[voice]"          # the .venv the tests use
     .venv/bin/python -m unittest discover -s tests   # without the extras, the desk and voice tests skip
 

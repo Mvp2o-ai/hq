@@ -50,15 +50,25 @@ class SetupTest(HQTest):
 class Setup(SetupTest):
     """Sam: anyone installs hq with one command and one setup step; nothing is placed by hand."""
 
-    def test_setup_writes_a_starter_config_and_copies_the_skills(self):
+    def test_setup_writes_a_starter_config_and_links_the_skills_to_one_copy(self):
         out = self.hq("setup", "--yes")
         self.assertIn('handle = "sam"', self.config())
         self.assertIn('enabled = ["cli"]', self.config(), "the agent CLIs found on PATH")
+        central = Path(self.tmp.name, "skills", "hq")
+        self.assertTrue(central.is_dir() and not central.is_symlink(), "~/.hq/skills holds the one copy")
+        self.assertTrue((self.skills / "hq").is_symlink())
+        self.assertEqual((self.skills / "hq").resolve(), central.resolve())
         self.assertTrue((self.skills / "hq" / "SKILL.md").is_file())
-        self.assertFalse((self.skills / "hq").is_symlink())
         self.assertIn(str(self.skills / "orchestrate"), core.installed())
-        self.assertIn("copied", out)
+        self.assertIn("linked", out)
         self.assertIn("up to date", self.hq("setup", "--yes"), "running it again changes nothing")
+
+    def test_a_new_version_reaches_every_cli_through_the_one_copy(self):
+        self.hq("setup", "--yes")
+        central = Path(self.tmp.name, "skills", "hq", "SKILL.md")
+        central.write_text("an older version")
+        self.hq("setup", "--yes")
+        self.assertNotEqual((self.skills / "hq" / "SKILL.md").read_text(), "an older version")
 
     def test_a_skill_folder_hq_did_not_place_is_left_alone_unless_forced(self):
         Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["cli"]\n')
@@ -69,10 +79,11 @@ class Setup(SetupTest):
         self.hq("setup", "--yes", "--force")
         self.assertNotEqual((self.skills / "hq" / "SKILL.md").read_text(), "someone else's")
 
-    def test_link_points_at_the_package(self):
+    def test_link_points_the_one_copy_at_the_checkout(self):
         self.hq("setup", "--yes", "--link")
-        self.assertTrue((self.skills / "hq").is_symlink())
-        self.assertTrue((self.skills / "hq" / "SKILL.md").is_file())
+        central = Path(self.tmp.name, "skills", "hq")
+        self.assertTrue(central.is_symlink())
+        self.assertEqual((self.skills / "hq").resolve(), setup.SKILLS.joinpath("hq").resolve())
 
     def test_remove_stops_jobs_and_takes_back_everything_placed(self):
         self.hq("setup", "--yes")
@@ -80,6 +91,7 @@ class Setup(SetupTest):
         out = self.hq("setup", "--remove")
         self.assertIn("stopped the listen job", out)
         self.assertFalse((self.skills / "hq").exists())
+        self.assertFalse(Path(self.tmp.name, "skills", "hq").exists())
         self.assertEqual(core.installed(), {})
         self.assertTrue(Path(self.tmp.name, "config.toml").exists(), "~/.hq stays")
 
