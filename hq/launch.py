@@ -10,7 +10,7 @@ from . import orch as orch_mod
 from .core import HQError
 
 
-# A received orchestration is queued for Sam: its agents plan and ask, and build nothing until Start.
+# A received orchestration is queued for the person: its agents plan and ask, and build nothing until Start.
 PLAN_ONLY = ("It is RECEIVED, not started: {name} has not started the work. Until {name} presses Start, plan "
              "and do not build: no edits, commits, branches, deploys, or replies in the source. Read the item "
              "with `hq intake show {key}` and study your repo. Questions for {name}: `hq ask \"<question>\"`, "

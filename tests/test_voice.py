@@ -218,7 +218,7 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(len(sc.sessions), 6)
         self.assertEqual(next(iter(sc.sessions)), "Bad links in threads")          # needs Sam: never cut
         self.assertEqual(sc.left_out, 4)
-        self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"agent": "api gateway ai"}}])[0],
+        self.assertEqual(sc.commands([{"name": "go_to", "arguments": {"agent": "api server"}}])[0],
                          [["window.focus", {"orch": "nbt", "member": "api-server/nbt"}]])
 
     def test_on_the_wall_a_color_means_a_session(self):
@@ -432,7 +432,7 @@ class LearnTest(unittest.TestCase):
         from hq.voice import learn
         d = Path(self.home) / "round"
         learn._write(d / "validation.jsonl", [{"system": "", "query": "q", "tools": [], "answers": []}] * 100)
-        learn._write(d / "ken_test.jsonl", [{"system": "", "query": "k", "tools": [], "answers": []}] * 10)
+        learn._write(d / "own_test.jsonl", [{"system": "", "query": "k", "tools": [], "answers": []}] * 10)
         scores = {}
         real = learn.score
         learn.score = lambda w, rows, tools: scores[(w, len(rows))]

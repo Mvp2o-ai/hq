@@ -1,15 +1,15 @@
-"""Needle's learning loop: Sam's own voice commands become training data, a platform round trains on them, a gate
+"""Needle's learning loop: the person's own voice commands become training data, a platform round trains on them, a gate
 decides, and a better model replaces the old one (plans/VOICE-LOOP.md).
 
 1. Label. ~/.hq/voice.jsonl holds every command (words, screen, tools), the reasoner's answer when asked, and what
    happened next. Certain labels: "wrong" (said or clicked) and a dismissed "Did you mean" mean it was wrong; a pick,
    or a command that ran and was never marked wrong, means it was right. Everything else, and every wrong one, goes
-   to a judge (the reasoner) with what Sam did in the next minute; "unclear" stays out. Judgments are cached.
-2. Build. The base data (rounds 1-3, with the learned tools added) plus Sam's labelled commands x3. A fixed 20% of
-   Sam's commands (by id) never train: they are the gate's test set.
+   to a judge (the reasoner) with what the person did in the next minute; "unclear" stays out. Judgments are cached.
+2. Build. The base data (rounds 1-3, with the learned tools added) plus the person's labelled commands x3. A fixed 20% of
+   the person's own commands (by id) never train: they are the gate's test set.
 3. Train on the Cactus platform (the only trainer that keeps Needle's confidence; one run of the plan per round).
-   Only `run()` spends a run, and only Sam starts it (cockpit button or `hq learn run`).
-4. Gate. The new model must beat the current one on Sam's test set (or, before there is one, on the base validation
+   Only `run()` spends a run, and only the person starts it (cockpit button or `hq learn run`).
+4. Gate. The new model must beat the current one on the person's test set (or, before there is one, on the base validation
    set), not lose more than a point on validation, and let no more confident wrong effects through.
 5. Promote, keeping every version; `revert()` goes back one.
 """
@@ -30,7 +30,7 @@ from . import reasoner as reasoner_mod
 from . import settings as settings_mod
 from .cockpit import learned_tools
 
-WEIGHT = 3                 # Sam's own commands count three times next to the generated base data
+WEIGHT = 3                 # the person's own commands count three times next to the generated base data
 DUE_MISSES, DUE_WEEKLY = 150, 50
 EFFECTS = {"answer", "done", "stop"}
 EFFECT_ACTIONS = {"submit the prompt", "wake", "lid mode off", "let the Mac sleep"}
@@ -87,7 +87,7 @@ def final_calls(c: dict) -> list[dict]:
 
 
 def certain(c: dict) -> tuple[str, list[dict] | None]:
-    """("right", calls) or ("judge", None): the only rules here are what Sam said or clicked."""
+    """("right", calls) or ("judge", None): the only rules here are what the person said or clicked."""
     what = {o.get("what") for o in c["outcomes"]}
     if "wrong" in what or "dismissed" in what:
         return "judge", None
@@ -97,9 +97,9 @@ def certain(c: dict) -> tuple[str, list[dict] | None]:
 
 
 JUDGE_SYSTEM = (
-    "You review one voice command Sam gave a terminal dashboard (the cockpit), to label it for training. You get "
-    "what he said, the screen, the tools, what voice did, whether he marked it wrong (and what he meant, if he "
-    "said), and the cockpit commands he ran by hand in the next minute. Decide what voice should have called. "
+    "You review one voice command the person gave a terminal dashboard (the cockpit), to label it for training. You get "
+    "what they said, the screen, the tools, what voice did, whether they marked it wrong (and what they meant, if they "
+    "said), and the cockpit commands they ran by hand in the next minute. Decide what voice should have called. "
     "verdict: right (what voice did was right), wrong (give the calls it should have made with these tools, or [] "
     "if it should have done nothing), or unclear (you can't tell; it will be left out). Don't guess: a later "
     "command can be a new intention, not a correction.")
@@ -129,7 +129,7 @@ def labels(with_judge: bool = True) -> list[dict]:
     for c in cases().values():
         kind, calls = certain(c)
         if kind == "right":
-            out.append({"id": c["id"], "calls": calls, "source": "sam", "case": c})
+            out.append({"id": c["id"], "calls": calls, "source": "own", "case": c})
             continue
         if not c["outcomes"] or r is None:
             continue                                   # nothing happened after it, nothing to learn from
@@ -181,14 +181,14 @@ def base(name: str) -> list[dict]:
 
 
 def build(round_dir: Path, labs: list[dict]) -> dict:
-    ken_train = [example(x) for x in labs if not x["test"]]
-    ken_test = [example(x) for x in labs if x["test"]]
-    train = base("train") + ken_train * WEIGHT
+    own_train = [example(x) for x in labs if not x["test"]]
+    own_test = [example(x) for x in labs if x["test"]]
+    train = base("train") + own_train * WEIGHT
     _write(round_dir / "train.jsonl", train)
     _write(round_dir / "validation.jsonl", base("validation"))
-    _write(round_dir / "test.jsonl", base("test") + ken_test)
-    _write(round_dir / "ken_test.jsonl", ken_test)
-    return {"train": len(train), "ken_train": len(ken_train), "ken_test": len(ken_test)}
+    _write(round_dir / "test.jsonl", base("test") + own_test)
+    _write(round_dir / "own_test.jsonl", own_test)
+    return {"train": len(train), "own_train": len(own_train), "own_test": len(own_test)}
 
 
 # ----- 3-5. Train, gate, promote -------------------------------------------------------------------------------
@@ -234,20 +234,20 @@ def score(weights: str, rows: list[dict], tools: str) -> dict:
 
 def gate(new: str, round_dir: Path) -> dict:
     cur = current()
-    sam = _jsonl(round_dir / "ken_test.jsonl")
+    own = _jsonl(round_dir / "own_test.jsonl")
     val = _jsonl(round_dir / "validation.jsonl")
     out = {"new": {"val": score(new, val, "learned")}, "old": {"val": score(cur["model"], val, cur["tools"])}}
-    if sam:
-        out["new"]["sam"], out["old"]["sam"] = score(new, sam, "learned"), score(cur["model"], sam, cur["tools"])
-        primary = out["new"]["sam"]["right"] > out["old"]["sam"]["right"]
+    if own:
+        out["new"]["own"], out["old"]["own"] = score(new, own, "learned"), score(cur["model"], own, cur["tools"])
+        primary = out["new"]["own"]["right"] > out["old"]["own"]["right"]
         held = out["new"]["val"]["right"] >= out["old"]["val"]["right"] - max(1, len(val) // 100)
     else:
         primary = out["new"]["val"]["right"] > out["old"]["val"]["right"]
         held = True
     safe = sum(p["risky"] for p in out["new"].values()) <= sum(p["risky"] for p in out["old"].values())
     out["pass"] = primary and held and safe
-    out["why"] = ("better on " + ("Sam's commands" if sam else "validation") if out["pass"] else
-                  "not better on " + ("Sam's commands" if sam else "validation") if not primary else
+    out["why"] = ("better on " + ("the person's own commands" if own else "validation") if out["pass"] else
+                  "not better on " + ("the person's own commands" if own else "validation") if not primary else
                   "worse on validation" if not held else "more confident wrong effects")
     return out
 
@@ -293,7 +293,7 @@ def state() -> dict:
 
 
 def run() -> dict:
-    """One round: label, build, train on the platform (spends one run), gate, promote or keep. Sam starts it."""
+    """One round: label, build, train on the platform (spends one run), gate, promote or keep. The person starts it."""
     rounds = [v["round"] for v in versions() if "round" in v]
     n = max(rounds, default=3) + 1
     round_dir = home() / "rounds" / f"r{n}"

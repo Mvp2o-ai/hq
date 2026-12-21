@@ -41,7 +41,7 @@ def snapshot(events: list[dict] | None = None) -> Snapshot:
 
 def member_state(snap: Snapshot, m: orchs_mod.Member) -> str:
     """A session that is working is working, whatever the member said about itself (stood down,
-    paused, asked Sam): those are bookkeeping, the harness is what is happening now."""
+    paused, asked the person): those are bookkeeping, the harness is what is happening now."""
     live = snap.session(m.session)
     if live and live.state == "working":
         return "working"
@@ -103,7 +103,7 @@ def _intake(snap: Snapshot, o: orchs_mod.Orch) -> dict | None:
 
 
 def closed_sessions(events: list[dict]) -> dict[str, dict]:
-    """session id -> the session.hidden event, for loose sessions Sam closed and has not reopened."""
+    """session id -> the session.hidden event, for loose sessions the person closed and has not reopened."""
     out: dict[str, dict] = {}
     for e in events:
         if e.get("kind") == "session.hidden":

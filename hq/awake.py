@@ -3,9 +3,9 @@
 - `hq awake 30m "<why>"` holds the Mac awake now (60 minutes at most; ask again to extend).
 - `hq awake 30m "<why>" --at 14:30` wakes the Mac at 14:30 (pmset), holds it awake for 30 minutes
   and rings the agent that asked: an agent's own timers stop counting while the Mac sleeps.
-- Lid mode is Sam's switch alone: turning it on takes his fingerprint or password every time (the
+- Lid mode is the person's switch alone: turning it on takes their fingerprint or password every time (the
   macOS admin dialog), so no agent can. While it is on, closing the lid does not stop the work (pmset
-  disablesleep). hq only ever turns it off: when Sam does, at the battery floor, or once no agent has
+  disablesleep). hq only ever turns it off: when the person does, at the battery floor, or once no agent has
   held the Mac awake for 10 minutes, so it never keeps an idle Mac running. With the lid closed and
   lid mode off, a timed wake does not fire: it is skipped and logged.
 - Under 20% on battery, requests are refused, every lease is dropped and lid mode turns off.
@@ -171,7 +171,7 @@ def release(address: str, why: str = "released") -> bool:
 
 
 def release_all(by: str) -> list[str]:
-    """Let the Mac sleep: drop every hold and pending timed wake (Sam, from the cockpit)."""
+    """Let the Mac sleep: drop every hold and pending timed wake (the person, from the cockpit)."""
     addresses = set(_load()["leases"]) | {w["address"] for w in _load()["wakes"]}
     for a in sorted(addresses):
         release(a, f"released by {by}")
@@ -179,8 +179,8 @@ def release_all(by: str) -> list[str]:
 
 
 def set_lid(on: bool, by: str) -> dict:
-    """Lid mode. On asks Sam through the macOS admin dialog (fingerprint or password) every time;
-    if he cancels, lid mode stays off. Off needs nothing from him."""
+    """Lid mode. On asks the person through the macOS admin dialog (fingerprint or password) every time;
+    if they cancel, lid mode stays off. Off needs nothing from them."""
     if on:
         low = _too_low()
         if low:

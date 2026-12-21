@@ -7,7 +7,7 @@
     [projects]
     root = "~/Documents/dev"     # where repos live
     [projects.colors]            # the cockpit's colors per repo; on a Mac, Terminal profiles also count
-    hub = { bg = "#16324f", fg = "#e8edf4" }
+    web = { bg = "#16324f", fg = "#e8edf4" }
 
     [harnesses]
     enabled = ["claude"]         # agent CLIs whose sessions hq lists
@@ -19,11 +19,11 @@
     [intake]
     sources = ["linear"]         # which listeners `hq listen` runs; unset runs every listener
     every = "15m"                # how often the listen job runs
-    receiver = "hub"         # the repo whose agent sets up each new item
+    receiver = "api"             # the repo whose agent sets up each new item
     harness = "claude"           # which agent CLI runs the listeners
 
     [listeners.github]           # a listener's settings ({{org}} in hq/listeners/github.md)
-    org = "Mvp2o-ai"
+    org = "your-org"
 """
 from __future__ import annotations
 

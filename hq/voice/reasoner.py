@@ -45,7 +45,7 @@ def calls_from(r: Reasoner, text: str, tools: list[dict], facts: str) -> list[di
 
 
 class ClaudeP:
-    """Haiku through `claude -p` on Sam's login: no tools, no MCP, no settings, no session saved."""
+    """Haiku through `claude -p` on the person's login: no tools, no MCP, no settings, no session saved."""
     name = "claude"
     model = "haiku"
 

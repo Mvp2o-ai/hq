@@ -54,7 +54,7 @@ function onVoice(m){
   else if(m.type==="dictate"){
     const box=liveTerm()&&promptBox();
     if(box){typeInto(m.text,box);V.status=""}
-    else{V.held=(V.held?V.held+" ":"")+m.text;          // the wall, or a menu: words wait in the strip for Sam
+    else{V.held=(V.held?V.held+" ":"")+m.text;          // the wall, or a menu: words wait in the strip for the person
       V.status=liveTerm()?MENU+": words wait here.":""}
   }
   else if(m.type==="submit")COMMANDS["prompt.submit"].run({});
@@ -73,7 +73,7 @@ function onVoice(m){
 }
 
 // Learning (plans/VOICE-LOOP.md): each voice command has an id; what happened to it goes back as its outcome: ran,
-// picked or dismissed from "Did you mean", or wrong ("that was wrong", or the strip's "wrong?"). What Sam does by
+// picked or dismissed from "Did you mean", or wrong ("that was wrong", or the strip's "wrong?"). What the person does by
 // hand in the next minute is kept as raw context ("followed"); a round's judge reads it, no rule here decides it.
 const who=n=>({needle:"Needle",claude:"Haiku",cursor:"Cursor",codex:"Codex"})[n]||n;
 const FOLLOW_WINDOW=60000;

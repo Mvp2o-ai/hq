@@ -8,13 +8,13 @@ website open in the browser could otherwise talk to this port.
   GET  /api/state        everything the page shows (the same state as `hq state`, plus colors and windows)
   GET  /api/lines        the last lines of a background session's screen, for agent cards
   GET  /api/commands     the page's command list, typed, with live choices (?voice=1: only what voice may run)
-  POST /api/act          Sam's actions: answer, lid mode, let the Mac sleep, resume, bring here, show in Terminal,
+  POST /api/act          the person's actions: answer, lid mode, let the Mac sleep, resume, bring here, show in Terminal,
                          done, stop, reopen, track, start, close out, wake, open or close a shell
   WS   /ws               state, pushed every 2 seconds; the page sends its command schema on connect
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
   WS   /ws/voice         voice: transcripts and the page's view in, dictation and commands out (hq/voice)
 
-The server speaks as Sam (HQ_ADDRESS=sam). The work itself lives in Claude Code and the hq log, so
+The server speaks as the person (HQ_ADDRESS is their handle). The work itself lives in Claude Code and the hq log, so
 closing the page or stopping the server stops nothing; opening it again rebuilds everything.
 """
 from __future__ import annotations
@@ -133,7 +133,7 @@ class Desk:
         return data
 
     def check_bringing(self) -> None:
-        """A Terminal session Sam asked to bring here comes over once it has exited there."""
+        """A Terminal session the person asked to bring here comes over once it has exited there."""
         live = {s.session for s in self.sessions}
         for sid, info in list(self.bringing.items()):
             if sid in live:
@@ -173,7 +173,7 @@ class Desk:
             rec, notes = verbs.dismiss(int(a["ask"]), str(a.get("note") or ""))
             return {"message": rec["seq"], "notes": notes}
         if name == "lid.set":
-            return awake.set_lid(bool(a["on"]), addr.HUMAN)       # on raises Sam's fingerprint dialog
+            return awake.set_lid(bool(a["on"]), addr.HUMAN)       # on raises the person's fingerprint dialog
         if name == "awake.sleep":
             return {"released": awake.release_all(addr.HUMAN)}
         if name == "session.resume":
@@ -467,7 +467,7 @@ def open_in_browser(url: str) -> None:
 
 def serve(port: int) -> None:
     """Run the server in this process until it is stopped. `hq desk` runs this as a job (hq/service.py)."""
-    os.environ["HQ_ADDRESS"] = addr.HUMAN          # the desk acts for Sam
+    os.environ["HQ_ADDRESS"] = addr.HUMAN          # the desk acts for the person
     desk = Desk(port)
 
     async def main():

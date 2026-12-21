@@ -1,7 +1,7 @@
 """Terminal.app tabs: find the tab a session runs in and bring it to the front.
 
 A Claude session open in a Terminal tab has a pid (`claude agents --json`); `ps` gives its tty, and Terminal's
-AppleScript knows each tab's tty. Showing a tab types nothing and ends nothing. The first call asks Sam once to
+AppleScript knows each tab's tty. Showing a tab types nothing and ends nothing. The first call asks the person once to
 let hq control Terminal (macOS Automation).
 """
 from __future__ import annotations

@@ -4,7 +4,7 @@ Listeners are per source and know nothing of hq beyond `hq intake add`; hq knows
 An item is {source, kind, ref, url, title, body, meta, project}: the raw text and the source's metadata,
 untouched. hq dedupes on source:ref, sends a new item to a receiver as new work with the guidance below,
 and launches a session there to claim it. The receiver sets up the orchestration (`hq orch receive`) and
-stands down; the orchestration's agents plan and ask, and build nothing until Sam presses Start.
+stands down; the orchestration's agents plan and ask, and build nothing until the person presses Start.
 
 The body and metadata live in ~/.hq/intake/ (a PR diff is large); the log keeps a summary and a hash.
 """
@@ -254,7 +254,7 @@ def setup(key: str, title: str, description: str, lead: str, members: list[str])
 
 
 def go(oid: str, by: str) -> list[str]:
-    """Sam's Start on a received orchestration: every member is woken to do the work it planned."""
+    """The person's Start on a received orchestration: every member is woken to do the work it planned."""
     snap = state.snapshot()
     o = snap.orchs.get(oid)
     if o is None:

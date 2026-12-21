@@ -54,9 +54,9 @@ class Orch:
     history: list[tuple[float, int]] = field(default_factory=list)
     ended: dict | None = None
     received: bool = False             # came in through intake: agents plan, nothing is built until Start
-    go: dict | None = None             # {"by", "ts"} once Sam pressed Start on a received one
+    go: dict | None = None             # {"by", "ts"} once the person pressed Start on a received one
     intake: str | None = None          # the source:ref it came from
-    closed: bool = False               # a finished orchestration Sam closed out
+    closed: bool = False               # a finished orchestration the person closed out
     last_ts: float = 0.0
 
     @property
@@ -65,7 +65,7 @@ class Orch:
 
     @property
     def queued(self) -> bool:
-        """Received and waiting for Sam's Start."""
+        """Received and waiting for the person's Start."""
         return self.received and self.go is None and self.active
 
     def gauge(self) -> int:
@@ -120,7 +120,7 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             if target is not None:
                 target.paused = None
         elif kind == "done":
-            # An agent stands itself down; Sam may mark any member done (`for`).
+            # An agent stands itself down; the person may mark any member done (`for`).
             target = o.members.get(e.get("for", "")) if e.get("from") == addr.HUMAN else sender
             if target is not None:
                 target.done = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}

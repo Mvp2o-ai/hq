@@ -5,7 +5,7 @@ for now); this side segments them and sends back what to do.
        {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
        {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
-       {"type": "outcome", "id", "what", "command", "after"}  what Sam did after voice command `id` (ran, picked,
+       {"type": "outcome", "id", "what", "command", "after"}  what the person did after voice command `id` (ran, picked,
                                                   dismissed, corrected with `command`): the loop's labels
        {"type": "settings.set", "settings": {...}}  changes from the popover; saved, applied to the next segment
   out: {"type": "settings", settings}             on connect and after a change (keys only as set / not set)
@@ -96,7 +96,7 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
                     "confidence": None, "ms": 0, "act": True, "followup": True})
 
     async def learning(kind: str) -> None:
-        """The Voice settings' Learning section: status, start a round (Sam's click spends a Cactus run), revert."""
+        """The Voice settings' Learning section: status, start a round (the person's click spends a Cactus run), revert."""
         try:
             if kind == "learn.start":
                 await asyncio.to_thread(learn.start)

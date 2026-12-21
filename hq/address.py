@@ -1,6 +1,6 @@
 """Who an agent is: its address, `project/task`.
 
-The project is the main repo's folder name, so every worktree of hub is project `hub`.
+The project is the main repo's folder name, so every worktree of `web` is project `web`.
 The task comes from, in order:
   1. HQ_ADDRESS in the environment (set when hq launches the agent);
   2. a binding stored against the agent's session id (Claude Code's CLAUDE_CODE_SESSION_ID);

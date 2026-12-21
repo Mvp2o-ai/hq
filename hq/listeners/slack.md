@@ -14,7 +14,7 @@ You are a listener. You only read Slack and hand items to hq; you never post, re
    [{"source": "slack", "kind": "thread", "ref": "<channel id>-<message ts>", "url": "<permalink>",
      "title": "<the message's first line, up to 100 characters>",
      "body": "<the message text, then each reply as '— <author>: <text>'>",
-     "project": "<a repo name if the message starts with one, as in 'roadtrip: …' or '#roadtrip', else null>",
+     "project": "<a repo name if the message starts with one, as in 'web: …' or '#web', else null>",
      "meta": {"channel": "{{channel}}", "author": "…", "ts": "…", "reply_count": 0}}]
    EOF
 

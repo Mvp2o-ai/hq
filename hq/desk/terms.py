@@ -19,7 +19,7 @@ MAX_IDLE_ATTACHES = 12      # attach views nobody is watching; the oldest are cl
 
 
 def child_env() -> dict[str, str]:
-    """The desk speaks as Sam; what runs in its windows must not inherit that or a Claude identity."""
+    """The desk speaks as the person; what runs in its windows must not inherit that or a Claude identity."""
     env = {k: v for k, v in os.environ.items()
            if not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID", "HQ_ADDRESS", "HQ_NO_RING"))}
     env.update(TERM="xterm-256color", COLORTERM="truecolor")

@@ -1,7 +1,7 @@
-"""What Sam does by hand from the cockpit: mark orchestrations and members done, close, stop and track sessions.
+"""What the person does by hand from the cockpit: mark orchestrations and members done, close, stop and track sessions.
 
-Every action is an event from `sam`, never written as if an agent said it. Done on an orchestration or a member is
-bookkeeping (Close out still stops and deletes). Stop, and done on a loose session, is Sam closing it: the session
+Every action is an event from the person's handle, never written as if an agent said it. Done on an orchestration or a member is
+bookkeeping (Close out still stops and deletes). Stop, and done on a loose session, is the person closing it: the session
 is stopped, so nothing is left idle for something to wake months later, and it is left off the wall. Stopped is not
 deleted: Claude keeps the conversation, and Resume under Closed brings it back.
 """

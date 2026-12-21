@@ -36,7 +36,7 @@ def color_name(hex_bg: str) -> str:
 
 
 def spoken(name: str) -> str:
-    """A repo or task name as it is said: "api-server" -> "api gateway ai"."""
+    """A repo or task name as it is said: "mobile-app-ai" -> "mobile app ai"."""
     return " ".join(re.split(r"[-_./]+", name)).strip()
 
 
@@ -52,11 +52,11 @@ def _E(values, desc):
 
 def learned_tools(titles: list[str], sessions: list[str]) -> list[dict]:
     """The functions Needle learns from the loop (wrong, done, stop), for the live screen and for training rows alike."""
-    out = [{"name": "wrong", "description": "Sam says the last voice command did the wrong thing "
-            "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if he says what he "
+    out = [{"name": "wrong", "description": "The person says the last voice command did the wrong thing "
+            "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if they say what they "
             "meant, also call the tool that does it",
             "parameters": {"type": "object", "properties": {"meant": {
-                "type": "string", "description": "what he meant, in his words, if he said"}}, "required": []}}]
+                "type": "string", "description": "what they meant, in their words, if they said"}}, "required": []}}]
     if titles:
         out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
                     "is stopped). Reopening one is just going to it.",

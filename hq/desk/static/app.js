@@ -235,7 +235,7 @@ function wallView(){
     loose:((loose.length||shells.length)?`<div class="loose">${shells.map(shellTile).join("")}${loose.map(tile).join("")}</div>`:`<p class="empty">No other sessions running.</p>`)+closedList()}};
 }
 
-// Sessions Sam stopped or closed: off the wall, never deleted; Resume brings one back.
+// Sessions the person stopped or closed: off the wall, never deleted; Resume brings one back.
 function closedList(){
   const c=D().closed||[];if(!c.length)return "";
   const head=`<p class="desc" style="margin-top:12px"><button class="back" style="margin:0" data-cmd="closed.toggle">${c.length} closed · ${S.closed?"hide":"show"}</button></p>`;
@@ -296,7 +296,7 @@ function render(){
   for(const [k,html] of Object.entries(v.parts)){
     const el=app.querySelector(`[data-part="${k}"]`);
     if(!el||el._html===html)continue;
-    if(active&&el.contains(active)&&active.matches("input,textarea,select")&&active.value)continue;   // never wipe what Sam is typing
+    if(active&&el.contains(active)&&active.matches("input,textarea,select")&&active.value)continue;   // never wipe what the person is typing
     el.innerHTML=html;el._html=html;
   }
   placeTerm(v.wid,v.theme||NEUTRAL,!!v.big);
@@ -390,7 +390,7 @@ async function run(name,a={},via){
   let res;
   try{res=await c.run(a)}catch(e){res="failed: "+e.message}
   if(!/^(palette|overlay)\./.test(name))LOG.unshift((via==="voice"?"🎙 ":"")+name+" "+JSON.stringify(a)+" → "+(res||"ok"));
-  window.hq.onRun?.(name,a,via);       // voice learns from what Sam does right after a voice command
+  window.hq.onRun?.(name,a,via);       // voice learns from what the person does right after a voice command
   render();
   if(name==="palette.open")$("#pal-input")?.focus();
   if(name==="orch.new")$("#new-title")?.focus();

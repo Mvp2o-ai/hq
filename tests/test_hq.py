@@ -870,7 +870,7 @@ class Intake(HQTest):
         self.assertEqual([e for e in core.events() if e.get("kind", "").startswith("intake")], [])
 
     def test_bot_prs_and_hq_branches_are_not_reviewed(self):
-        pr = dict(source="github", kind="pr", ref="Mvp2o-ai/studio#88", project="studio")
+        pr = dict(source="github", kind="pr", ref="example-org/studio#88", project="studio")
         self.assertIn("skipped", self.add(**pr, meta={"author": "dependabot[bot]", "branch": "deps/x"}))
         self.assertIn("skipped", self.add(**pr, meta={"author": "tester", "branch": "worktree-hq-nav-07b4"}))
         self.assertIn("received", self.add(**pr, meta={"author": "tester", "branch": "feature/x"}))

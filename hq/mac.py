@@ -2,8 +2,8 @@
 
 Reading needs nothing. Changing sleep needs root for pmset:
 - The safe directions (lid mode off, scheduling or cancelling a wake) go through a one-time sudoers
-  grant that covers exactly those calls (`hq admin-grant`, which Sam runs once with his password).
-- Lid mode on is never granted: each time, macOS's admin dialog asks Sam for his fingerprint or
+  grant that covers exactly those calls (`hq admin-grant`, which the person runs once with their password).
+- Lid mode on is never granted: each time, macOS's admin dialog asks the person for their fingerprint or
   password. No agent can turn it on.
 """
 from __future__ import annotations
@@ -93,7 +93,7 @@ def cancel_wake(ts: float) -> None:
 
 def grant_text(user: str | None = None) -> str:
     user = user or getpass.getuser()
-    # Lid mode ON is deliberately absent: it always takes Sam's fingerprint or password.
+    # Lid mode ON is deliberately absent: it always takes the person's fingerprint or password.
     allowed = ", ".join([f"{PMSET} -a disablesleep 0", f"{PMSET} schedule wake *",
                          f"{PMSET} schedule cancel wake *"])
     return (f"# hq: timed wakes, and turning lid mode off (hq admin-grant). Turning it on is not granted.\n"
