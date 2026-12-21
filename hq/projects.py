@@ -2,7 +2,8 @@
 
 - Where a repo lives: found, not configured. Repos sit anywhere, so a name is looked up in the folders
   in HQ_DEV_DIR and projects.root (optional: one folder or a list), then where agents have worked: the
-  live sessions' folders and the ones each harness's transcripts record (its profile's `transcript`).
+  live sessions' folders, the ones each harness's transcripts record (its profile's `transcript`), and
+  the history other agent CLIs keep (HISTORY: Codex's sessions, Cursor's projects and editor windows).
 - Colors: [projects.colors] in config.toml. On a Mac with the project-labels block in ~/.zshrc, each
   repo's Terminal.app profile (background, text, cursor) counts too; config wins for the same repo.
 A repo with no colors gets the neutral look.
@@ -18,6 +19,7 @@ import subprocess
 import time
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from . import address as addr
 from . import config, harness
@@ -35,33 +37,109 @@ def roots() -> list[Path]:
     return [Path(r).expanduser() for r in named]
 
 
-def _transcript_folders() -> list[tuple[float, str]]:
-    """(when, folder) for every folder a harness's transcripts say a session ran in: each transcript
-    folder's newest file, its first lines carrying `cwd`."""
+_CWD = re.compile(r'"cwd"\s*:\s*("(?:[^"\\]|\\.)*")')
+
+
+def _cwd_in(path: str, size: int = 65536) -> str | None:
+    """The first `"cwd": "..."` in a session file's opening bytes, at any depth (Codex nests it)."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            m = _CWD.search(fh.read(size))
+        return json.loads(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return None
+
+
+def _newest_per_folder(pattern: str) -> list[tuple[float, str]]:
+    """(when, file): the newest file matching the glob in each folder it matches in."""
+    newest: dict[str, tuple[float, str]] = {}
+    for f in glob.glob(os.path.expanduser(pattern)):
+        try:
+            when = os.path.getmtime(f)
+        except OSError:
+            continue
+        parent = os.path.dirname(f)
+        if when > newest.get(parent, (0.0, ""))[0]:
+            newest[parent] = (when, f)
+    return list(newest.values())
+
+
+def _decoded(name: str) -> str | None:
+    """A folder from a name made of its path with every other character as `-` (Cursor's projects:
+    /Users/sam/dev/agent_tts is Users-sam-dev-agent-tts), found by walking the disk."""
+    def walk(base: Path, rest: str) -> Path | None:
+        if not rest:
+            return base
+        try:
+            entries = [e for e in os.scandir(base) if e.is_dir()]
+        except OSError:
+            return None
+        for e in entries:
+            enc = re.sub(r"[^A-Za-z0-9]", "-", e.name)
+            if rest == enc or rest.startswith(enc + "-"):
+                found = walk(Path(e.path), rest[len(enc) + 1:])
+                if found:
+                    return found
+        return None
+    found = walk(Path("/"), name)
+    return str(found) if found else None
+
+
+def _codex(home: str) -> list[tuple[float, str]]:
+    out = []
+    for f in glob.glob(os.path.join(home, "sessions", "*", "*", "*", "rollout-*.jsonl")):
+        cwd = _cwd_in(f, 8192)          # session_meta, the first line, carries it
+        if cwd:
+            try:
+                out.append((os.path.getmtime(f), cwd))
+            except OSError:
+                continue
+    return out
+
+
+def _cursor_projects(folder: str) -> list[tuple[float, str]]:
+    out = []
+    for p in glob.glob(os.path.join(folder, "*")):
+        path = _decoded(os.path.basename(p))
+        if path:
+            out.append((os.path.getmtime(p), path))
+    return out
+
+
+def _cursor_windows(folder: str) -> list[tuple[float, str]]:
+    out = []
+    for f in glob.glob(os.path.join(folder, "*", "workspace.json")):
+        try:
+            uri = json.loads(Path(f).read_text()).get("folder") or ""
+            when = os.path.getmtime(os.path.dirname(f))
+        except (OSError, ValueError, AttributeError):
+            continue
+        if uri.startswith("file://"):
+            out.append((when, unquote(urlparse(uri).path)))
+    return out
+
+
+# Agent CLIs hq runs no sessions for keep their own history of where they worked: (reader, folder).
+HISTORY = [
+    (_codex, os.environ.get("CODEX_HOME") or "~/.codex"),
+    (_cursor_projects, "~/.cursor/projects"),                         # the agent: CLI and editor
+    (_cursor_windows, "~/Library/Application Support/Cursor/User/workspaceStorage"),   # editor windows
+]
+
+
+def _history_folders() -> list[tuple[float, str]]:
+    """(when, folder) for every folder an agent CLI's own records say it worked in."""
     out = []
     for profile in harness.profiles().values():
         pattern = profile.get("transcript")
-        if not pattern:
+        if pattern:
+            out += [(when, cwd) for when, f in _newest_per_folder(pattern.replace("{session}", "*"))
+                    if (cwd := _cwd_in(f))]
+    for reader, folder in HISTORY:
+        try:
+            out += reader(os.path.expanduser(folder))
+        except OSError:
             continue
-        newest: dict[str, tuple[float, str]] = {}
-        for f in glob.glob(os.path.expanduser(pattern.replace("{session}", "*"))):
-            try:
-                when = os.path.getmtime(f)
-            except OSError:
-                continue
-            parent = os.path.dirname(f)
-            if when > newest.get(parent, (0.0, ""))[0]:
-                newest[parent] = (when, f)
-        for when, f in newest.values():
-            try:
-                with open(f, encoding="utf-8", errors="replace") as fh:
-                    for _, line in zip(range(20), fh):
-                        cwd = json.loads(line).get("cwd") if '"cwd"' in line else None
-                        if cwd:
-                            out.append((when, cwd))
-                            break
-            except (OSError, ValueError, AttributeError):
-                continue
     return out
 
 
@@ -73,7 +151,7 @@ def seen_folders() -> list[str]:
     global _SEEN
     if time.time() - _SEEN[0] < 60:
         return _SEEN[1]
-    found = _transcript_folders()
+    found = _history_folders()
     try:
         found += [(time.time(), s.cwd) for s in harness.all_sessions()[0] if s.cwd]
     except Exception:              # a harness that fails to list leaves the transcripts to go on
@@ -83,10 +161,29 @@ def seen_folders() -> list[str]:
     return folders
 
 
+def _main_repo(worktree: Path) -> Path | None:
+    """A linked worktree's main repo, from its .git file (gitdir: <repo>/.git/worktrees/<name>)."""
+    try:
+        line = (worktree / ".git").read_text().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    git_dir = Path(line[7:].strip())
+    git_dir = git_dir if git_dir.is_absolute() else (worktree / git_dir).resolve()
+    return git_dir.parent.parent.parent if git_dir.parent.name == "worktrees" else None
+
+
 def _repo_above(folder: str, repo: str) -> Path | None:
-    """The repo named `repo` that holds this folder: the folder itself or a parent (a worktree inside the
-    repo counts), with a .git in it."""
+    """The repo named `repo` that holds this folder: the folder itself or a parent with a .git in it, or
+    the main repo of a worktree anywhere (Cursor's and Codex's sit outside the repo)."""
+    if Path(folder).name == repo and Path(folder).is_dir():
+        return Path(folder)                 # a project that is not a git repo: the folder agents ran in
     for p in [Path(folder), *Path(folder).parents]:
+        if (p / ".git").is_file():
+            main = _main_repo(p)
+            if main and main.name == repo:
+                return main
         if p.name == repo and (p / ".git").exists():
             return p
     return None

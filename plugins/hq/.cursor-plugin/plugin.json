@@ -1,6 +1,6 @@
 {
   "name": "hq",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Agents across your repos message each other, run orchestrations and ask you questions; hq's skills and its MCP server (installs the hq CLI on first use).",
   "author": {
     "name": "Mvp2o"

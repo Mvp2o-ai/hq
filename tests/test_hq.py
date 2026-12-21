@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -1102,11 +1103,56 @@ class RepoFolders(HQTest):
         (folder / "claude.toml").write_text(
             f'name = "claude"\nbinary = "claude"\ntranscript = {json.dumps(str(transcripts.parent / "*" / "{session}.jsonl"))}\n'
             'can = []\n[commands]\n')
+        self.saved_history = projects.HISTORY
+        projects.HISTORY = []
         projects._SEEN = (0.0, [])
+
+    def tearDown(self):
+        projects.HISTORY = self.saved_history
+        super().tearDown()
+
+    def make_repo(self, *parts: str) -> Path:
+        path = Path(self.tmp.name, *parts)
+        (path / ".git").mkdir(parents=True)
+        return path
 
     def test_a_repo_is_found_where_an_agent_worked_even_from_a_worktree_in_it(self):
         self.assertEqual(self.hq("where", "web").strip(), str(self.repo))
         self.assertIn("no folder found for nope", self.hq("where", "nope", code=1))
+
+    def test_codex_sessions_count(self):
+        api = self.make_repo("elsewhere", "api")
+        day = Path(self.tmp.name, "codex", "sessions", "2026", "12", "21")
+        day.mkdir(parents=True)
+        (day / "rollout-1.jsonl").write_text(json.dumps(
+            {"type": "session_meta", "payload": {"id": "x", "cwd": str(api / "src")}}) + "\n")
+        projects.HISTORY = [(projects._codex, str(Path(self.tmp.name, "codex")))]
+        self.assertEqual(projects.where("api"), api)
+
+    def test_cursor_projects_and_windows_count(self):
+        tts = self.make_repo("deep", "agent_tts")
+        mobile = self.make_repo("other", "mobile")
+        named = Path(self.tmp.name, "cursor-projects")
+        (named / re.sub(r"[^A-Za-z0-9]", "-", str(tts).lstrip("/"))).mkdir(parents=True)
+        windows = Path(self.tmp.name, "workspaceStorage", "abc")
+        windows.mkdir(parents=True)
+        (windows / "workspace.json").write_text(json.dumps({"folder": mobile.as_uri()}))
+        projects.HISTORY = [(projects._cursor_projects, str(named)),
+                            (projects._cursor_windows, str(windows.parent))]
+        self.assertEqual(os.path.realpath(projects.where("agent_tts")), os.path.realpath(tts))
+        self.assertEqual(projects.where("mobile"), mobile)
+
+    def test_a_worktree_outside_its_repo_counts_as_the_repo(self):
+        app = self.make_repo("code", "app")
+        wt = Path(self.tmp.name, "worktrees", "app", "fix")
+        (app / ".git" / "worktrees" / "fix").mkdir(parents=True)
+        wt.mkdir(parents=True)
+        (wt / ".git").write_text(f"gitdir: {app / '.git' / 'worktrees' / 'fix'}\n")
+        windows = Path(self.tmp.name, "ws", "w1")
+        windows.mkdir(parents=True)
+        (windows / "workspace.json").write_text(json.dumps({"folder": wt.as_uri()}))
+        projects.HISTORY = [(projects._cursor_windows, str(windows.parent))]
+        self.assertEqual(projects.where("app"), app)
 
     def test_a_member_launches_in_its_repo_without_a_folder_given(self):
         oid = self.start_orch()
