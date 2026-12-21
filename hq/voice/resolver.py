@@ -4,7 +4,7 @@ Runs the fine-tuned model from settings (default ~/.hq/voice/models/cockpit-v3-1
 is rebuilt only when the tools or facts change. When Needle would not act, `fallback()` asks the reasoner in
 settings (Haiku through `claude -p`) with the same words, tools and facts. Every resolution is appended to
 ~/.hq/voice.jsonl with an id; what the person did next comes back as an `outcome` record with the same id. Those pairs are
-the learning loop's training data (plans/VOICE-LOOP.md).
+the learning loop's training data (voice/training/README.md).
 """
 from __future__ import annotations
 
@@ -113,8 +113,7 @@ class Resolver:
 
     def outcome(self, rid: str, what: dict) -> None:
         """What the person did after a voice command: ran it, picked it, dismissed it, or ran something else (corrected)."""
-        if self.s.get("learn", True):
-            self.log({"id": rid, "outcome": what})
+        self.log({"id": rid, "outcome": what})
 
     @staticmethod
     def public(r: dict) -> dict:

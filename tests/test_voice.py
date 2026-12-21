@@ -352,15 +352,16 @@ class FallbackTest(unittest.TestCase):
         self.assertTrue(got["act"])
         self.assertEqual(needed([["voice.wrong", {}]], S), 0.7, "recording a miss changes nothing on screen")
 
-    def test_outcomes_are_kept_only_while_learning_is_on(self):
+    def test_outcomes_are_always_kept(self):
+        """Sam: every command and what came of it is recorded; retraining from them is the person's call."""
         from hq.voice.resolver import Resolver
-        Resolver({**S, "learn": True}).outcome("abc123", {"what": "corrected", "command": ["dashboard.show", {}]})
-        Resolver({**S, "learn": False}).outcome("abc123", {"what": "ran"})
-        self.assertEqual([r["outcome"]["what"] for r in self.records()], ["corrected"])
+        Resolver(S).outcome("abc123", {"what": "corrected", "command": ["dashboard.show", {}]})
+        Resolver(S).outcome("abc123", {"what": "ran"})
+        self.assertEqual([r["outcome"]["what"] for r in self.records()], ["corrected", "ran"])
 
-    def test_learning_and_fallback_are_settings(self):
-        self.assertEqual((S["fallback"], S["learn"]), ("claude", True))
-        self.assertEqual(settings.update(S, {"fallback": "off", "learn": False})["fallback"], "off")
+    def test_fallback_is_a_setting(self):
+        self.assertEqual(S["fallback"], "claude")
+        self.assertEqual(settings.update(S, {"fallback": "off"})["fallback"], "off")
         with self.assertRaises(ValueError):
             settings.update(S, {"fallback": "gpt"})
 
@@ -397,7 +398,7 @@ class LearnTest(unittest.TestCase):
         for o in outcomes:
             self.log({"id": rid, "outcome": o})
 
-    def test_what_ken_did_becomes_labels(self):
+    def test_what_the_person_did_becomes_labels(self):
         from hq.voice import learn
         go = [{"name": "go_to", "arguments": {"place": "New billing tiers"}}]
         restore = [{"name": "window", "arguments": {"action": "restore"}}]
@@ -427,6 +428,37 @@ class LearnTest(unittest.TestCase):
         self.assertEqual(tools["stop"]["parameters"]["properties"]["sessions"]["items"]["enum"],
                          ["grafana panel", "iam policy"])
         self.assertIn("wrong", tools)
+
+    def test_base_data_comes_from_the_training_kit_once(self):
+        import gzip
+        import io
+        from hq.voice import learn
+        row = {"system": "view: the wall; orchestration Billing: not on screen; agents: A (red)", "query": "q",
+               "tools": [{"name": "go_to"}], "answers": []}
+        kit = Path(self.home) / "kit"
+        kit.mkdir()
+        (kit / "validation.jsonl.gz").write_bytes(gzip.compress((json.dumps(row) + "\n").encode()))
+        seed, url, urlopen = learn.SEED, learn.SEED_URL, learn.urllib.request.urlopen
+        self.addCleanup(setattr, learn, "SEED", seed)
+        self.addCleanup(setattr, learn.urllib.request, "urlopen", urlopen)
+        learn.SEED = kit
+        self.assertEqual([r["query"] for r in learn.base("validation")], ["q"], "from a checkout")
+        self.assertIn("wrong", [t["name"] for t in learn.base("validation")[0]["tools"]])
+        asked = []
+        learn.urllib.request.urlopen = lambda u, timeout=None: (asked.append(u), io.BytesIO(
+            gzip.compress((json.dumps({**row, "query": "online"}) + "\n").encode())))[1]
+        learn.SEED = Path(self.home) / "no-checkout"
+        self.assertEqual([r["query"] for r in learn.base("validation")], ["q"], "kept in ~/.hq after the first time")
+        self.assertEqual([r["query"] for r in learn.base("train")], ["online"], "an installed hq downloads it")
+        self.assertEqual(asked, [f"{url}/train.jsonl.gz"])
+
+    def test_the_training_kit_ships_the_base_data(self):
+        import gzip
+        kit = Path(__file__).resolve().parents[1] / "voice" / "training" / "data"
+        for name in ("train", "validation", "test"):
+            with gzip.open(kit / f"{name}.jsonl.gz", "rt") as f:
+                first = json.loads(f.readline())
+            self.assertEqual(set(first) - {"reasoning"}, {"system", "query", "tools", "answers"}, name)
 
     def test_the_gate_and_versions(self):
         from hq.voice import learn

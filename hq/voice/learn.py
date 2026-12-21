@@ -1,5 +1,5 @@
 """Needle's learning loop: the person's own voice commands become training data, a platform round trains on them, a gate
-decides, and a better model replaces the old one (plans/VOICE-LOOP.md).
+decides, and a better model replaces the old one (voice/training/README.md).
 
 1. Label. ~/.hq/voice.jsonl holds every command (words, screen, tools), the reasoner's answer when asked, and what
    happened next. Certain labels: "wrong" (said or clicked) and a dismissed "Did you mean" mean it was wrong; a pick,
@@ -15,6 +15,7 @@ decides, and a better model replaces the old one (plans/VOICE-LOOP.md).
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import re
@@ -22,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 from .. import core
@@ -35,7 +37,10 @@ DUE_MISSES, DUE_WEEKLY = 150, 50
 EFFECTS = {"answer", "done", "stop"}
 EFFECT_ACTIONS = {"submit the prompt", "wake", "lid mode off", "let the Mac sleep"}
 DEPTH = 18
-SEED = Path(__file__).resolve().parents[2] / "plans" / "needle-train" / "platform3"
+# The data the shared model (cockpit-v3) was trained on, in the repo's training kit (voice/training/data/). A source
+# checkout has it beside the package; an installed hq downloads it once. Either way it lands in ~/.hq/voice/learn/base.
+SEED = Path(__file__).resolve().parents[2] / "voice" / "training" / "data"
+SEED_URL = "https://raw.githubusercontent.com/Mvp2o-ai/hq/main/voice/training/data"
 
 
 def home() -> Path:
@@ -169,14 +174,28 @@ def augment(row: dict) -> dict:
     return {**row, "tools": row["tools"] + learned_tools(titles, sessions)}
 
 
+def seed(name: str) -> bytes:
+    """cockpit-v3's `name` file (train, validation, test), gzipped: from the checkout, else from the repo online."""
+    local = SEED / f"{name}.jsonl.gz"
+    if local.exists():
+        return local.read_bytes()
+    url = f"{SEED_URL}/{name}.jsonl.gz"
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            return r.read()
+    except OSError as exc:
+        raise HQError(f"could not download the base training data from {url}: {exc}") from exc
+
+
 def base(name: str) -> list[dict]:
     path = home() / "base" / f"{name}.jsonl"
     if not path.exists():
-        seed = SEED / f"{name}.jsonl"
-        if not seed.exists():
-            raise HQError(f"no base data at {path} (round 3's files: plans/needle-train/platform3/).")
+        try:
+            rows = gzip.decompress(seed(name))
+        except OSError as exc:
+            raise HQError(f"the base training data for {name} is not gzip: {exc}") from exc
         path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(seed, path)
+        path.write_bytes(rows)
     return [augment(r) for r in _jsonl(path)]
 
 
@@ -339,16 +358,13 @@ def status() -> dict:
             "due": len(since) >= DUE_MISSES or (len(since) >= DUE_WEEKLY and (last is None or last < week_ago)),
             "week": {"commands": len(week), "needle_alone": alone, "asked_reasoner": len(week) - alone,
                      "wrong": sum(1 for c in week if any(o.get("what") == "wrong" for o in c["outcomes"]))},
-            "model": current(), "versions": len([v for v in versions() if "round" in v]), "round": st,
-            "learn": settings_mod.load().get("learn", True)}
+            "model": current(), "versions": len([v for v in versions() if "round" in v]), "round": st}
 
 
 def start() -> None:
     """Run a round in the background (the cockpit's button); its progress is in state.json."""
     if state().get("phase") in ("labelling", "training", "gating"):
         raise HQError("a round is already running.")
-    if not settings_mod.load().get("learn", True):
-        raise HQError("learning is off (Voice settings).")
     _state(phase="starting")
     log = open(home() / "run.log", "a")
     subprocess.Popen([sys.executable, "-m", "hq", "learn", "run"], stdout=log, stderr=log, start_new_session=True)

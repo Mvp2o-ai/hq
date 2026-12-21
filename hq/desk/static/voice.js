@@ -72,7 +72,7 @@ function onVoice(m){
   strip();
 }
 
-// Learning (plans/VOICE-LOOP.md): each voice command has an id; what happened to it goes back as its outcome: ran,
+// Learning (voice/training/README.md): each voice command has an id; what happened to it goes back as its outcome: ran,
 // picked or dismissed from "Did you mean", or wrong ("that was wrong", or the strip's "wrong?"). What the person does by
 // hand in the next minute is kept as raw context ("followed"); a round's judge reads it, no rule here decides it.
 const who=n=>({needle:"Needle",claude:"Haiku",cursor:"Cursor",codex:"Codex"})[n]||n;
@@ -250,7 +250,7 @@ function popover(){
    </fieldset>
    <fieldset><legend>Learning</legend>
     <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, about 5 s)</small></label>
-    <label class="vinline"><input type="checkbox" name="learn" ${s.learn?"checked":""}> Learn from what I do next, and retrain Needle from it</label>
+    <p class="vmuted">Every command and what you did next is kept in ~/.hq/voice.jsonl, on this Mac. Training a round on them is up to you.</p>
     <div id="vlearn">${learnStatus()}</div>
    </fieldset>
    <label class="vinline"><input type="checkbox" name="sounds" ${s.sounds?"checked":""}> A tick when a command runs, a low tone when none matched</label>
@@ -268,7 +268,7 @@ function learnStatus(){
   return `<p class="vmuted">${l.labelled} commands labelled · ${l.misses_since} misses since the last round${l.due?" · <b>a round is due</b>":""}<br>
    This week: ${w.commands||0} commands, Needle alone on ${w.needle_alone||0}, Haiku asked on ${w.asked_reasoner||0}, marked wrong ${w.wrong||0}<br>
    Model: ${esc((l.model.model||"").split("/").pop())}${last?"<br>"+esc(last):""}${l.error?`<br><span class="verr">${esc(l.error)}</span>`:""}</p>
-   <div class="vactions" style="justify-content:flex-start"><button type="button" class="btn" data-cmd="learn.start" ${busy||!l.learn?"disabled":""} title="Trains on the Cactus platform: spends one run of your plan">Train a round now</button>
+   <div class="vactions" style="justify-content:flex-start"><button type="button" class="btn" data-cmd="learn.start" ${busy?"disabled":""} title="Trains on the Cactus platform: spends one run of your plan">Train a round now</button>
    ${l.versions?`<button type="button" class="btn" data-cmd="learn.revert" title="Go back to the model before this one">Revert model</button>`:""}</div>`;
 }
 
@@ -282,7 +282,7 @@ function saveSettings(d){
     submit:d.get("submit"),followups,command_pause:n("command_pause"),trigger_lapse:n("trigger_lapse"),
     submit_wait:n("submit_wait"),followup_window:n("followup_window"),threshold:n("threshold")/100,
     threshold_effects:n("threshold_effects")/100,sounds:!!d.get("sounds"),
-    fallback:d.get("fallback")?(V.settings.fallback!=="off"?V.settings.fallback:"claude"):"off",learn:!!d.get("learn")}});
+    fallback:d.get("fallback")?(V.settings.fallback!=="off"?V.settings.fallback:"claude"):"off"}});
 }
 
 // ----- Commands voice adds (they also work from clicks, keys and the palette) --------------------------

@@ -1,7 +1,7 @@
 """Transcript segments in, what to do with them out. Pure: the caller passes the time (seconds).
 
 Everything said is dictation to the focused window unless a sentence starts with the trigger ("hey cockpit").
-The rules (plans/VOICE.md, "The two kinds of speech"):
+The rules:
   - the trigger counts only at the start of a segment or of a sentence in it (after . ! ?), so "Sounds good. Hey
     cockpit, go back" dictates "Sounds good." and runs the rest; inside a sentence it is dictated;
   - a segment ending in the trigger's first word(s) holds them back until the next segment or `hold_split`, so a

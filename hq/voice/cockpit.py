@@ -1,6 +1,6 @@
 """The cockpit as Needle was trained to see it, and its answers back as desk commands.
 
-Needle's fine-tune (plans/needle-train/cockpit5.py) learned five tools whose enums are the names on screen, plus
+Needle's fine-tune (voice/training/cockpits.py) learned five tools whose enums are the names on screen, plus
 the screen as facts in `system`. `Screen` builds exactly that from the desk's state and the page's view, keeping
 the names it gave out mapped to ids. `commands()` turns Needle's calls into COMMANDS runs with a fixed table over
 those names: it never looks at the words that were said.
@@ -128,7 +128,7 @@ class Screen:
 
     def tools(self, learned: bool = False) -> list[dict]:
         """Needle's five trained tools (plus answer); `learned` adds the functions the reasoner has and Needle does not
-        yet (done, stop). Needle gets them when a learning round passes the gate with them (plans/VOICE-LOOP.md)."""
+        yet (done, stop). Needle gets them when a learning round passes the gate with them (voice/training/README.md)."""
         titles = list(self.orchs)
         places = titles + list(self.sessions) + [WALL, NEEDS]
         names = list(dict.fromkeys(n for names in self.agents.values() for n in names))

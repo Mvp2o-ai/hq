@@ -1,0 +1,427 @@
+[
+ [
+  "Fix login redirect",
+  "Login redirect tests",
+  "Login page copy"
+ ],
+ [
+  "Update search ranking",
+  "Search ranking weights",
+  "Ranking page layout"
+ ],
+ [
+  "Migrate auth tokens",
+  "Auth token rotation",
+  "KMS key aliases"
+ ],
+ [
+  "Refactor payment retry",
+  "Payment retry alerts",
+  "Retry queue metrics"
+ ],
+ [
+  "Improve mobile push",
+  "Mobile push analytics",
+  "Push opt-in copy"
+ ],
+ [
+  "V2 invoice templates",
+  "Invoice templates export",
+  "Template preview modal"
+ ],
+ [
+  "New onboarding checklist",
+  "Onboarding checklist copy",
+  "Checklist progress bar"
+ ],
+ [
+  "Update docs sidebar",
+  "Docs sidebar search",
+  "Sidebar collapse animation"
+ ],
+ [
+  "Add batch export",
+  "Batch export retries",
+  "CSV export limits"
+ ],
+ [
+  "Fix video playback",
+  "Video playback metrics",
+  "Stutter detection threshold"
+ ],
+ [
+  "Remove legacy cron",
+  "Legacy cron cleanup",
+  "Cron job alerts"
+ ],
+ [
+  "Drop old cookies",
+  "Old cookie banner",
+  "Cookie flags audit"
+ ],
+ [
+  "Add AI summary",
+  "AI summary tuning",
+  "Card layout grid"
+ ],
+ [
+  "New prompt templates",
+  "Prompt templates library",
+  "Editor shortcuts"
+ ],
+ [
+  "Improve model fallback",
+  "Model fallback alerts",
+  "Routing logic tests"
+ ],
+ [
+  "Refactor image resize",
+  "Image resize presets",
+  "Resize pipeline timeouts"
+ ],
+ [
+  "Add team invite",
+  "Team invite expiry",
+  "Invite email layout"
+ ],
+ [
+  "Add new tab",
+  "New tab shortcut",
+  "Tab ordering"
+ ],
+ [
+  "Update API rate limits",
+  "API rate limits docs",
+  "Rate limit headers"
+ ],
+ [
+  "Fix checkout coupon",
+  "Checkout coupon UI",
+  "Coupon rounding tests"
+ ],
+ [
+  "New search autocomplete",
+  "Search autocomplete ranking",
+  "Search index sharding"
+ ],
+ [
+  "Refactor theme tokens",
+  "Theme tokens docs",
+  "Docs navigation tabs"
+ ],
+ [
+  "Improve crash reporting",
+  "Crash reporting grouping",
+  "Email report schedule"
+ ],
+ [
+  "Fix upload timeout",
+  "Upload timeout retries",
+  "Timeout alert thresholds"
+ ],
+ [
+  "New audit log",
+  "Audit log export",
+  "Log export picker"
+ ],
+ [
+  "Update Android widget",
+  "Android widget sizes",
+  "Widget refresh intervals"
+ ],
+ [
+  "Add offline mode",
+  "Offline mode sync",
+  "Banner dismiss state"
+ ],
+ [
+  "Fix iOS keyboard",
+  "iOS keyboard tests",
+  "Keyboard overlap spacing"
+ ],
+ [
+  "Migrate docs",
+  "Docs build cache",
+  "MDX component library"
+ ],
+ [
+  "Refactor notification dispatcher",
+  "Notification dispatcher retries",
+  "Dispatcher queue depth"
+ ],
+ [
+  "Add video chapters",
+  "Video chapters export",
+  "Chapter markers UI"
+ ],
+ [
+  "New podcast feed",
+  "Podcast feed validation",
+  "Feed parser errors"
+ ],
+ [
+  "Update image CDN",
+  "Image CDN purge",
+  "CDN cache headers"
+ ],
+ [
+  "Fix audio normalization",
+  "Audio normalization presets",
+  "Loudness meter display"
+ ],
+ [
+  "Add vector search",
+  "Vector index rebuild",
+  "Search index sizing"
+ ],
+ [
+  "Improve LLM output",
+  "LLM output schema",
+  "Output parsing errors"
+ ],
+ [
+  "V2 chat history",
+  "Chat history export",
+  "History retention policy"
+ ],
+ [
+  "Remove feature flag",
+  "Feature flag cleanup",
+  "Flag shim notice"
+ ],
+ [
+  "Add GitHub PR",
+  "PR template variables",
+  "GitHub action cache"
+ ],
+ [
+  "Fix Docker build",
+  "Docker build cache",
+  "Build cache keys"
+ ],
+ [
+  "Migrate Terraform modules",
+  "Terraform module versions",
+  "Module release notes"
+ ],
+ [
+  "Update Kubernetes probes",
+  "Kubernetes probe timeouts",
+  "Node pool sizing"
+ ],
+ [
+  "New Redis eviction",
+  "Redis eviction metrics",
+  "Eviction policy rollout"
+ ],
+ [
+  "Add log retention",
+  "Log retention alerts",
+  "Retention tier pricing"
+ ],
+ [
+  "Fix CI flaky",
+  "Flaky test quarantine",
+  "CI runner labels"
+ ],
+ [
+  "Improve search typo",
+  "Search typo tolerance",
+  "Results paging bug"
+ ],
+ [
+  "Refactor checkout state",
+  "Checkout state tests",
+  "State machine diagram"
+ ],
+ [
+  "Add Apple Pay",
+  "Apple Pay receipts",
+  "Payment option order"
+ ],
+ [
+  "New subscription proration",
+  "Subscription proration preview",
+  "Proration rounding fix"
+ ],
+ [
+  "Update tax rate",
+  "Tax rate sync",
+  "Rate table density"
+ ],
+ [
+  "Fix invoice PDF",
+  "Invoice PDF layout",
+  "PDF font fallback"
+ ],
+ [
+  "Add 2FA recovery",
+  "Recovery code emails",
+  "2FA prompt copy"
+ ],
+ [
+  "Migrate password hashes",
+  "Password hashes audit",
+  "Argon2 cost tuning"
+ ],
+ [
+  "New passkey enrollment",
+  "Passkey enrollment copy",
+  "Enrollment email timing"
+ ],
+ [
+  "Fix OAuth callback",
+  "OAuth callback logging",
+  "Callback loop metrics"
+ ],
+ [
+  "Update session timeout",
+  "Session timeout banner",
+  "Banner copy refresh"
+ ],
+ [
+  "Add SCIM provisioning",
+  "SCIM group sync",
+  "Provisioning error log"
+ ],
+ [
+  "Improve ranking explainability",
+  "Ranking explainability tooltips",
+  "Tooltip copy review"
+ ],
+ [
+  "New dataset lineage",
+  "Dataset lineage graph",
+  "Lineage zoom controls"
+ ],
+ [
+  "Add schema drift",
+  "Schema drift checks",
+  "Drift alert routing"
+ ],
+ [
+  "Fix ETL backfill",
+  "ETL backfill progress",
+  "Backfill duplicate metrics"
+ ],
+ [
+  "Migrate warehouse",
+  "Warehouse cost dashboard",
+  "Iceberg table compaction"
+ ],
+ [
+  "Update data retention",
+  "Data retention jobs",
+  "Job schedule editor"
+ ],
+ [
+  "Refactor metrics ingestion",
+  "Metrics ingestion batching",
+  "Ingestion batch size"
+ ],
+ [
+  "Add CSV schema",
+  "CSV schema validation",
+  "Validation error banner"
+ ],
+ [
+  "New cohort builder",
+  "Cohort builder filters",
+  "Filter chips UI"
+ ],
+ [
+  "Improve dashboard load",
+  "Dashboard load metrics",
+  "Load time budget"
+ ],
+ [
+  "Update empty state",
+  "Empty state copy",
+  "Art asset compression"
+ ],
+ [
+  "Add keyboard shortcuts",
+  "Shortcuts modal focus",
+  "Modal focus trap"
+ ],
+ [
+  "New settings sidebar",
+  "Settings sidebar icons",
+  "Icon set refresh"
+ ],
+ [
+  "Migrate tabs component",
+  "Tabs component tests",
+  "Tab overflow menu"
+ ],
+ [
+  "Improve offline caching",
+  "Offline cache limits",
+  "Caching strategy docs"
+ ],
+ [
+  "Add push notification",
+  "Push notification sounds",
+  "Notification sound licensing"
+ ],
+ [
+  "Fix deep link",
+  "Deep link tests",
+  "Link routing table"
+ ],
+ [
+  "Update app store",
+  "App store screenshots",
+  "Store listing copy"
+ ],
+ [
+  "Refactor docs search",
+  "Docs search synonyms",
+  "Search index rebuild"
+ ],
+ [
+  "New API reference",
+  "API reference search",
+  "Reference pages nav"
+ ],
+ [
+  "Update changelog format",
+  "Changelog RSS feed",
+  "Release note style guide"
+ ],
+ [
+  "Add code sample",
+  "Code sample tests",
+  "Sample tabs keyboard"
+ ],
+ [
+  "Fix broken docs",
+  "Docs link checker",
+  "Broken link report"
+ ],
+ [
+  "Improve LLM eval",
+  "LLM eval datasets",
+  "Eval harness limits"
+ ],
+ [
+  "Add agent tool",
+  "Agent tool timeouts",
+  "Tool retry policy"
+ ],
+ [
+  "New embedding model",
+  "Embedding model benchmarks",
+  "Model rollout percentage"
+ ],
+ [
+  "Migrate prompt files",
+  "Prompt file linting",
+  "YAML config keys"
+ ],
+ [
+  "Update guardrail",
+  "Guardrail threshold alerts",
+  "Threshold tuning dashboard"
+ ]
+]

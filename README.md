@@ -81,7 +81,20 @@ shared as a release asset; `hq voice setup` downloads it. Speech to text is Deep
 key, or the browser's own recognition without one. When the model is unsure, Claude Haiku (through
 your `claude` login) picks or asks.
 
-To train a model of your own (your phrasing, your commands): [voice/training](voice/training/README.md).
+### It learns from you
+
+Voice is built as a self-improvement loop, the kind people call a data flywheel or Karpathy loop:
+use → record → label → retrain → gate → promote.
+
+- **Always recorded.** Every voice command is kept in `~/.hq/voice.jsonl` on your Mac, with what the
+  model chose and what you did next: ran it, picked another from "Did you mean", said "that was
+  wrong", or did something else by hand. It never leaves your Mac.
+- **Retraining is your call.** `hq learn status` shows how many commands are labelled and whether a
+  round is due. `hq learn run` (or **Train a round now** in the cockpit's Voice settings) turns your
+  commands into training data, fine-tunes on the Cactus platform, and keeps the new model only if it
+  beats the current one on a held-out part of your own commands. `hq learn revert` goes back.
+- **Or take the data elsewhere.** The log is plain JSONL: use it with the kit in
+  [voice/training](voice/training/README.md), which is also how the shared model was made.
 
 ## Intake: work arriving by itself (optional)
 
