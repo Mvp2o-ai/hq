@@ -26,6 +26,8 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -227,6 +229,16 @@ def take_back(names: set[str]) -> list[str]:
     return notes
 
 
+def guess_person() -> tuple[str, str]:
+    """(handle, name) from the account's full name: "Sam Lee" gives ("sam", "Sam"); else the login name."""
+    try:
+        first = (pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].split() or [""])[0]
+    except KeyError:
+        first = ""
+    handle = os.environ.get("HQ_HUMAN") or re.sub(r"[^a-z0-9-]", "", first.lower()) or getpass.getuser().lower()
+    return handle, first or handle.capitalize()
+
+
 def ask(question: str, default: str) -> str:
     return input(f"{question} [{default}]: ").strip() or default
 
@@ -236,11 +248,10 @@ def setup(yes: bool = False, link: bool = False, force: bool = False, config_onl
     path = core.home() / config.FILE
     if not path.exists():
         found = found_harnesses()
-        handle = os.environ.get("HQ_HUMAN") or getpass.getuser().lower()
-        name, repos = handle.capitalize(), guess_repos()
+        (handle, name), repos = guess_person(), guess_repos()
         if not yes:
             handle = ask("Your handle on the bus", handle)
-            name = ask("What agents call you", handle.capitalize())
+            name = ask("What agents call you", name)
             repos = ask("Where your repos live", repos)
         if not found:
             notes.append(f"no agent CLI found on PATH (hq knows: {', '.join(harness.profiles())})")

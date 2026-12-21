@@ -111,6 +111,17 @@ class Setup(SetupTest):
         self.assertIn("ghost: not installed, so nothing placed for it", self.hq("setup", "--yes"))
         self.assertFalse(self.skills.exists())
 
+    def test_the_defaults_come_from_the_accounts_full_name(self):
+        from hq import setup
+        saved_env, saved_pwd = os.environ.pop("HQ_HUMAN", None), setup.pwd.getpwuid
+        setup.pwd.getpwuid = lambda uid: type("P", (), {"pw_gecos": "Ana María López"})()
+        try:
+            self.assertEqual(setup.guess_person(), ("ana", "Ana"))
+        finally:
+            setup.pwd.getpwuid = saved_pwd
+            if saved_env is not None:
+                os.environ["HQ_HUMAN"] = saved_env
+
     def test_config_only_writes_the_config_and_places_nothing(self):
         out = self.hq("setup", "--yes", "--config-only")
         self.assertIn("wrote", out)
