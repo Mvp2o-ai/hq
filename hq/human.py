@@ -8,7 +8,7 @@ deleted: Claude keeps the conversation, and Resume under Closed brings it back.
 from __future__ import annotations
 
 from . import address as addr
-from . import core, harness, projects, state
+from . import core, harness, projects, seat, state
 from . import orch as orch_mod
 from .core import HQError
 
@@ -75,7 +75,7 @@ def reopen_session(session_id: str) -> None:
     c = state.closed_sessions(core.events()).get(session_id)
     if c is None:
         raise HQError(f"{session_id[:8]} is not a closed session.")
-    harness.adapter(c.get("harness")).resume(session_id, None, c.get("cwd") or None)
+    seat.resume(session_id, None, c.get("cwd") or None, c.get("harness"))
     core.append({"kind": "session.shown", "from": addr.HUMAN, "session": session_id})
 
 

@@ -2,8 +2,10 @@
 
 The project is the main repo's folder name, so every worktree of `web` is project `web`.
 The task comes from, in order:
-  1. HQ_ADDRESS in the environment (set when hq launches the agent);
-  2. a binding stored against the agent's session id (Claude Code's CLAUDE_CODE_SESSION_ID);
+  1. a binding stored against the agent's session id (Claude Code's CLAUDE_CODE_SESSION_ID): hq writes it
+     at launch and when it seats a session, so a seat can move to another session;
+  2. HQ_ADDRESS in the environment (set when hq launches the agent; the cockpit's is the person's handle,
+     and that one always wins);
   3. a binding stored against its worktree path (harnesses without a session id: Cursor, Codex).
 With none of these the agent is unbound and its address is the bare project.
 """
@@ -140,15 +142,15 @@ def whoami(cwd: str | None = None) -> Identity:
     cwd = cwd or os.getcwd()
     harness, session = current_session()
     env_address = os.environ.get("HQ_ADDRESS", "").strip()
-    if env_address:
-        validate(env_address)
-        project, task = split(env_address)
-        return Identity(env_address, project, task, "env", session, harness, cwd)
-    if session:
+    if session and env_address != HUMAN:
         bound = _read_binding(_session_file(session))
         if bound:
             project, task = split(bound)
             return Identity(bound, project, task, "session", session, harness, cwd)
+    if env_address:
+        validate(env_address)
+        project, task = split(env_address)
+        return Identity(env_address, project, task, "env", session, harness, cwd)
     bound = _read_binding(_worktree_file(worktree_root(cwd)))
     if bound:
         project, task = split(bound)

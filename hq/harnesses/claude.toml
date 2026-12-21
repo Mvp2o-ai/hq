@@ -5,6 +5,7 @@ name = "claude"
 binary = "claude"
 style = "managed"                      # the CLI runs and lists its own background sessions
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
+transcript = "~/.claude/projects/*/{session}.jsonl"   # its conversation: a card shows the first prompt
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
        "permission_mode", "connectors", "mcp", "plugins"]
@@ -45,6 +46,8 @@ started_per_second = 1000              # startedAt is in milliseconds
 # task's outcome (working, blocked, done) and can say working while the process sits idle. A busy
 # process is working; otherwise blocked wins; then the live status; else the state.
 state   = ["status=busy", "state=blocked", "status", "state"]
+# A stopped background session stays in the list with no status: no process runs. Ringing resumes it.
+process = "status"
 
 [plugins]                              # how to read the plugins command's JSON rows
 id      = "id"                         # "hq@hq": the plugin's name before the @

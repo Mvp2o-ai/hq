@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from . import core, harness, state
+from . import core, harness, seat, state
 from .core import HQError
 
 
@@ -27,11 +27,10 @@ def _targets(snap: state.Snapshot, to: str, sender: str):
 def _deliver(adapter_name: str | None, session: str, cwd: str | None, prompt: str,
              live: harness.Session | None) -> str | None:
     """Resume a session that is gone, ring an idle one. Returns how, or None when left alone."""
-    adapter = harness.adapter(adapter_name)
     if live is None:
-        adapter.resume(session, prompt, cwd)
+        seat.resume(session, prompt, cwd, adapter_name, listed=True)
         return "resumed"
-    return "rang" if adapter.ring(live, prompt) else None
+    return "rang" if harness.adapter(adapter_name).ring(live, prompt) else None
 
 
 def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) -> str | None:
@@ -45,11 +44,12 @@ def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) 
 
 
 def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
-    """Resume members whose session is gone, and ring idle ones; leave working ones alone."""
+    """Resume members whose session is gone, and ring ones between turns; leave working ones alone.
+    Blocked counts: a member that asked the person still reads mail that arrives meanwhile."""
     notes = []
     for o, m in pairs:
         member_state = state.member_state(snap, m)
-        if member_state not in ("paused", "stopped", "idle"):
+        if member_state not in ("paused", "stopped", "idle", "blocked"):
             continue
         if not m.session:
             notes.append(f"{m.address} has no session to resume")

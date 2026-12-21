@@ -221,6 +221,31 @@ class DeskTest(HQTest):
         self.assertNotIn("loose-t", [s["session"] for s in data["sessions"]])
         self.assertIn("already", self.act("session.track", {"session": "loose-t"})[1]["error"])
 
+    def test_dropping_a_session_card_seats_it_and_on_an_agent_replaces_that_agent(self):
+        oid = self.start_orch()
+        self.fake.live.update({"loose-a": "idle", "loose-b": "idle"})
+        self.keyed()
+        r = self.act("member.seat", {"orch": oid, "session": "loose-a", "replace": ""})[1]["result"]
+        self.assertEqual(r["member"], f"tmp/{oid}")
+        r = self.act("member.seat", {"orch": oid, "session": "loose-b", "replace": f"tmp/{oid}"})[1]["result"]
+        self.assertIn("stopped the replaced session loose-a", " ".join(r["notes"]))
+        data = self.get_json("/api/state")
+        member = next(m for m in data["orchestrations"][0]["members"] if m["address"] == f"tmp/{oid}")
+        self.assertEqual(member["session"], "loose-b")
+        self.assertEqual(self.fake.stopped, ["loose-a"])
+
+    def test_bring_here_is_shared_with_agents_through_the_log(self):
+        self.fake.live["tab-s"] = "busy"
+        self.fake.kinds["tab-s"] = "interactive"
+        self.hq("bring", "tab-s")                          # an agent asked for it from the CLI
+        self.keyed()
+        self.assertEqual(self.get_json("/api/state")["bringing"], ["tab-s"])
+        self.fake.live.pop("tab-s")
+        self.desk.build_state()
+        self.desk.check_bringing()
+        self.assertEqual(self.fake.resumed[-1][0], "tab-s")
+        self.assertEqual(self.get_json("/api/state")["bringing"], [])
+
     def test_show_in_terminal_only_for_a_session_in_a_tab(self):
         from hq import terminal
         self.assertEqual(terminal.tty_path("ttys012\n"), "/dev/ttys012")

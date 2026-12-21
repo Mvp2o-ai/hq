@@ -14,6 +14,7 @@ Which harnesses are on, and which one hq uses when nobody says: [harnesses] in c
 """
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -44,6 +45,7 @@ class Session:
     kind: str              # background or interactive
     raw_state: str
     started: float | None = None
+    process: str | None = None  # what its process does now (busy, idle, waiting); "" when none runs; None when the harness does not say
 
     @property
     def state(self) -> str:
@@ -60,7 +62,7 @@ class Adapter(Protocol):
     def sessions(self) -> list[Session]: ...
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
                worktree: str | None = None, permission_mode: str | None = None) -> Session: ...
-    def resume(self, session: str, prompt: str | None, cwd: str | None) -> None: ...
+    def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None: ...
     def stop(self, session: Session) -> None: ...
     def remove(self, session: Session) -> None: ...
     def ring(self, session: Session, prompt: str) -> bool: ...
@@ -153,7 +155,8 @@ class Managed:
                 harness=self.name, session=sid, handle=str(_first(r, spec.get("handle")) or sid[:8]),
                 cwd=r.get(spec.get("cwd", "cwd")) or "", name=r.get(spec.get("name", "name")) or "",
                 kind=r.get(spec.get("kind", "kind")) or "", raw_state=_state(r, spec.get("state", [])),
-                started=started / spec.get("started_per_second", 1) if started else None))
+                started=started / spec.get("started_per_second", 1) if started else None,
+                process=str(r.get(spec["process"]) or "") if spec.get("process") else None))
         return found
 
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
@@ -174,9 +177,44 @@ class Managed:
                     return s
         raise HQError(f"launched, but could not find the new session in {self.name}'s list: {out.strip()[:300]}")
 
-    def resume(self, session: str, prompt: str | None, cwd: str | None) -> None:
-        """Continue a stopped session in the background, with a new prompt or none."""
-        self._run("resume", cwd=cwd, session=session, prompt=prompt or "")
+    def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None:
+        """Continue a stopped session in the background, with a new prompt or none. Returns the id it runs
+        as, when the CLI says. Claude resumes a session that is still running as a copy with a new id: two
+        agents on one conversation and one folder. hq never wants that, so a copy is stopped and refused."""
+        out = self._run("resume", cwd=cwd, session=session, prompt=prompt or "")
+        match = re.search(self.p.get("launch", {}).get("handle_regex", r"$^"), out)
+        if not match or session.startswith(match.group(1)):
+            return session if match else None
+        copy = next((s for s in self.sessions() if s.handle == match.group(1)), None)
+        if copy is not None:
+            self.stop(copy)
+        raise HQError(f"{session[:8]} was still running, so {self.name} started a copy ({match.group(1)}); "
+                      "hq stopped the copy. Ring the running session instead of resuming it.")
+
+    def transcript(self, session: str) -> Path | None:
+        """The file the CLI keeps the conversation in, when its profile says where."""
+        pattern = self.p.get("transcript")
+        if not pattern or not session:
+            return None
+        found = glob.glob(os.path.expanduser(pattern.replace("{session}", glob.escape(session))))
+        return Path(found[0]) if found else None
+
+    def first_prompt(self, session: str) -> str:
+        """What the person (or hq's kickoff) first asked the session: what it is about. "" when unknown."""
+        path = self.transcript(session)
+        if path is None:
+            return ""
+        try:
+            with path.open() as f:
+                for n, line in enumerate(f):
+                    if n > 400:
+                        break
+                    text = _prompt_text(line)
+                    if text:
+                        return text
+        except OSError:
+            pass
+        return ""
 
     def stop(self, session: Session) -> None:
         self._run("stop", handle=session.handle, session=session.session)
@@ -184,14 +222,24 @@ class Managed:
     def remove(self, session: Session) -> None:
         self._run("remove", handle=session.handle, session=session.session)
 
-    def ring(self, session: Session, prompt: str) -> bool:
-        """Hand a prompt to a live session that is between turns; False when it cannot be rung now
-        (it reads its mail at its next `hq wait`)."""
+    def ringable(self, session: Session) -> bool:
+        """Between turns: no process running, or one sitting idle. A busy process is left to read its mail
+        at its next `hq wait`, and one waiting on a person (a permission prompt) is left to the person."""
         how = self.p.get("ring", {})
-        if "ring" not in self.can or session.state != "idle" or session.kind not in how.get("kinds", [session.kind]):
+        if "ring" not in self.can or session.kind not in how.get("kinds", [session.kind]):
             return False
-        if how.get("how") == "restart":
-            self.stop(session)
+        if session.process is not None:
+            return session.process in ("", "idle")
+        return session.state == "idle"
+
+    def ring(self, session: Session, prompt: str) -> bool:
+        """Hand a prompt to a session that is between turns; False when it cannot be rung now
+        (it reads its mail at its next `hq wait`)."""
+        if not self.ringable(session):
+            return False
+        if self.p.get("ring", {}).get("how") == "restart" or session.process == "":
+            if session.process != "":                     # a stopped session needs no stop
+                self.stop(session)
             self.resume(session.session, prompt, session.cwd or None)
             return True
         self._run("ring", cwd=session.cwd or None, handle=session.handle, session=session.session, prompt=prompt)
@@ -213,6 +261,38 @@ class Managed:
         rows = json.loads(self._run("plugins", timeout=60) or "[]")
         return {str(r.get(spec.get("id", "id")) or "").split("@")[0] for r in rows
                 if r.get(spec.get("enabled", "enabled"), True)}
+
+
+def _prompt_text(line: str) -> str:
+    """The person's words in one transcript line (Claude Code's JSONL), skipping tool results, meta lines and
+    slash-command echoes."""
+    try:
+        row = json.loads(line)
+    except ValueError:
+        return ""
+    if row.get("type") != "user" or row.get("isMeta"):
+        return ""
+    content = (row.get("message") or {}).get("content")
+    if isinstance(content, list):
+        content = " ".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    text = " ".join(str(content or "").split())
+    return "" if text.startswith("<") else text
+
+
+_PROMPTS: dict[str, str] = {}
+
+
+def first_prompt(s: Session) -> str:
+    """A session's first prompt, kept once found (it never changes)."""
+    if s.session not in _PROMPTS:
+        try:
+            text = adapter(s.harness).first_prompt(s.session) if hasattr(adapter(s.harness), "first_prompt") else ""
+        except HQError:
+            text = ""
+        if not text:
+            return ""
+        _PROMPTS[s.session] = text[:300]
+    return _PROMPTS[s.session]
 
 
 def connector_key(name: str) -> str:

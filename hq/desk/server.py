@@ -34,7 +34,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import awake, core, harness, human, intake, launch, projects, state, terminal, verbs
+from .. import awake, core, harness, human, intake, launch, projects, seat, state, terminal, verbs
 from ..core import HQError, parse_duration
 from . import commands as commands_mod
 from .terms import Terms
@@ -88,7 +88,6 @@ class Desk:
         self.origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
         self.terms = Terms()
         self.watchers: set[web.WebSocketResponse] = set()
-        self.bringing: dict[str, dict] = {}     # session id -> {"since", "cwd", "harness"}
         self.notes: list[dict] = []             # things that happened outside a request (a session brought over)
         self.lines: dict[str, tuple[float, list[str]]] = {}
         self.sessions: list[harness.Session] = []
@@ -107,6 +106,7 @@ class Desk:
     def build_state(self) -> dict:
         snap = state.snapshot()
         self.sessions = snap.sessions
+        self.log_changes(snap.sessions)
         data = state.state(include_finished=True, snap=snap)
         by_id = {s.session: s for s in snap.sessions}
         # Finished ones carry their full detail too, so the page can open them.
@@ -125,27 +125,38 @@ class Desk:
         data["projects"] = projects.known()
         data["colors"] = {p["repo"]: {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]} for p in data["projects"]}
         data["shells"] = [{**w, "project": projects.of_folder(w["cwd"])} for w in self.terms.shells()]
-        data["bringing"] = list(self.bringing)
+        data["bringing"] = list(seat.pending(snap.events))
         data["notes"] = self.notes[-5:]
         data["human"] = addr.HUMAN
         data["build"] = self.build
         self.last_state = data
         return data
 
-    def check_bringing(self) -> None:
-        """A Terminal session the person asked to bring here comes over once it has exited there."""
-        live = {s.session for s in self.sessions}
-        for sid, info in list(self.bringing.items()):
-            if sid in live:
-                if time.time() - info["since"] > 3600:
-                    del self.bringing[sid]
+    def log_changes(self, sessions: list[harness.Session]) -> None:
+        """Every change in a Terminal session's state, with the harness's own words, to
+        ~/.hq/logs/session-states.jsonl: a card that showed Idle while its agent worked can be checked
+        against what the harness said at that moment."""
+        seen = getattr(self, "seen_states", {})
+        lines = []
+        for s in sessions:
+            if s.kind == "background":
                 continue
-            del self.bringing[sid]
-            try:
-                harness.adapter(info["harness"]).resume(sid, None, info["cwd"])
-                self.notes.append({"ts": core.iso(core.now()), "text": f"brought session {sid[:8]} here"})
-            except HQError as exc:
-                self.notes.append({"ts": core.iso(core.now()), "text": f"could not bring {sid[:8]} here: {exc}"})
+            now = (s.state, s.process, s.raw_state)
+            if seen.get(s.session) != now:
+                lines.append(json.dumps({"ts": core.iso(core.now()), "session": s.session, "name": s.name,
+                                         "state": s.state, "process": s.process, "raw": s.raw_state}))
+            seen[s.session] = now
+        self.seen_states = seen
+        if lines:
+            folder = core.home() / "logs"
+            folder.mkdir(exist_ok=True)
+            with (folder / "session-states.jsonl").open("a") as f:
+                f.write("\n".join(lines) + "\n")
+
+    def check_bringing(self) -> None:
+        """A Terminal session asked to come here (by the person or an agent) comes over once it has exited there."""
+        for text in seat.finish_brings(self.sessions):
+            self.notes.append({"ts": core.iso(core.now()), "text": text})
 
     def last_lines(self, session_id: str, count: int = 3) -> list[str]:
         cached = self.lines.get(session_id)
@@ -177,12 +188,12 @@ class Desk:
         if name == "awake.sleep":
             return {"released": awake.release_all(addr.HUMAN)}
         if name == "session.resume":
-            harness.adapter(a.get("harness")).resume(a["session"], None, a.get("cwd"))
-            return {"resumed": a["session"]}
+            return {"resumed": seat.resume(a["session"], None, a.get("cwd"), a.get("harness"))}
         if name == "session.bring":
-            self.bringing[a["session"]] = {"since": time.time(), "cwd": a.get("cwd"),
-                                           "harness": a.get("harness") or harness.default()}
-            return {"waiting": a["session"]}
+            return {"waiting": a["session"], "note": seat.bring(a["session"], by=addr.HUMAN)}
+        if name == "member.seat":
+            o, m, notes = seat.seat(str(a["session"]), a["orch"], replace=a.get("replace") or None, by=addr.HUMAN)
+            return {"orch": o.id, "member": m.address, "notes": notes}
         if name == "orch.done":
             return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
         if name == "orch.reopen":
@@ -211,7 +222,7 @@ class Desk:
             terminal.show(live.handle)                              # an interactive session's handle is its pid
             return {"shown": a["session"]}
         if name == "session.bring.cancel":
-            self.bringing.pop(a["session"], None)
+            seat.unbring(a["session"], by=addr.HUMAN)
             return {}
         if name == "orch.start":
             known = {p["repo"]: p for p in projects.known()}
@@ -239,7 +250,7 @@ def _live_json(live: harness.Session | None) -> dict | None:
     if live is None:
         return None
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name,
-            "attachable": live.kind == "background"}
+            "prompt": harness.first_prompt(live), "attachable": live.kind == "background"}
 
 
 def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
@@ -447,7 +458,7 @@ async def push(desk: Desk) -> None:
 async def pusher(desk: Desk) -> None:
     while True:
         try:
-            if desk.watchers or desk.bringing:
+            if desk.watchers or seat.pending():
                 if not desk.watchers:
                     await asyncio.to_thread(lambda: (desk.build_state(), desk.check_bringing()))
                 else:

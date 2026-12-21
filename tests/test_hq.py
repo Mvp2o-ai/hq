@@ -36,12 +36,15 @@ class FakeHarness:
 
     def __init__(self):
         self.live: dict[str, str] = {}       # session -> raw state
+        self.kinds: dict[str, str] = {}      # session -> interactive, for one open in a Terminal tab
+        self.stopped: list[str] = []
         self.resumed: list[tuple[str, str]] = []
         self.rung: list[tuple[str, str]] = []
         self.launched: list[dict] = []
 
     def sessions(self):
-        return [Session("claude", s, s[:8], "/tmp", s, "background", st) for s, st in self.live.items()]
+        return [Session("claude", s, s[:8], "/tmp", s, self.kinds.get(s, "background"), st)
+                for s, st in self.live.items()]
 
     def launch(self, cwd, name, env, prompt, worktree=None, permission_mode=None):
         session = f"launched-{len(self.launched) + 1}"
@@ -59,6 +62,7 @@ class FakeHarness:
         self.live[session] = "busy"
 
     def stop(self, session):
+        self.stopped.append(session.session)
         self.live.pop(session.session, None)
 
     def ring(self, session, prompt):
@@ -281,14 +285,20 @@ class Addressing(HQTest):
             self.hq("msg", "read", seq)
             self.hq("msg", "reply", seq, "re", "ok")
 
-    def test_an_unbound_sender_takes_a_task_so_replies_find_it(self):
+    def test_sending_never_changes_the_senders_address(self):
         with self.agent("hub", "a"):
             self.hq("bind", "x")
         with self.agent("studio", "c"):
-            out = self.hq("msg", "send", "hub/x", "hello", "body")
-            self.assertIn("you are now studio/x", out)
-        with self.agent("studio", "d"):
+            seq = self.hq("msg", "send", "hub/x", "hello", "body").split()[1]
+            self.hq("msg", "send", "hub", "new work", "body")
+            self.hq("msg", "send", "@nowhere", "t", "b", code=1)
             self.assertEqual(self.as_json("whoami")["address"], "studio")
+        with self.agent("hub", "a"):
+            self.hq("msg", "read", seq)
+            self.assertIn("→ studio", self.hq("msg", "reply", seq, "re", "hi back"))
+        with self.agent("studio", "d"):                # the reply is new work for any studio agent
+            (reply,) = self.unread_seqs()
+            self.assertIn("you are now studio/", self.hq("msg", "claim", str(reply)))
 
     def test_broadcast_reaches_everyone_and_binds_nobody(self):
         with self.agent("hub", "a"):
@@ -616,6 +626,35 @@ class Doorbell(HQTest):
             out = self.hq("wake", oid)
         self.assertEqual(sorted(s for s, _ in self.fake.resumed), ["cf-s", "lead-s"])
         self.assertIn("woke", out)
+
+    def test_claude_rings_a_stopped_or_idle_background_session_and_leaves_busy_or_waiting_ones(self):
+        """Claude lists a stopped background session with no status and state blocked (a member that
+        ended its turn after `hq pause`). That one is resumed; an idle one restarted; others left."""
+        calls = []
+
+        class Recorded(harness.Managed):
+            def _run(self, verb, cwd=None, timeout=30, env=None, **values):
+                calls.append((verb, values.get("session") or values.get("handle")))
+                return ""
+
+        claude = Recorded(harness.profiles()["claude"])
+        rows = [{"sessionId": "stopped", "kind": "background", "state": "blocked"},
+                {"sessionId": "idle", "kind": "background", "status": "idle", "state": "blocked", "id": "idle"},
+                {"sessionId": "busy", "kind": "background", "status": "busy", "state": "working"},
+                {"sessionId": "asking", "kind": "background", "status": "waiting", "state": "blocked"},
+                {"sessionId": "terminal", "kind": "interactive", "status": "idle"}]
+        claude.sessions = lambda: harness.Managed.sessions(type("R", (harness.Managed,), {
+            "_run": lambda self, *a, **k: json.dumps(rows)})(claude.p))
+        rung = {s.session: claude.ring(s, "mail") for s in claude.sessions()}
+        self.assertEqual(rung, {"stopped": True, "idle": True, "busy": False, "asking": False, "terminal": False})
+        self.assertEqual(calls, [("resume", "stopped"), ("stop", "idle"), ("resume", "idle")])
+
+    def test_wake_reaches_a_blocked_member(self):
+        oid = self.setup_member()
+        with self.agent("studio", "cf-s"):
+            self.hq("ask", "which bucket?", "--blocking")
+        self.fake.live["cf-s"] = "idle"
+        self.assertIn(f"woke studio/{oid}", self.hq("wake", oid))
 
     def test_sessions_outside_active_orchestrations_are_never_rung(self):
         with self.agent("hub", "a"):
@@ -1043,6 +1082,131 @@ class PersonalSettings(HQTest):
             self.assertEqual(projects.colors()["acme"]["cursor"], "#fafafa")
         finally:
             os.environ.pop("HQ_ZSHRC")
+
+
+class Seats(HQTest):
+    """Ken: adding a session to an orchestration is one step, any agent can do it (itself too) and can replace a
+    member; a session never loses or switches its address by accident."""
+
+    def seat(self, *argv, code=0, who=("hub", "lead-s")):
+        with self.agent(*who):
+            return self.hq("orch", "seat", *argv, code=code)
+
+    def test_a_loose_session_is_seated_and_rung_with_its_kickoff(self):
+        oid = self.start_orch()
+        self.fake.live["loose-1"] = "idle"
+        out = self.seat("loose-1", "--project", "studio")
+        self.assertIn(f"seated session loose-1 as studio/{oid}", out)
+        self.assertEqual(self.fake.rung[-1][0], "loose-1")
+        self.assertIn(f"You are studio/{oid}", self.fake.rung[-1][1])
+        with self.agent("studio", "loose-1"):
+            self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
+
+    def test_an_agent_seats_itself(self):
+        oid = self.start_orch()
+        with self.agent("studio", "me-s"):
+            out = self.hq("orch", "seat", "me-s", "--orch", oid)
+            self.assertIn(f"that is you: you are now studio/{oid}", out)
+            self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
+        self.assertEqual(self.fake.rung, [])
+
+    def test_replacing_a_member_stops_the_old_session_and_takes_its_address_from_it(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "old-s")
+        self.fake.live.update({"old-s": "idle", "new-s": "idle"})
+        out = self.seat("new-s", "--replace", f"studio/{oid}")
+        self.assertIn("stopped the replaced session old-s", out)
+        self.assertEqual(self.fake.stopped, ["old-s"])
+        member = next(m for m in self.as_json("orch", "show", oid)["members"] if m["address"] == f"studio/{oid}")
+        self.assertEqual(member["session"], "new-s")
+        os.environ["HQ_ADDRESS"] = f"studio/{oid}"          # what the old one was launched with
+        try:
+            with self.agent("studio", "old-s"):
+                self.assertEqual(self.as_json("whoami")["address"], "studio", "the seat moved; the env no longer holds it")
+            with self.agent("studio", "new-s"):
+                self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
+        finally:
+            os.environ.pop("HQ_ADDRESS")
+
+    def test_a_terminal_session_is_brought_to_the_cockpit_once_it_exits_there(self):
+        from hq import seat
+        oid = self.start_orch()
+        self.fake.live["tab-s"] = "busy"
+        self.fake.kinds["tab-s"] = "interactive"
+        out = self.seat("tab-s", "--project", "studio")
+        self.assertIn("type /exit in tab-s's Terminal tab", out)
+        self.assertEqual(list(seat.pending()), ["tab-s"])
+        self.assertEqual(seat.finish_brings(self.fake.sessions()), [], "still open in its tab")
+        self.fake.live.pop("tab-s")                      # the person typed /exit
+        self.assertEqual(seat.finish_brings(self.fake.sessions()), ["brought session tab-s here"])
+        self.assertEqual(self.fake.resumed[-1][0], "tab-s")
+        self.assertIn(f"You are studio/{oid}", self.fake.resumed[-1][1])
+        self.assertEqual(seat.pending(), {})
+
+    def test_bring_from_the_cli_and_cancel(self):
+        from hq import seat
+        self.fake.live["tab-s"] = "idle"
+        self.fake.kinds["tab-s"] = "interactive"
+        self.assertIn("type /exit", self.hq("bring", "tab-s"))
+        self.hq("bring", "tab-s", "--cancel")
+        self.assertEqual(seat.pending(), {})
+        self.fake.live["bg-s"] = "idle"
+        self.assertIn("already runs in the background", self.hq("bring", "bg-s"))
+
+    def test_what_seat_refuses(self):
+        oid = self.start_orch()
+        self.fake.live.update({"a-s": "idle", "b-s": "idle"})
+        self.seat("a-s", "--project", "studio")
+        self.assertIn("already in", self.seat("b-s", "--project", "studio", code=1))
+        self.assertIn("already studio/", self.seat("a-s", "--project", "web", code=1))
+        other = self.start_orch(session="lead-2", title="Other")
+        self.assertIn("already", self.seat("a-s", "--orch", other, "--project", "web", code=1))
+        self.assertIn("not in", self.seat("b-s", "--replace", f"web/{oid}", code=1))
+
+    def test_resume_is_checked_first(self):
+        self.fake.live["run-s"] = "busy"
+        self.assertIn("already running", self.hq("resume", "run-s", code=1))
+        self.assertIn("does not exist", self.hq("resume", "run-s", "--cwd", "/no/such/folder", code=1))
+        self.assertIn("give the full session id", self.hq("resume", "gone", code=1))
+        self.assertEqual(self.fake.resumed, [])
+        self.fake.live["run-s"] = "idle"
+        self.fake.live.pop("run-s")
+        self.hq("resume", "f" * 36)
+        self.assertEqual(self.fake.resumed, [("f" * 36, None)])
+
+    def test_claude_resume_that_starts_a_copy_stops_the_copy_and_says_so(self):
+        calls = []
+
+        class Copying(harness.Managed):
+            def _run(self, verb, cwd=None, timeout=30, env=None, **values):
+                calls.append(verb)
+                if verb == "resume":
+                    return ("note: session fcbd2edb is already running in the background, so this started a "
+                            "copy as 9bf6f222.\nbackgrounded · 9bf6f222\n")
+                if verb == "list":
+                    return json.dumps([{"sessionId": "9bf6f222-x", "id": "9bf6f222", "kind": "background",
+                                        "status": "idle"}])
+                return ""
+
+        claude = Copying(harness.profiles()["claude"])
+        with self.assertRaises(HQError) as caught:
+            claude.resume("fcbd2edb-ed48", "hi", None)
+        self.assertIn("started a copy (9bf6f222); hq stopped the copy", str(caught.exception))
+        self.assertEqual(calls, ["resume", "list", "stop"])
+
+    def test_a_card_shows_the_first_prompt_from_the_transcript(self):
+        folder = Path(self.tmp.name, "projects", "-dev-hub")
+        folder.mkdir(parents=True)
+        lines = [{"type": "summary"}, {"type": "user", "isMeta": True, "message": {"content": "<caveat>"}},
+                 {"type": "user", "message": {"content": "<command-name>/clear</command-name>"}},
+                 {"type": "user", "message": {"content": [{"type": "text", "text": "Fix the  upload\npage"}]}},
+                 {"type": "user", "message": {"content": "later"}}]
+        (folder / "abc-123.jsonl").write_text("\n".join(json.dumps(x) for x in lines))
+        profile = {**harness.profiles()["claude"], "transcript": str(Path(self.tmp.name, "projects", "*", "{session}.jsonl"))}
+        claude = harness.Managed(profile)
+        self.assertEqual(claude.first_prompt("abc-123"), "Fix the upload page")
+        self.assertEqual(claude.first_prompt("nope"), "")
 
 
 class AgentSeat(HQTest):

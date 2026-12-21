@@ -17,7 +17,8 @@ hq gives you your address; you never make one. `hq whoami` prints it. In an orch
 --name review` gives only the short name; hq refuses a full address and one already in another active
 orchestration). To reach someone, message `@<orch>` (every member) or `hq msg reply`, which goes to the
 sender. A bare `project` is new work that one unbound agent claims (`hq msg claim <seq>`); `all` is for
-awareness only.
+awareness only. Sending never changes your address: without one you speak as your bare project, and a
+reply to you is new work for that project.
 
 ## From any terminal
 
@@ -34,6 +35,9 @@ awareness only.
 | "tell me when something needs me" | keep `hq asks --wait` running in the background; it exits 0 with each new question to the person or agent paused on them, or 2 after an hour with nothing. Bring each result to them, then run the `Next:` line it prints so nothing is missed in between |
 | "open the cockpit" | `hq desk` (a background job; `hq service stop desk` stops it) |
 | "is intake running" | `hq service status`; on or off: `hq service start listen` / `hq service stop listen` |
+| "add this session (or me) to <orchestration>" | `hq orch seat <session id> --orch <id>` (your own id: `hq whoami`). To take over an agent's place: `--replace <its address>`; its session is stopped. A session in a Terminal tab moves to the cockpit once the person types /exit there; say so |
+| "move this to the cockpit" / "bring it here" | `hq bring <session id>`, then tell the person to type /exit in that Terminal tab; the cockpit continues it in the background |
+| "restart / resume <session>" | `hq resume <session id> ["<prompt>"]`. Never `claude --bg --resume` by hand: a session still running is copied, and two agents end up in one folder |
 | "add existing orchestrations to the cockpit" | work out which sessions belong together (`hq sessions`, plans), then `hq orch adopt --title … --description … --member project=SESSION_ID[:lead] …` per group (a second agent from one project: `project=SESSION_ID:member:<short name>`) |
 
 ## As a member of an orchestration

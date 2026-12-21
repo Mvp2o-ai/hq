@@ -118,13 +118,10 @@ def send(to: str, title: str, body: str, reply_to: int | None = None, task: str 
         raise HQError("--task names the task of new work sent to a bare project; "
                       f"{to} already says who it is for.")
 
-    # An unbound sender takes a task, so the reply comes back to this agent and no other.
+    # Sending never changes the sender's address. An unbound sender speaks as its bare project, so a
+    # reply is new work for that project, claimed by whichever of its agents checks messages next.
     if _is_bare_project(to):
         task = task or me.task or addr.slug(title)
-    if not me.bound and to != addr.BROADCAST:
-        new_task = task or (addr.split(to)[1] if "/" in to else None) or addr.slug(title)
-        me = addr.bind(new_task)
-        notes.append(f"you are now {me.address}; replies come to this address")
 
     record = {"kind": "message", "from": me.address, "to": to, "title": title.strip(), "body": body}
     if reply_to is not None:

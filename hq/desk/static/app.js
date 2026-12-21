@@ -152,7 +152,7 @@ const noteOf=o=>{if(!o.note)return "No progress reported yet.";const m=o.members
   return (m&&o.members.length>1?`<b>${esc(label(o,m))} ${m.progress}%:</b> `:"")+esc(o.note)};
 const own=m=>m.done?"":m.progress!=null?` · ${m.progress}%`:"";
 const healthPill=o=>{const h=HEALTH[o.health]||["active",o.health];return `<span class="health" data-h="${h[0]}">${h[1]}${o.health==="stalled"?" · quiet "+ago(o.quiet_seconds).replace(" ago",""):""}</span>`};
-const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}${own(m)}</span></button>`;
+const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" data-member="${esc(m.address)}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}${own(m)}</span></button>`;
 const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.question)}</p>
   ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
   <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button>${dismissBtn(a)}</form></div>`;
@@ -165,7 +165,7 @@ const askRow=(o,a)=>`<div class="askrow ${a.blocking?"blocking":""}"><span class
 const cardAsks=o=>{const q=humanAsks(o),more=q.length-ASKS_ON_CARD;return q.length?`<div class="askrows">${q.slice(0,ASKS_ON_CARD).map(a=>askRow(o,a)).join("")}${more>0?`<button class="more" data-cmd="orch.open" data-args="${A({orch:o.id})}">+${more} more question${more===1?"":"s"}</button>`:""}</div>`:""};
 
 function card(o){
-  return `<article class="card" style="--accent:${o.accent}">
+  return `<article class="card" style="--accent:${o.accent}" data-orch="${esc(o.id)}">
     <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">✓ Mark done</button></div></div>
     <div class="in"><p class="desc">${esc(o.description)}</p>${o.intake?intakeLine(o):""}${o.health==="received"?queued(o):meter(o)}
      <p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
@@ -178,7 +178,8 @@ function tile(s){
     :bringing?`<button data-cmd="session.bring.cancel" data-args="${A({session:s.session})}">Waiting for /exit in Terminal · stop waiting</button>`
     :`<button data-cmd="session.bring" data-args="${A({session:s.session,cwd:s.cwd,harness:s.harness})}">Bring here</button>`
      +`<button data-cmd="session.show" data-args="${A({session:s.session})}">Show in Terminal</button>`;
-  return `<div class="tile" style="${pc(s.project)}"><span class="nm">${esc(s.name||s.session.slice(0,8))}</span><span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span><span class="acts">${action}</span></div>`;
+  // Claude's own name drifts (cuttingfloor-23 became cuttingfloor-e4): the first prompt and the id's start don't.
+  return `<div class="tile" style="${pc(s.project)}" draggable="true" data-session="${esc(s.session)}" title="Drag onto an orchestration to add it, or onto one of its agents to replace that agent"><span class="nm">${esc(s.name||s.session.slice(0,8))} <span class="sid">${esc(s.session.slice(0,8))}</span></span>${s.prompt?`<span class="prompt" title="${esc(s.prompt)}">${esc(s.prompt)}</span>`:""}<span class="meta" data-state="${s.state}"><span class="dot"></span>${STATE_LABEL[s.state]||esc(s.state)} · ${bg?"Background":"Terminal"} · ${esc(s.project)}</span><span class="acts">${action}</span></div>`;
 }
 const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">Shell · ${esc(w.title)}</span><span class="meta">${esc(w.cwd)}${w.alive?"":" · ended"}</span><button data-cmd="shell.show" data-args="${A({window:w.window})}">Open</button></div>`;
 
@@ -371,6 +372,9 @@ const COMMANDS={
  "finished.toggle":{title:"Show or hide finished orchestrations",voice:false,run(){S.finished=!S.finished}},
  "session.show":{title:"Show a session's Terminal tab (brings Terminal to the front)",args:[SESSION],async run(a){await act("session.show",a)}},
  "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
+ "member.seat":{title:"Put a session into an orchestration, or in place of one of its agents (that agent's session is stopped)",voice:false,
+   args:[ORCH,SESSION,arg("replace","string","The agent it takes over from, by address",{choices:"member",optional:true})],
+   async run(a){const r=await act("member.seat",{orch:a.orch,session:a.session,replace:a.replace||""});if(r)toast(r.notes.join(". "))}},
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
  "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:[arg("on","boolean","On (true) or off (false)")],async run(a){
    if(a.on)toast("Approve lid mode with your fingerprint on the Mac…");
@@ -448,6 +452,15 @@ document.addEventListener("submit",e=>{
     members:[...f.querySelectorAll("input[type=checkbox]:checked")].map(c=>c.value),maxWait:$("#new-wait").value,
     permissionMode:$("#new-mode").value,harness:$("#new-harness").value});
 });
+// Drag a session card onto an orchestration to add it, or onto one of its agents to replace that agent.
+document.addEventListener("dragstart",e=>{const t=e.target.closest&&e.target.closest("[data-session]");if(t){e.dataTransfer.setData("text/hq-session",t.dataset.session);e.dataTransfer.effectAllowed="move"}});
+const dropAt=e=>{const c=e.target.closest&&e.target.closest("[data-orch]");return c?{card:c,member:e.target.closest("[data-member]")}:null};
+const unmark=()=>document.querySelectorAll(".drop").forEach(x=>x.classList.remove("drop"));
+document.addEventListener("dragover",e=>{const d=dropAt(e);if(!d||!e.dataTransfer.types.includes("text/hq-session"))return;e.preventDefault();unmark();(d.member||d.card).classList.add("drop")});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget||!e.currentTarget.contains(e.relatedTarget))unmark()});
+document.addEventListener("dragend",unmark);
+document.addEventListener("drop",e=>{const d=dropAt(e),sid=e.dataTransfer.getData("text/hq-session");unmark();if(!d||!sid)return;e.preventDefault();
+  run("member.seat",{orch:d.card.dataset.orch,session:sid,replace:d.member?d.member.dataset.member:""})});
 document.addEventListener("input",e=>{if(e.target.id==="pal-input")$("#pal-list").innerHTML=palList(e.target.value)});
 document.addEventListener("keydown",e=>{
   const mod=e.metaKey;

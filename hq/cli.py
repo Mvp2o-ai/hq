@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from . import address as addr
-from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, service, state, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, seat, service, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -155,8 +155,14 @@ def cmd_orch_start(args):
 def cmd_orch_add(args):
     if args.launch and not args.cwd:
         raise HQError("--launch needs --cwd: the folder the agent starts in.")
-    o, m = orch_mod.add(args.project, args.role, args.orch, args.harness, args.session, args.cwd, args.name)
-    lines = [f"added {m.address} ({m.role}) to {o.id}"]
+    if args.session and args.launch:
+        raise HQError("--session seats a session that exists; --launch starts a new one. Pick one.")
+    if args.session:                       # the same as `hq orch seat`, checks included
+        o, m, notes = seat.seat(args.session, args.orch, args.project, args.name, role=args.role, cwd=args.cwd)
+        lines = [f"added {m.address} ({m.role}) to {o.id}", *notes]
+    else:
+        o, m = orch_mod.add(args.project, args.role, args.orch, args.harness, None, args.cwd, args.name)
+        lines = [f"added {m.address} ({m.role}) to {o.id}"]
     if args.brief is not None or args.brief_file is not None:
         brief = Path(args.brief_file).read_text(encoding="utf-8") if args.brief_file else args.brief
         rec, _ = bus.send(m.address, f"Brief: {o.title}", brief)
@@ -166,6 +172,27 @@ def cmd_orch_add(args):
                                     worktree=not args.no_worktree)
         lines.append(f"launched {live.harness} session {live.session} in {live.cwd}")
     print("\n".join(lines))
+
+
+def cmd_orch_seat(args):
+    o, m, notes = seat.seat(args.session, args.orch, args.project, args.name, args.replace, args.role)
+    out(args, {"orch": o.id, "address": m.address, "session": m.session, "notes": notes}, "\n".join(notes))
+
+
+def cmd_bring(args):
+    if args.cancel:
+        seat.unbring(args.session)
+        print(f"stopped waiting to bring {args.session}")
+    else:
+        print(seat.bring(args.session))
+
+
+def cmd_resume(args):
+    live = seat.find(args.session)
+    if live is None and len(args.session) < 32:
+        raise HQError(f"{args.session} is not listed; give the full session id to resume a stopped one.")
+    sid = seat.resume(live.session if live else args.session, args.prompt, args.cwd, live=live)
+    print(f"resumed {sid[:8]} in the background")
 
 
 def cmd_orch_adopt(args):
@@ -313,6 +340,9 @@ def cmd_sessions(args):
         return
     for s in sessions:
         print(f"{s.session}  {s.harness:<7} {state.LABELS.get(s.state, s.state):<10} {s.kind:<11} {s.name}  ({s.cwd})")
+        prompt = harness.first_prompt(s)
+        if prompt:
+            print(f"    “{prompt[:110]}{'…' if len(prompt) > 110 else ''}”")
     for h, e in errors.items():
         print(f"(could not list {h} sessions: {e})")
 
@@ -605,7 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--name", help="a second agent from the same project needs a short name (review); hq makes "
                     "its address project/<orch id>.<name>")
     sp.add_argument("--harness", choices=harness.names(), help="default: harnesses.default in config.toml")
-    sp.add_argument("--session", help="an existing session to record as this member")
+    sp.add_argument("--session", help="an existing session to seat as this member (the same as `hq orch seat`)")
     sp.add_argument("--cwd", help="the folder the member works in")
     sp.add_argument("--brief", help="sent to the member as its first message")
     sp.add_argument("--brief-file")
@@ -614,6 +644,15 @@ def build_parser() -> argparse.ArgumentParser:
                     help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
                     help="default: Claude Code's own setting")
+    sp = cmd(orch, "seat", cmd_orch_seat, "put an existing session into an orchestration, yourself included, as a "
+             "new member or in place of one (--replace; the old session is stopped). A Terminal session moves to "
+             "the cockpit once the person types /exit there", True)
+    sp.add_argument("session", help="its id, handle or id prefix (`hq sessions`)")
+    sp.add_argument("--orch", help="default: the orchestration you are in")
+    sp.add_argument("--project", help="default: the project of the session's folder")
+    sp.add_argument("--name", help="a short name for a second agent from the same project (review)")
+    sp.add_argument("--replace", metavar="ADDRESS", help="the member it takes over from")
+    sp.add_argument("--role", default="member")
     sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
@@ -664,6 +703,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all", action="store_true", help="include finished ones")
     cmd(sub, "state", cmd_state, "the full state as JSON (what the cockpit reads)")
     cmd(sub, "sessions", cmd_sessions, "every live agent session on this Mac", True)
+    sp = cmd(sub, "bring", cmd_bring, "move a session open in a Terminal tab into the cockpit: the person types "
+             "/exit there and it continues in the background")
+    sp.add_argument("session", help="its id, handle or id prefix")
+    sp.add_argument("--cancel", action="store_true", help="stop waiting for it")
+    sp = cmd(sub, "resume", cmd_resume, "continue a stopped session in the background, checked first (never "
+             "`claude --bg --resume` by hand: a running session would be copied)")
+    sp.add_argument("session", help="its id, handle or id prefix")
+    sp.add_argument("prompt", nargs="?", help="what to tell it")
+    sp.add_argument("--cwd", help="default: the folder it last ran in")
 
     sp = cmd(sub, "progress", cmd_progress, "your own progress (0-100; it may go down); the orchestration's is the members' average")
     sp.add_argument("pct", type=int)

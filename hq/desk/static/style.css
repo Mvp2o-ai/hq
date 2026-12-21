@@ -110,6 +110,10 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .tile .meta{display:flex;gap:8px;align-items:center;font-size:13px;opacity:.9}
 .tile button{all:unset;cursor:pointer;font-size:12px;text-decoration:underline;opacity:.85;justify-self:start}
 .tile .acts{display:flex;gap:14px;flex-wrap:wrap}
+.tile[draggable=true]{cursor:grab}
+.tile .sid{font:400 12px var(--mono);opacity:.7}
+.tile .prompt{font-size:13px;opacity:.9;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.card.drop,.chip.drop{outline:2px dashed var(--text);outline-offset:3px}
 
 /* orchestration */
 .hero{background:var(--accent);color:var(--ground);border-radius:4px;padding:14px 16px 16px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,440px);align-items:end}

@@ -151,7 +151,8 @@ def state(include_finished: bool = False, snap: Snapshot | None = None) -> dict:
         "finished": [{"id": o.id, "title": o.title, "accent": o.accent, "ended": core.iso(o.ended["ts"]),
                       "summary": o.ended.get("summary"), "members": list(o.members)}
                      for o in snap.orchs.values() if include_finished and not o.active and not o.closed],
-        "sessions": [s.to_json() for s in snap.sessions if s.session not in members and s.session not in closed],
+        "sessions": [{**s.to_json(), "prompt": harness.first_prompt(s)} for s in snap.sessions
+                     if s.session not in members and s.session not in closed],
         "closed": [{"session": sid, "name": e.get("name"), "cwd": e.get("cwd"), "harness": e.get("harness"),
                     "ts": e["ts"]} for sid, e in closed.items()],
         "asks": [ask_json(a) for a in snap.asks],
