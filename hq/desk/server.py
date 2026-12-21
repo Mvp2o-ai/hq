@@ -169,6 +169,9 @@ class Desk:
         if name == "ask.answer":
             rec, notes = verbs.answer(int(a["ask"]), str(a["text"]))
             return {"message": rec["seq"], "notes": notes}
+        if name == "ask.dismiss":
+            rec, notes = verbs.dismiss(int(a["ask"]), str(a.get("note") or ""))
+            return {"message": rec["seq"], "notes": notes}
         if name == "lid.set":
             return awake.set_lid(bool(a["on"]), addr.HUMAN)       # on raises Sam's fingerprint dialog
         if name == "awake.sleep":
@@ -250,7 +253,7 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
                 continue                     # a later record of the same member (its session), not a join
             joined.add(e["address"])
         if kind == "message":
-            label, text = ("ANSWER" if e.get("answers") else "MSG"), e.get("title", "")
+            label, text = ("ANSWER" if e.get("answers") else "DISMISSED" if e.get("dismisses") else "MSG"), e.get("title", "")
         elif kind == "progress":
             label, text = "PROGRESS", f"{e['pct']}% · {e.get('note') or ''}"
         elif kind == "orch.member":
@@ -308,7 +311,10 @@ def make_app(desk: Desk) -> web.Application:
         return await handler(request)
 
     async def index(request):
-        return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+        # Each script and stylesheet URL carries the build, so a reload after an update fetches the new
+        # files instead of the browser's cached ones.
+        page = re.sub(r'((?:src|href)="/static/[^"?]+)"', rf'\1?v={desk.build}"', (STATIC / "index.html").read_text())
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def api_state(request):
         data = await asyncio.to_thread(desk.build_state)

@@ -155,14 +155,21 @@ const healthPill=o=>{const h=HEALTH[o.health]||["active",o.health];return `<span
 const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}${own(m)}</span></button>`;
 const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.question)}</p>
   ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
-  <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button></form></div>`;
+  <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button>${dismissBtn(a)}</form></div>`;
+const dismissBtn=a=>`<button type="button" class="btn later" data-cmd="ask.dismiss" data-args="${A({ask:a.id})}" title="Close it without an answer; the agent is told to go on with its own judgment">Dismiss</button>`;
+// On a wall card a question is one short row, so a long one never stretches the card; Answer opens the
+// orchestration, where the whole question and its choices are.
+const ASKS_ON_CARD=2;
+const askRow=(o,a)=>`<div class="askrow ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from.split("/")[0])}</span><p title="${esc(a.question)}">${esc(a.question)}</p>
+  <span class="acts"><button class="btn" data-cmd="orch.open" data-args="${A({orch:o.id})}">Answer</button>${dismissBtn(a)}</span></div>`;
+const cardAsks=o=>{const q=humanAsks(o),more=q.length-ASKS_ON_CARD;return q.length?`<div class="askrows">${q.slice(0,ASKS_ON_CARD).map(a=>askRow(o,a)).join("")}${more>0?`<button class="more" data-cmd="orch.open" data-args="${A({orch:o.id})}">+${more} more question${more===1?"":"s"}</button>`:""}</div>`:""};
 
 function card(o){
   return `<article class="card" style="--accent:${o.accent}">
     <div class="plate" data-cmd="orch.open" data-args="${A({orch:o.id})}"><div><h3><button>${esc(o.title)}</button></h3><span class="id">${esc(o.id)}</span></div><div class="side">${healthPill(o)}<button class="done" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Takes it off the wall whatever its agents say; stops nothing. Reopen is under Finished">✓ Mark done</button></div></div>
     <div class="in"><p class="desc">${esc(o.description)}</p>${o.intake?intakeLine(o):""}${o.health==="received"?queued(o):meter(o)}
      <p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p>
-     <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${humanAsks(o).map(askBox).join("")}</div></article>`;
+     <div class="members">${o.members.map(m=>chip(o,m)).join("")}</div>${cardAsks(o)}</div></article>`;
 }
 function tile(s){
   const bringing=D().bringing.includes(s.session),bg=s.kind==="background";
@@ -238,7 +245,7 @@ function closedList(){
 
 function orchView(){
   const o=byId(S.orch);
-  if(!o)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">${S.orch?"Starting "+esc(S.orch)+"…":"No orchestration."}</p></div>`,parts:{}};
+  if(!o)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">${S.orch?"Starting "+esc(S.orch)+"…":"No orchestration."}</p></div>`,parts:{}};
   const m=o.members.find(x=>x.address===S.focus)||o.members.find(x=>x.address===o.lead)||o.members[0];
   S.focus=m.address;
   const w=windowOf(m),others=o.members.filter(x=>x!==m),asks=humanAsks(o);
@@ -251,7 +258,7 @@ function orchView(){
      <div class="win" style="${pc(m.project)}"><div data-part="winbar"></div><div data-part="winbody"></div></div>
      <div class="side" data-part="side"></div></div></div>`,
    parts:{
-    hero:`<div><button class="back" data-cmd="dashboard.show">← Wall</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
+    hero:`<div><button class="home" data-cmd="dashboard.show">← Cockpit</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
       <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health==="received"?` · <button class="back" style="margin:0" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
       <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
@@ -268,16 +275,16 @@ function singleView(){
   if(S.window){
     const sh=D().shells.find(x=>x.window===S.window);
     // A shell just opened is listed by the next state push, a moment later.
-    if(!sh)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">Opening the shell…</p></div>`,parts:{}};
+    if(!sh)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">Opening the shell…</p></div>`,parts:{}};
     name="Shell";sub=sh.cwd;w={wid:sh.window};theme=colorOf(sh.project);close=["window.close",{window:sh.window},"Close"];
   }else{
     const s=D().sessions.find(x=>x.session===S.session);
-    if(!s)return{skel:`<div class="view"><button class="btn" data-cmd="dashboard.show">← Wall</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
+    if(!s)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
     name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":"Terminal"}`;state=s.state;theme=colorOf(s.project);
     w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in a Terminal tab",text:"Type /exit in that tab and Bring it here.",cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session};
   }
   return{wid:w.wid,theme,big:S.max,
-   skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn" data-cmd="dashboard.show">← Wall</button></div>
+   skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn home" data-cmd="dashboard.show">← Cockpit</button></div>
     <div class="stage" data-max="true"><div class="win" style="--pbg:${theme.bg};--pfg:${theme.fg}"><div data-part="winbar"></div><div data-part="winbody"></div></div></div></div>`,
    parts:{winbar:winbar(name,sub,state,close,true),winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w)}};
 }
@@ -324,7 +331,7 @@ const SESSION=arg("session","string","The session, by id",{choices:"session"});
 const SHELL=arg("window","string","The shell window",{choices:"shell"});
 
 const COMMANDS={
- "dashboard.show":{title:"Show the wall",run(){S.view="wall";S.max=false}},
+ "dashboard.show":{title:"Back to the cockpit",run(){S.view="wall";S.max=false}},
  "orch.open":{title:"Open an orchestration",args:[ORCH],run(a){const o=byId(a.orch);if(!o)return"no orchestration "+a.orch;
    S.view="orch";S.orch=o.id;S.max=false;const b=o.members.find(m=>m.state==="blocked");S.focus=(b||o.members.find(m=>m.address===o.lead)||o.members[0]).address}},
  "window.focus":{title:"Focus an agent's window",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
@@ -336,6 +343,7 @@ const COMMANDS={
  "shell.show":{title:"Show a shell",args:[SHELL],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
  "window.close":{title:"Close a shell",voice:false,args:[SHELL],async run(a){await act("window.close",a);S.view="wall";S.window=null}},
  "ask.answer":{title:"Answer a question",args:[arg("ask","integer","The question",{choices:"ask"}),arg("text","string","The answer: one of its choices, or free text")],async run(a){const r=await act("ask.answer",a);return r?"answered; message "+r.message:"failed"}},
+ "ask.dismiss":{title:"Dismiss a question: close it without an answer; the agent goes on with its own judgment",voice:false,args:[arg("ask","integer","The question",{choices:"ask"})],async run(a){const r=await act("ask.dismiss",a);return r?"dismissed; message "+r.message:"failed"}},
  "needs.next":{title:"Go to the next thing that needs you",run(){
    for(const o of D().orchestrations){const m=o.members.find(x=>x.state==="blocked")||o.members.find(x=>humanAsks(o).some(q=>q.blocking&&q.from===x.address));
      if(m){S.view="orch";S.orch=o.id;S.focus=m.address;S.max=false;return}}
@@ -391,7 +399,7 @@ async function run(name,a={},via){
 
 function entries(){
   if(!D())return[];
-  const e=[["Show the wall","dashboard.show",{}],["New orchestration","orch.new",{}],["Go to the next thing that needs you","needs.next",{}]];
+  const e=[["Back to the cockpit","dashboard.show",{}],["New orchestration","orch.new",{}],["Go to the next thing that needs you","needs.next",{}]];
   D().orchestrations.forEach(o=>e.push(["Open "+o.title,"orch.open",{orch:o.id}]));
   if(S.view==="orch"){const o=byId(S.orch);if(o){o.members.forEach(m=>e.push(["Focus "+label(o,m),"window.focus",{orch:o.id,member:m.address}]));e.push(["Wake "+o.title,"orch.wake",{orch:o.id}])}}
   if(S.view!=="wall")e.push(["Maximize the focused window","window.maximize",{}],["Restore the focused window","window.restore",{}]);

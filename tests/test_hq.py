@@ -486,6 +486,22 @@ class StateAndQuestions(HQTest):
             self.assertIn("shared", self.hq("msg", "read"))
         self.assertEqual(self.as_json("orch", "show", oid)["health"], "active")
 
+    def test_dismissing_a_question_closes_it_and_wakes_the_asker_to_go_on(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            ask = self.hq("ask", "Prune Docker?", "--blocking").split()[1]
+        self.fake.live["lead-s"] = "idle"
+        out = self.hq("dismiss", ask, "--note", "I'll free space myself")
+        self.assertIn("go on without an answer", out)
+        self.assertEqual(self.as_json("asks"), [])
+        self.assertEqual(self.as_json("orch", "show", oid)["health"], "active")
+        self.assertEqual(self.fake.rung[-1][0], "lead-s", "the asker is woken")
+        with self.agent("hub", "lead-s"):
+            mail = self.hq("msg", "read")
+        self.assertIn("Sam dismissed your question", mail)
+        self.assertIn("I'll free space myself", mail)
+        self.assertIn("already answered", self.hq("dismiss", ask, code=1))
+
     def test_question_to_an_agent_is_answered_by_that_agent_only(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):

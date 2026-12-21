@@ -205,7 +205,7 @@ def wait(max_seconds: float, interval: float = 5.0) -> list[dict]:
 
 def fmt_full(e: dict) -> str:
     lines = [f"seq:   {e['seq']}", f"ts:    {e['ts']}", f"from:  {e['from']}", f"to:    {e['to']}"]
-    for key in ("orch", "task", "in_reply_to", "answers"):
+    for key in ("orch", "task", "in_reply_to", "answers", "dismisses"):
         if e.get(key) is not None:
             lines.append(f"{key + ':':<6} {e[key]}")
     lines += [f"title: {e.get('title', '')}", "---", e.get("body", "")]

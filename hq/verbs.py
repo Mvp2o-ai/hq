@@ -34,8 +34,8 @@ def ask(question: str, blocking: bool, choices: list[str], to: str | None) -> tu
     return written, notes
 
 
-def answer(ask_id: int, text: str) -> tuple[dict, list[str]]:
-    """Answer an open question. A question to the human is answered as the human, whoever types it."""
+def _open_question(ask_id: int) -> tuple[dict, str]:
+    """An open question and who closes it: the human for one to the human (whoever types), else its addressee."""
     events = core.events()
     question = bus.find(ask_id, events)
     if question.get("kind") != "ask":
@@ -46,14 +46,31 @@ def answer(ask_id: int, text: str) -> tuple[dict, list[str]]:
     to = question.get("to", addr.HUMAN)
     if to != addr.HUMAN and to != me.address:
         raise HQError(f"question {ask_id} was for {to}, and you are {me.address}.")
-    sender = addr.HUMAN if to == addr.HUMAN else me.address
-    record = {"kind": "message", "from": sender, "to": question["from"],
-              "title": f"Answer: {question['question'][:60]}", "body": text, "answers": ask_id}
+    return question, addr.HUMAN if to == addr.HUMAN else me.address
+
+
+def _close(question: dict, sender: str, title: str, body: str, how: dict) -> tuple[dict, list[str]]:
+    record = {"kind": "message", "from": sender, "to": question["from"], "title": title, "body": body, **how}
     if question.get("orch"):
         record["orch"] = question["orch"]
     written = core.append(record)
-    core.append({"kind": "ask.closed", "from": sender, "ref": ask_id})
+    core.append({"kind": "ask.closed", "from": sender, "ref": question["seq"], **how})
     return written, doorbell.ring(question["from"], sender, written["seq"])
+
+
+def answer(ask_id: int, text: str) -> tuple[dict, list[str]]:
+    """Answer an open question. It reaches the asker and wakes it."""
+    question, sender = _open_question(ask_id)
+    return _close(question, sender, f"Answer: {question['question'][:60]}", text, {"answers": ask_id})
+
+
+def dismiss(ask_id: int, note: str = "") -> tuple[dict, list[str]]:
+    """Close a question without answering it. The asker is told, and woken, to go on without an answer."""
+    question, sender = _open_question(ask_id)
+    who = addr.NAME if sender == addr.HUMAN else sender
+    body = (f"{who} dismissed your question {ask_id} without answering it" + (f": {note.strip()}" if note.strip() else ".")
+            + " Go on with your own judgment. Ask again only if you truly cannot go on without an answer.")
+    return _close(question, sender, f"Dismissed: {question['question'][:60]}", body, {"dismisses": ask_id})
 
 
 def pause(reason: str, on: str | None) -> orch_mod.Orch:

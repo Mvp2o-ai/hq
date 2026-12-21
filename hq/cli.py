@@ -394,6 +394,11 @@ def cmd_answer(args):
     print(f"answered {args.ask} as {rec['from']} → {rec['to']} (message {rec['seq']}){notes_text(notes)}")
 
 
+def cmd_dismiss(args):
+    rec, notes = verbs.dismiss(args.ask, args.note or "")
+    print(f"dismissed {args.ask}; told {rec['to']} to go on without an answer (message {rec['seq']}){notes_text(notes)}")
+
+
 def cmd_pause(args):
     o = verbs.pause(args.reason, args.on)
     me = addr.whoami()
@@ -671,6 +676,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "answer", cmd_answer, "answer a question; it reaches the asker and wakes it")
     sp.add_argument("ask", type=int)
     sp.add_argument("text")
+    sp = cmd(sub, "dismiss", cmd_dismiss, "close a question without answering it; the asker is told to go on without "
+             "an answer, and woken")
+    sp.add_argument("ask", type=int)
+    sp.add_argument("--note", help="why, if it helps the asker")
     sp = cmd(sub, "pause", cmd_pause, "pause with a reason; mail to you or `hq wake` resumes you")
     sp.add_argument("reason")
     sp.add_argument("--on", help=f"who you are waiting on ({addr.HUMAN} or an address)")

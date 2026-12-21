@@ -115,6 +115,29 @@ class DeskTest(HQTest):
         with self.agent("hub", "lead-s"):
             self.assertIn("from:  sam", self.hq("msg", "read"))
 
+    def test_dismissing_from_the_page_closes_the_question_and_tells_the_agent(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            ask = int(self.hq("ask", "Click Always allow for me?").split()[1])
+        os.environ["HQ_ADDRESS"] = "sam"
+        try:
+            self.keyed()
+            status, body = self.act("ask.dismiss", {"ask": ask})
+        finally:
+            os.environ.pop("HQ_ADDRESS")
+        self.assertTrue(body["ok"], body)
+        self.assertEqual(self.as_json("orch", "show", oid)["asks"], [])
+        with self.agent("hub", "lead-s"):
+            mail = self.hq("msg", "read")
+        self.assertIn("dismissed your question", mail)
+        self.assertIn("own judgment", mail)
+
+    def test_the_page_asks_for_this_builds_files_so_an_update_is_never_served_from_cache(self):
+        r = self.run_(self.client.get(f"/?t={self.desk.token}"))
+        page = self.run_(r.text())
+        self.assertIn(f'/static/app.js?v={self.desk.build}"', page)
+        self.assertIn(f'/static/style.css?v={self.desk.build}"', page)
+
     def test_a_refused_action_says_why(self):
         self.keyed()
         status, body = self.act("orch.closeout", {"orch": "nope"})
