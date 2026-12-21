@@ -25,6 +25,9 @@ awareness only.
 | Sam answers one | `hq answer <id> "<his words>"`; it reaches the asker and wakes it |
 | "wake up <orchestration>" | `hq wake <orch id>` |
 | one orchestration in detail | `hq orch show <id>` (members, questions, timeline) |
+| "tell me when something needs me" | keep `hq asks --wait` running in the background; it exits 0 with each new question to Sam or agent paused on him, or 2 after an hour with nothing. Bring each result to Sam, then run the `Next:` line it prints so nothing is missed in between |
+| "open the cockpit" | `hq desk` (a background job; `hq service stop desk` stops it) |
+| "is intake running" | `hq service status`; on or off: `hq service start listen` / `hq service stop listen` |
 | "add existing orchestrations to the cockpit" | work out which sessions belong together (`hq sessions`, the old bus, plans), then `hq orch adopt --title … --description … --member project=SESSION_ID[:lead] …` per group (a second agent from one project: `project=SESSION_ID:member:<short name>`) |
 
 ## As a member of an orchestration

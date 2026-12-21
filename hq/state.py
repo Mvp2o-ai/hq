@@ -119,6 +119,26 @@ def ask_json(a: dict) -> dict:
             "blocking": bool(a.get("blocking")), "ts": a["ts"]}
 
 
+def new_for_human(events: list[dict], since: int, blocking_only: bool = False) -> list[dict]:
+    """What started waiting on the human after seq `since` and still waits: a question to them that
+    is still open, or a member that paused on them and has not moved since."""
+    asks = {a["seq"] for a in open_asks(events)}
+    paused = {(o.id, m.address): m.paused["seq"] for o in orchs_mod.fold(events).values() if o.active
+              for m in o.members.values() if m.paused and m.paused.get("seq")}
+    out = []
+    for e in events:
+        if e["seq"] <= since:
+            continue
+        if (e.get("kind") == "ask" and e.get("to", HUMAN) == HUMAN and e["seq"] in asks
+                and (e.get("blocking") or not blocking_only)):
+            out.append({"type": "ask", **ask_json(e)})
+        elif (e.get("kind") == "pause" and e.get("on") == HUMAN
+              and paused.get((e.get("orch"), e["from"])) == e["seq"]):
+            out.append({"type": "pause", "id": e["seq"], "from": e["from"], "orch": e.get("orch"),
+                        "reason": e["reason"], "ts": e["ts"]})
+    return out
+
+
 def state(include_finished: bool = False, snap: Snapshot | None = None) -> dict:
     snap = snapshot() if snap is None else snap
     at = core.now()

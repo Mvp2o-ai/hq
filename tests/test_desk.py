@@ -229,5 +229,61 @@ def orch_get(oid):
     return orch.get(oid)
 
 
+
+@unittest.skipIf(server is None, "the desk's packages are not installed (.venv)")
+class DeskStart(HQTest):
+    """Sam: `hq desk` is the one way to start the cockpit, and a dead one never blocks it."""
+
+    def setUp(self):
+        super().setUp()
+        from hq import cli, service
+        from test_service import FakeLaunchd
+        self.service, self.cli = service, cli
+        self.launchd = FakeLaunchd(Path(self.tmp.name, "agents"))
+        self.saved_desk = (service.backend, server.open_in_browser)
+        service.backend = self.launchd
+        self.opened: list[str] = []
+        server.open_in_browser = self.opened.append
+
+    def tearDown(self):
+        self.service.backend, server.open_in_browser = self.saved_desk
+        super().tearDown()
+
+    def dead_pid(self) -> int:
+        import subprocess
+        p = subprocess.Popen(["true"])
+        p.wait()
+        return p.pid
+
+    def test_a_desk_json_left_by_a_dead_desk_is_removed(self):
+        server.desk_file().write_text(json.dumps({"pid": self.dead_pid(), "url": "old"}))
+        self.assertIsNone(server.running())
+        self.assertFalse(server.desk_file().exists())
+
+    def test_hq_desk_starts_the_job_waits_for_it_and_opens_the_page(self):
+        server.desk_file().write_text(json.dumps({"pid": self.dead_pid(), "url": "old"}))
+        self.launchd.on_load = lambda job: server.desk_file().write_text(
+            json.dumps({"pid": os.getpid(), "url": "http://127.0.0.1:4700/?t=k"}))
+        out = self.hq("desk")
+        self.assertIn("hq.desk", self.launchd.loaded)
+        self.assertIn("http://127.0.0.1:4700/?t=k", out)
+        self.assertEqual(self.opened, ["http://127.0.0.1:4700/?t=k"])
+
+    def test_hq_desk_says_where_to_look_when_the_job_never_comes_up(self):
+        self.cli.DESK_START_WAIT = 0.5
+        try:
+            out = self.hq("desk", "--no-open", code=1)
+        finally:
+            self.cli.DESK_START_WAIT = 20
+        self.assertIn("desk.log", out)
+        self.assertEqual(self.opened, [])
+
+    def test_a_running_desk_is_opened_not_started_again(self):
+        server.desk_file().write_text(json.dumps({"pid": os.getpid(), "url": "live"}))
+        self.assertIn("already running: live", self.hq("desk"))
+        self.assertEqual(self.launchd.loaded, {})
+        self.assertEqual(self.opened, ["live"])
+
+
 if __name__ == "__main__":
     unittest.main()

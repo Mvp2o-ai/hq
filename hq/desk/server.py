@@ -25,6 +25,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -65,12 +66,18 @@ def _key() -> str:
 
 
 def running() -> dict | None:
-    """The desk already running on this Mac, if any."""
+    """The desk already running on this Mac, if any. A desk.json left by a dead desk is removed."""
     try:
         info = json.loads(desk_file().read_text())
+    except (OSError, ValueError):
+        return None
+    try:
         os.kill(info["pid"], 0)
         return info
-    except (OSError, ValueError, KeyError):
+    except PermissionError:          # alive, under another user
+        return info
+    except (OSError, KeyError, TypeError):
+        desk_file().unlink(missing_ok=True)
         return None
 
 
@@ -450,7 +457,8 @@ def open_in_browser(url: str) -> None:
         subprocess.Popen(["open", url])
 
 
-def serve(port: int, open_page: bool) -> None:
+def serve(port: int) -> None:
+    """Run the server in this process until it is stopped. `hq desk` runs this as a job (hq/service.py)."""
     os.environ["HQ_ADDRESS"] = addr.HUMAN          # the desk acts for Sam
     desk = Desk(port)
 
@@ -461,12 +469,12 @@ def serve(port: int, open_page: bool) -> None:
         await web.TCPSite(runner, "127.0.0.1", port).start()
         desk_file().write_text(json.dumps({"url": desk.url, "port": port, "pid": os.getpid(), "token": desk.token}))
         desk_file().chmod(0o600)
-        print(f"CLI Cockpit: {desk.url}\nStop with Ctrl+C. The work keeps running without it.", flush=True)
-        if open_page:
-            open_in_browser(desk.url)
+        print(f"[{core.iso(core.now())}] CLI Cockpit: {desk.url} (pid {os.getpid()})", flush=True)
         task = asyncio.create_task(pusher(desk))
+        stopped = asyncio.Event()                  # `hq service stop|restart desk` sends SIGTERM
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stopped.set)
         try:
-            await asyncio.Event().wait()
+            await stopped.wait()
         finally:
             task.cancel()
             desk.terms.close_all()

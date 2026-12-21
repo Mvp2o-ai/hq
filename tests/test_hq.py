@@ -868,5 +868,62 @@ class Intake(HQTest):
         self.assertIn("not waiting to start", self.hq("orch", "go", oid, code=1))
 
 
+class AgentSeat(HQTest):
+    """Sam: from one agent CLI, what is waiting on me comes to me without my asking."""
+
+    def wait(self, *argv, code=0):
+        return json.loads(self.hq("asks", "--wait", "--max", "1s", "--interval", "0.05", "--json", *argv, code=code))
+
+    def seq(self) -> int:
+        return max(e["seq"] for e in core.events())
+
+    def test_a_new_question_to_ken_and_a_pause_on_him_arrive(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        since = self.seq()
+        with self.agent("studio", "cf-s"):
+            self.hq("ask", "Which bucket?", "--blocking")
+        with self.agent("hub", "lead-s"):
+            self.hq("pause", "planned; waiting for Sam to start", "--on", "sam")
+        got = self.wait("--since", str(since))
+        self.assertEqual([(i["type"], i["from"]) for i in got["items"]],
+                         [("ask", f"studio/{oid}"), ("pause", f"hub/{oid}")])
+        self.assertEqual(got["since"], self.seq(), "the next call starts after everything seen")
+
+    def test_what_is_not_for_ken_or_already_handled_does_not_arrive(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        since = self.seq()
+        with self.agent("studio", "cf-s"):
+            self.hq("ask", "API shape?", "--to", f"hub/{oid}")
+            answered = self.hq("ask", "Ship it?").split()[1]
+            self.hq("pause", "no reply from hub in 1h", "--on", f"hub/{oid}")
+        with self.agent("hub", "lead-s"):
+            self.hq("pause", "waiting on Sam", "--on", "sam")
+        self.hq("answer", answered, "yes")
+        self.fake.live.pop("lead-s")              # stopped while paused, so the wake resumes it
+        self.hq("wake", f"hub/{oid}")
+        got = self.wait("--since", str(since), code=2)
+        self.assertEqual(got["items"], [])
+
+    def test_blocking_only_skips_plain_questions(self):
+        self.start_orch()
+        since = self.seq()
+        with self.agent("hub", "lead-s"):
+            self.hq("ask", "Colour?")
+        self.assertEqual(self.wait("--since", str(since), "--blocking", code=2)["items"], [])
+        self.assertEqual(len(self.wait("--since", str(since))["items"]), 1)
+
+    def test_without_since_only_what_comes_next_counts(self):
+        self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("ask", "Old question?")
+        out = self.hq("asks", "--wait", "--max", "1s", "--interval", "0.05", code=2)
+        self.assertIn("nothing new for sam", out)
+        self.assertIn(f"Next: hq asks --wait --since {self.seq()}", out)
+
+
 if __name__ == "__main__":
     unittest.main()

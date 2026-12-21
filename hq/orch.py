@@ -28,7 +28,7 @@ class Member:
     status: str | None = None          # the one line on its card
     progress: int | None = None
     progress_note: str | None = None
-    paused: dict | None = None         # {"reason", "on", "ts"} while paused
+    paused: dict | None = None         # {"reason", "on", "ts", "seq"} while paused
     done: dict | None = None           # {"summary", "ts"} once stood down
     last_ts: float = 0.0
 
@@ -113,7 +113,7 @@ def fold(events: list[dict]) -> dict[str, Orch]:
         elif kind == "status" and sender is not None:
             sender.status = e["note"]
         elif kind == "pause" and sender is not None:
-            sender.paused = {"reason": e["reason"], "on": e.get("on"), "ts": ts}
+            sender.paused = {"reason": e["reason"], "on": e.get("on"), "ts": ts, "seq": e.get("seq")}
         elif kind == "wake":
             target = o.members.get(e.get("to", ""))
             if target is not None:

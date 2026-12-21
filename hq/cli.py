@@ -14,9 +14,11 @@ import time
 from pathlib import Path
 
 from . import address as addr
-from . import awake, bus, core, harness, intake, launch, mac, state, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, service, state, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
+
+DESK_START_WAIT = 20        # seconds `hq desk` waits for the cockpit's job to come up
 
 
 def out(args, data, text: str) -> None:
@@ -232,8 +234,9 @@ def cmd_intake_receive(args):
 def cmd_listen(args):
     mode = "seed" if args.seed else "dry" if args.dry_run else "live"
     every = parse_duration(args.every)
+    sources = args.source or config.get("intake.sources")
     while True:
-        for name, said in intake.listen_once(args.source, mode, args.model).items():
+        for name, said in intake.listen_once(sources, mode, args.model).items():
             print(f"[{core.iso(core.now())}] {name} ({mode}): {said[-600:]}", flush=True)
         if args.once or mode != "live":
             return
@@ -331,7 +334,49 @@ def cmd_ask(args):
           f"The answer arrives as a message: wait with `hq wait`.{notes_text(notes)}")
 
 
+def fmt_ask(a: dict) -> str:
+    return (f"[{a['id']}] {a['from']} → {a['to']}{' BLOCKING' if a['blocking'] else ''}"
+            f"{' in ' + a['orch'] if a['orch'] else ''} ({a['ts']})\n    {a['question']}"
+            + (f"\n    choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
+
+
+def cmd_asks_wait(args):
+    """Block until something new waits on the human; print it and the --since for the next call."""
+    max_seconds = parse_duration(args.max)
+    interval = float(args.interval)
+    started = time.monotonic()
+    since = args.since
+    while True:
+        events = core.events()
+        latest = max((e["seq"] for e in events), default=0)
+        if since is None:
+            since = latest
+        found = state.new_for_human(events, since, args.blocking)
+        if found or time.monotonic() - started >= max_seconds:
+            break
+        time.sleep(interval)
+    if args.json:
+        print(json.dumps({"items": found, "since": latest}, indent=1, ensure_ascii=False))
+    elif found:
+        print(f"[asks] {len(found)} new for {addr.HUMAN}:\n")
+        for item in found:
+            print(fmt_ask(item) if item["type"] == "ask" else
+                  f"[{item['id']}] {item['from']} PAUSED on {addr.HUMAN} in {item['orch']} ({item['ts']})\n"
+                  f"    {item['reason']}")
+    else:
+        print(f"[asks] nothing new for {addr.HUMAN} in {fmt_duration(max_seconds)}.")
+    if not args.json:
+        print(f"\nNext: hq asks --wait --since {latest}" + (" --blocking" if args.blocking else ""))
+    if not found:
+        sys.exit(2)
+
+
 def cmd_asks(args):
+    if args.wait:
+        cmd_asks_wait(args)
+        return
+    if args.since is not None:
+        raise HQError("--since goes with --wait.")
     asks = [a for a in state.state()["asks"] if not args.blocking or a["blocking"]]
     if args.json:
         print(json.dumps(asks, indent=1, ensure_ascii=False))
@@ -339,9 +384,7 @@ def cmd_asks(args):
     if not asks:
         print("No open questions." if not args.blocking else "Nothing is blocked on you.")
     for a in asks:
-        print(f"[{a['id']}] {a['from']} → {a['to']}{' BLOCKING' if a['blocking'] else ''}"
-              f"{' in ' + a['orch'] if a['orch'] else ''} ({a['ts']})\n    {a['question']}"
-              + (f"\n    choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
+        print(fmt_ask(a))
 
 
 def cmd_answer(args):
@@ -468,6 +511,9 @@ def cmd_desk(args):
         here = Path(__file__).resolve().parents[1]
         raise HQError(f"the cockpit needs its packages ({exc.name}). Once: cd {here} && python3 -m venv .venv "
                       "&& .venv/bin/pip install -r requirements.txt") from exc
+    if args.serve:
+        server.serve(args.port or config.get("desk.port"))
+        return
     current = server.running()
     if current:
         if args.url:
@@ -479,7 +525,43 @@ def cmd_desk(args):
         return
     if args.url:
         raise HQError("CLI Cockpit is not running. Start it with `hq desk`.")
-    server.serve(args.port, not args.no_open)
+    job = service.start("desk", args.port)
+    deadline = time.monotonic() + DESK_START_WAIT
+    while not (current := server.running()):
+        if time.monotonic() > deadline:
+            raise HQError(f"the cockpit did not come up in {DESK_START_WAIT}s; see {job['log']}. "
+                          "`hq service stop desk` stops it trying again.")
+        time.sleep(0.25)
+    print(f"CLI Cockpit: {current['url']}\nIt runs in the background and restarts if it crashes. "
+          "Stop it with `hq service stop desk`.")
+    if not args.no_open:
+        server.open_in_browser(current["url"])
+
+
+def cmd_service(args):
+    names = [args.job] if args.job else None
+    if args.action == "status":
+        rows = service.status(names)
+        lines = []
+        for r in rows:
+            state = (f"running (pid {r['pid']})" if r["running"] else "on, waiting" if r["on"] else "off")
+            plan = (f"every {fmt_duration(r['every'])}" if r["every"] else "kept alive")
+            plan += ", at login" if r["at_login"] else ", started by `hq desk`"
+            last = f", last exit {r['last_exit']}" if r["on"] and r["last_exit"] else ""
+            lines.append(f"{r['job']:<7} {state}{last}  ·  {plan}  ·  log {r['log']}")
+        out(args, rows, "\n".join(lines))
+        return
+    if not args.job:
+        raise HQError(f"name the job: {', '.join(service.JOBS)}.")
+    if args.action == "start":
+        service.start(args.job)
+        print(f"{args.job}: started")
+    elif args.action == "stop":
+        service.stop(args.job)
+        print(f"{args.job}: stopped; it stays down until it is started again")
+    else:
+        service.restart(args.job)
+        print(f"{args.job}: restarted")
 
 
 def cmd_awake_holder(args):
@@ -591,8 +673,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--all", action="store_true")
     sp = cmd(ik, "receive", cmd_intake_receive, "bring in a seeded item by hand")
     sp.add_argument("key")
-    sp = cmd(sub, "listen", cmd_listen, "run the listeners (hq/listeners/*.md) every 15 minutes; --once for one pass")
-    sp.add_argument("--source", action="append", help="only this listener; repeat for more")
+    sp = cmd(sub, "listen", cmd_listen, "run the listeners (hq/listeners/*.md) every 15 minutes; --once for one pass. "
+             "In the background: `hq service start listen`")
+    sp.add_argument("--source", action="append", help="only this listener; repeat for more (default: "
+                    "intake.sources in ~/.hq/config.toml, else every listener)")
     sp.add_argument("--every", default="15m")
     sp.add_argument("--once", action="store_true")
     sp.add_argument("--seed", action="store_true", help="one pass recording everything as already seen (a new "
@@ -615,8 +699,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--blocking", action="store_true")
     sp.add_argument("--choice", action="append", help="a suggested answer; repeat for more")
     sp.add_argument("--to")
-    sp = cmd(sub, "asks", cmd_asks, "open questions; --blocking for what is waiting on you", True)
+    sp = cmd(sub, "asks", cmd_asks, "open questions; --blocking for what is waiting on you. --wait blocks until "
+             "something new waits on you (exit 0) or max wait passes (exit 2); run it in the background", True)
     sp.add_argument("--blocking", action="store_true")
+    sp.add_argument("--wait", action="store_true", help="wait for a new question to you or an agent paused on you")
+    sp.add_argument("--since", type=int, help="with --wait: only what came after this seq (each result prints "
+                    "the next one); default: from now")
+    sp.add_argument("--max", default="1h", help="with --wait: give up after this long (default 1h)")
+    sp.add_argument("--interval", default="5", help="with --wait: seconds between checks")
     sp = cmd(sub, "answer", cmd_answer, "answer a question; it reaches the asker and wakes it")
     sp.add_argument("ask", type=int)
     sp.add_argument("text")
@@ -649,11 +739,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "learn", cmd_learn, "Needle's learning loop: status, run a round (spends one Cactus platform run), "
              "versions, revert to the previous model", True)
     sp.add_argument("action", choices=["status", "run", "start", "versions", "revert"])
-    sp = cmd(sub, "desk", cmd_desk, "CLI Cockpit: the local page that shows every orchestration and session; "
-             "runs until Ctrl+C (the work does not stop with it)")
-    sp.add_argument("--port", type=int, default=4700)
+    sp = cmd(sub, "desk", cmd_desk, "CLI Cockpit: the local page that shows every orchestration and session. "
+             "Starts its server as a background job (restarted if it crashes, never at login) and opens the "
+             "page; `hq service stop desk` stops it")
+    sp.add_argument("--port", type=int, help="default: desk.port in ~/.hq/config.toml, else 4700")
     sp.add_argument("--no-open", action="store_true", help="do not open the page")
     sp.add_argument("--url", action="store_true", help="print the running cockpit's link")
+    sp.add_argument("--serve", action="store_true", help="run the server in this terminal (what the job runs)")
+    sp = cmd(sub, "service", cmd_service, "hq's background jobs, run by the OS rather than a terminal: desk "
+             "(the cockpit) and listen (intake every intake.every)", True)
+    sp.add_argument("action", choices=["start", "stop", "restart", "status"])
+    sp.add_argument("job", nargs="?", choices=list(service.JOBS))
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
     return p
