@@ -514,7 +514,7 @@ def cmd_wait(args):
         return
     print(f"[wait] max wait reached: nothing for {me.address} in {fmt_duration(max_seconds)}. "
           "If you are waiting on another agent, pause with "
-          f"`hq pause \"no reply from <who> in {fmt_duration(max_seconds)}\" --on <who>`.")
+          f"`hq pause \"no reply from <who> in {fmt_duration(max_seconds)}\" --on <who>`. {core.REPORT}")
     sys.exit(2)
 
 

@@ -12,6 +12,7 @@ whether voice always asks before running it.
 from __future__ import annotations
 
 import argparse
+import functools
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -49,6 +50,7 @@ class Action:
     ask_first: bool = False            # by voice it is offered ("Did you mean"), never run outright
 
 
+@functools.cache                         # the CLI is fixed for the life of the process; a round asks for it per row
 def _parsers() -> dict[tuple[str, ...], argparse.ArgumentParser]:
     from . import cli, mcp
     return mcp.commands(cli.build_parser())
@@ -171,6 +173,12 @@ def _go(a):
     return {"notes": intake.go(a["orch"], addr.HUMAN)}
 
 
+def _message_leads(a):
+    from . import address as addr, verbs
+    sent, notes = verbs.message_leads(str(a.get("message") or ""), addr.HUMAN, str(a.get("title") or ""))
+    return {"sent": sent, "notes": notes}
+
+
 def _member_done(a):
     from . import human
     human.member_done(a["orch"], a["member"])
@@ -271,6 +279,12 @@ ACTIONS: list[Action] = [
            voice=Voice("done", "Mark an orchestration done (it moves to Finished; nothing is stopped). Reopening one "
                                "is just going to it.")),
     Action("orch.reopen", "Reopen a finished orchestration", _orch_reopen, None, [_own("orch", "orch", "string")]),
+    # No CLI twin: as an MCP tool it would let any agent reach the lead of every other orchestration.
+    Action("leads.message", "Message every lead: the lead of each active orchestration that has not stood down",
+           _message_leads, None, [_own("message", None, "string", "The message, in your words"),
+                                  _own("title", None, "string", "Its title", optional=True)],
+           voice=Voice("message_all", "Send the person's message to every orchestrator: the lead of each active "
+                                      "orchestration, in their words as said")),
     Action("orch.go", "Start a received orchestration (its agents do the work they planned)", _go, ("orch", "go"),
            [Arg("orch", kind="orch")]),
     Action("member.done", "Mark an agent in an orchestration done", _member_done, None, [

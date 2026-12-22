@@ -412,6 +412,7 @@ const COMMANDS={
  "orch.done":server("orch.done",{after(r){if(r)toast("Marked done. Reopen is on its row under Finished.")}}),
  "orch.reopen":server("orch.reopen"),
  "orch.go":server("orch.go",{after(r){if(r)toast("Started. "+(r.notes||[]).join("; "))}}),
+ "leads.message":server("leads.message",{after(r){if(r)toast((r.sent.length?"Sent to "+r.sent.join(", ")+". ":"")+(r.notes||[]).join(". "))}}),
  "member.done":server("member.done"),
  "member.continue":server("member.continue",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "member.stop":server("member.stop",{after(r){if(r)toast((r.notes||[]).join(". "))}}),

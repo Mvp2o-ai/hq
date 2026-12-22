@@ -5,8 +5,9 @@ for now); this side segments them and sends back what to do.
        {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
        {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
-       {"type": "outcome", "id", "what", "command", "after"}  what the person did after voice command `id` (ran, picked,
-                                                  dismissed, corrected with `command`): the loop's labels
+       {"type": "outcome", "id", "what", "command", "meant", "after"}  what the person did after voice command `id`
+                                                  (ran, picked, dismissed, wrong with what they `meant`, followed by
+                                                  `command`): the loop's labels
        {"type": "settings.set", "settings": {...}}  changes from the popover; saved, applied to the next segment
   out: {"type": "settings", settings}             on connect and after a change (keys only as set / not set)
        {"type": "settings.error", "text"}         a change was refused; nothing was saved
@@ -16,6 +17,7 @@ for now); this side segments them and sends back what to do.
        {"type": "calls", "id", "said", "commands", "confidence", "ms", "act", "by"}
            act true: run them now; false: show "Did you mean" with them, run on a click
        {"type": "nomatch", "id", "said", "notes", "by"}
+       {"type": "wrong", "meant"}                 "that was wrong[, …]": mark the last voice command wrong
 """
 from __future__ import annotations
 
@@ -107,10 +109,22 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
         except HQError as exc:
             await send({"type": "learn", "error": str(exc), **await asyncio.to_thread(learn.status)})
 
+    async def phrase(a: dict) -> None:
+        """A fixed phrase runs as said, without a model: nothing to resolve, so nothing to learn from."""
+        if a["which"] == "wrong":
+            await send({"type": "wrong", "meant": a["rest"]})
+        elif not a["rest"]:
+            await send({"type": "note", "text": "Say the message after “message all orchestrators”."})
+        else:
+            await send({"type": "calls", "id": None, "said": a["text"], "notes": [], "confidence": None, "ms": 0,
+                        "act": True, "by": "phrase", "commands": [["leads.message", {"message": a["rest"]}]]})
+
     async def apply(actions: list[dict]) -> None:
         for a in actions:
             if a["type"] == "command":
                 asyncio.create_task(command(a["text"]))
+            elif a["type"] == "phrase":
+                await phrase(a)
             elif a["type"] == "followup":
                 await followup(a["which"])
             else:
@@ -187,7 +201,7 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
             elif kind in ("learn.status", "learn.start", "learn.revert"):
                 await learning(kind)
             elif kind == "outcome" and isinstance(d.get("id"), str):
-                resolver.outcome(d["id"], {k: d.get(k) for k in ("what", "command", "after")})
+                resolver.outcome(d["id"], {k: d.get(k) for k in ("what", "command", "meant", "after")})
             elif kind == "ran":
                 if d.get("name") == "view.scroll":
                     seg.scrolled(clock())

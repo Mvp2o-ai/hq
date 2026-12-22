@@ -67,6 +67,12 @@ def _voice_args(act: actions.Action) -> list[dict]:
     return [g for g in listed["args"] if g.get("choices") in PARAM]
 
 
+def _said_args(act: actions.Action) -> list[dict]:
+    """The action's required free-text arguments: the person's own words (a message), passed on as said."""
+    listed = next(x for x in actions.schema([act]))
+    return [g for g in listed["args"] if g["type"] == "string" and not g.get("choices") and not g.get("optional")]
+
+
 def learned_tools(titles: list[str], sessions: list[str], agents: list[str] = ()) -> list[dict]:
     """The functions the reasoner has and Needle has not learned yet: `wrong`, and every action marked for voice in
     hq/actions.py, its parameters the names on screen. An action is left out while nothing on screen fits it."""
@@ -90,6 +96,9 @@ def learned_tools(titles: list[str], sessions: list[str], agents: list[str] = ()
                 props[key] = _E(names[kind], f"the {word}")
             if not optional:
                 required.append(key)
+        for g in _said_args(act):
+            props[g["name"]] = {"type": "string", "description": g["description"]}
+            required.append(g["name"])
         if fits:
             out.append({"name": act.voice.name, "description": act.voice.description,
                         "parameters": {"type": "object", "properties": props, "required": required}})
@@ -292,6 +301,11 @@ class Screen:
                 if not isinstance(said, list) or not said or any(n not in self.every_session for n in said):
                     return None
                 out[g["name"]] = list(dict.fromkeys(self.every_session[n]["session"] for n in said))
+        for g in _said_args(act):
+            said = a.get(g["name"])
+            if not isinstance(said, str) or not said.strip():
+                return None
+            out[g["name"]] = said.strip()
         for g in _voice_args(act):
             if g["choices"] == "orch" and orch is not None:
                 out[g["name"]] = orch["id"]

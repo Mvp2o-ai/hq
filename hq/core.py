@@ -17,6 +17,9 @@ from typing import Callable
 
 EVENTS_FILE = "events.jsonl"
 INSTALLED_FILE = "installed.json"     # what hq placed outside its home, so it can refresh or remove it
+# Said in every wake and nudge on a timer: agents rarely report on their own, and the cockpit shows what they report.
+REPORT = ("If you have made real progress since you last reported, update hq's `progress` and `status` "
+          "(the CLI: `hq progress`, `hq status`) before you go on.")
 
 
 class HQError(Exception):

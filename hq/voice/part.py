@@ -70,6 +70,9 @@ def cmd_voice(args):
     elif not s["deepgram"]["key"]:
         notes.append("no Deepgram key: voice uses the browser's speech recognition (add one with "
                      "`hq voice setup --deepgram-key ...` or the cockpit's Voice settings)")
+    if args.cactus_key:
+        settings.save(settings.update(settings.load(), {"cactus": {"key": args.cactus_key}}))
+        notes.append("Cactus key saved in ~/.hq/voice.json (only you can read it); learning rounds train with it")
     if not _cactus():
         notes.append("Cactus is not installed, so voice cannot run commands yet: install hq with voice "
                      "(the installer's --voice)")
@@ -128,6 +131,7 @@ def commands(sub, cmd) -> None:
              "your Deepgram key (optional; without one the browser's speech recognition listens)")
     sp.add_argument("action", choices=["setup"])
     sp.add_argument("--deepgram-key", help="your Deepgram API key (else it asks)")
+    sp.add_argument("--cactus-key", help="your Cactus platform key, for learning rounds (`hq learn`)")
     sp.add_argument("--yes", action="store_true", help="ask nothing")
     sp = cmd(sub, "learn", cmd_learn, "Needle's learning loop: status, run a round (spends one Cactus platform run), "
              "versions, revert to the previous model", True)

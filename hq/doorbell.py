@@ -169,7 +169,7 @@ def notice(sender: str, seq: int) -> str:
     """What a session is handed for message `seq`. It names the seq: the recipient's own `hq wait` may have
     marked it read just before."""
     return (f"hq: {sender} sent {seq} to {{address}}. Read it with hq's `msg_read` tool (seqs [{seq}]; the "
-            f"CLI: `hq msg read {seq}`), then `msg_read` for anything else unread, and carry on.")
+            f"CLI: `hq msg read {seq}`), then `msg_read` for anything else unread, and carry on. {core.REPORT}")
 
 
 def ring(to: str, sender: str, seq: int) -> list[str]:

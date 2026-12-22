@@ -143,6 +143,26 @@ def stop_member(address: str, oid: str | None = None, by: str | None = None, sum
     return notes
 
 
+def message_leads(body: str, by: str, title: str = "") -> tuple[list[str], list[str]]:
+    """Send one message to the lead of every active orchestration that has not stood down, each the ordinary way
+    (its inbox, then its ring), so replies and read marks work as for any message. Returns (leads, notes)."""
+    if not body.strip():
+        raise HQError("say what to send to every lead.")
+    title = title.strip() or f"From {addr.NAME if by == addr.HUMAN else by}, to every lead"
+    sent, notes = [], []
+    for o in orch_mod.fold(core.events()).values():
+        lead = o.members.get(o.lead)
+        if not o.active or lead is None or lead.done or o.lead == by:
+            continue
+        written = core.append({"kind": "message", "from": by, "to": o.lead, "orch": o.id, "title": title,
+                               "body": body.strip()})
+        sent.append(o.lead)
+        notes += doorbell.ring(o.lead, by, written["seq"])
+    if not sent:
+        notes.append("no orchestration has a lead still working: nothing was sent")
+    return sent, notes
+
+
 def closeout(oid: str, by: str) -> list[str]:
     """Close out a finished orchestration: stop and remove its members' background sessions (Claude
     Code removes each worktree when that is safe). Sessions a person has open in Terminal are left."""
@@ -189,5 +209,5 @@ def wake(target: str) -> list[str]:
         raise HQError(f"{target} has ended.")
     notes = doorbell.wake(snap, pairs, me.address,
                           f"hq: {me.address} woke you as {{address}}. Read your mail with hq's `msg_read` "
-                          "tool (the CLI: `hq msg read`), then carry on with your part.")
+                          f"tool (the CLI: `hq msg read`), then carry on with your part. {core.REPORT}")
     return notes or ["nobody to wake: every member is running or stood down"]

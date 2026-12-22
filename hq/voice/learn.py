@@ -18,6 +18,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -30,11 +31,12 @@ from .. import core
 from ..core import HQError
 from . import reasoner as reasoner_mod
 from . import settings as settings_mod
-from .cockpit import learned_tools
+from .cockpit import VOICE, WRONG, learned_tools
 
 WEIGHT = 3                 # the person's own commands count three times next to the generated base data
 DUE_MISSES, DUE_WEEKLY = 150, 50
-EFFECTS = {"answer", "done", "stop"}
+LEARNED = {WRONG["name"], *VOICE}          # the functions round 3 never saw: `wrong` and hq/actions.py's voice ones
+EFFECTS = {"answer", *VOICE}               # every voice function from the registry acts on agents or orchestrations
 EFFECT_ACTIONS = {"submit the prompt", "wake", "lid mode off", "let the Mac sleep"}
 DEPTH = 18
 # The data the shared model (cockpit-v3) was trained on, in the repo's training kit (voice/training/data/). A source
@@ -225,7 +227,7 @@ def current() -> dict:
 
 def five(row: dict) -> dict:
     """A row as a model trained on the five tools gets it: the learned tools left out."""
-    return {**row, "tools": [t for t in row["tools"] if t["name"] not in ("wrong", "done", "stop")]}
+    return {**row, "tools": [t for t in row["tools"] if t["name"] not in LEARNED]}
 
 
 def score(weights: str, rows: list[dict], tools: str) -> dict:
@@ -313,8 +315,17 @@ def state() -> dict:
         return {"phase": "idle"}
 
 
+def platform_key() -> str:
+    """The Cactus key a round trains with: the voice settings' (hq voice setup --cactus-key), else CACTUS_API_KEY."""
+    key = settings_mod.load()["cactus"]["key"] or os.environ.get("CACTUS_API_KEY", "")
+    if not key:
+        raise HQError("no Cactus key: add one in Voice settings (Learning) or with `hq voice setup --cactus-key`.")
+    return key
+
+
 def run() -> dict:
     """One round: label, build, train on the platform (spends one run), gate, promote or keep. The person starts it."""
+    key = platform_key()
     rounds = [v["round"] for v in versions() if "round" in v]
     n = max(rounds, default=3) + 1
     round_dir = home() / "rounds" / f"r{n}"
@@ -327,7 +338,7 @@ def run() -> dict:
         p = subprocess.run([sys.executable, "-m", "cactus", "platform", "finetune", str(round_dir / "train.jsonl"),
                             str(round_dir / "validation.jsonl"), str(round_dir / "test.jsonl"),
                             "--suffix", f"cockpit-r{n}", "--depth", str(DEPTH), "--out", str(out)],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env={**os.environ, "CACTUS_API_KEY": key})
         (round_dir / "platform.log").write_text(p.stdout + p.stderr)
         made = sorted(out.glob("*.cact")) if out.exists() else []
         if p.returncode != 0 or not made:
@@ -367,6 +378,7 @@ def start() -> None:
     """Run a round in the background (the cockpit's button); its progress is in state.json."""
     if state().get("phase") in ("labelling", "training", "gating"):
         raise HQError("a round is already running.")
+    platform_key()                          # no key: say so now, not after labelling
     _state(phase="starting")
     log = open(home() / "run.log", "a")
     subprocess.Popen([sys.executable, "-m", "hq", "learn", "run"], stdout=log, stderr=log, start_new_session=True)

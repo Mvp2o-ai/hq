@@ -11,7 +11,12 @@ DEFAULTS = {
     "trigger": ["hey cockpit", "hey cock pit", "hi cockpit"],   # Deepgram streams it reliably; no prompt starts with it
     "submit": "submit now",
     "followups": {"again": "again", "a little more": "more"},
+    # Commands said the same way every time, run as said and never sent to a model: "that was wrong[, I meant …]"
+    # marks the last voice command wrong; "message all orchestrators <words>" sends the words to every lead.
+    "phrases": {"that was wrong": "wrong", "that's wrong": "wrong", "message all orchestrators": "message_all",
+                "message all the orchestrators": "message_all"},
     "command_pause": 3.0,        # a cockpit command ends after this long with no new words
+    "message_pause": 4.0,        # "message all orchestrators …" ends after this long: a message has pauses in it
     "trigger_lapse": 10.0,       # the trigger lapses back to dictation if no word follows within this
     "submit_wait": 0.7,          # "submit now" counts only when nothing follows it for this long
     "followup_window": 5.0,      # "again" / "a little more" repeat a scroll only this soon after it
@@ -20,11 +25,12 @@ DEFAULTS = {
     "threshold_effects": 0.9,    # commands with effects (answer, wake, submit, lid, sleep) need this
     "model": "",                 # path to the .cact; empty means ~/.hq/voice/models/cockpit-v3-18L.cact
     "deepgram": {"key": "", "model": "nova-3"},
+    "cactus": {"key": ""},       # the Cactus platform key a learning round trains with (hq learn)
     "sounds": False,             # a soft tick when a command runs, a low tone when nothing matched
     "fallback": "claude",        # who answers when Needle is unsure (hq/voice/reasoner.py); "off" asks instead
     "model_tools": "five",       # "learned" once a learning round's model (trained on done/stop/wrong) is promoted
 }
-SECRET = {("deepgram", "key")}
+SECRET = {("deepgram", "key"), ("cactus", "key")}
 
 
 def path() -> Path:
@@ -42,7 +48,7 @@ def load() -> dict:
     except (OSError, ValueError):
         return s
     for k, v in saved.items():
-        if isinstance(v, dict) and isinstance(s.get(k), dict) and k != "followups":
+        if isinstance(v, dict) and isinstance(s.get(k), dict) and k not in ("followups", "phrases"):
             s[k].update(v)
         else:
             s[k] = v
@@ -63,10 +69,11 @@ def public(s: dict) -> dict:
     return out
 
 
-TIMINGS = {"command_pause": (1.0, 10.0), "trigger_lapse": (3.0, 30.0), "submit_wait": (0.3, 3.0),
+TIMINGS = {"command_pause": (1.0, 10.0), "message_pause": (2.0, 15.0), "trigger_lapse": (3.0, 30.0), "submit_wait": (0.3, 3.0),
            "followup_window": (1.0, 15.0), "hold_split": (0.3, 3.0), "threshold": (0.0, 1.0),
            "threshold_effects": (0.0, 1.0)}
 PROVIDERS = ("deepgram", "webspeech")
+PHRASES = ("wrong", "message_all")
 DEEPGRAM_MODELS = ("nova-3", "nova-2")
 
 
@@ -93,6 +100,15 @@ def update(s: dict, patch: dict) -> dict:
             if not isinstance(v, dict) or set(v.values()) - {"again", "more"}:
                 raise ValueError("followups: each phrase means again or more")
             out[k] = {_phrase(p): w for p, w in v.items()}
+        elif k == "phrases":
+            if not isinstance(v, dict) or set(v.values()) - set(PHRASES):
+                raise ValueError(f"phrases: each phrase means one of {', '.join(PHRASES)}")
+            out[k] = {_phrase(p): w for p, w in v.items()}
+        elif k == "cactus" and isinstance(v, dict):
+            if v.get("key") is None and "key" in v:
+                out[k]["key"] = ""
+            elif isinstance(v.get("key"), str) and v["key"].strip():
+                out[k]["key"] = v["key"].strip()
         elif k in TIMINGS:
             lo, hi = TIMINGS[k]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:

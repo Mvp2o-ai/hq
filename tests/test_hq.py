@@ -548,6 +548,53 @@ class StoppingAMember(HQTest):
         self.assertEqual((self.fake.stopped, self.fake.rung), ([], []))
 
 
+class MessageEveryLead(HQTest):
+    """Sam, by voice or the palette: one message to the lead of every orchestration still going, delivered the way
+    any message is (inbox, then a ring or a resume). A lead that has stood down, or an ended orchestration, gets
+    nothing."""
+
+    def test_every_working_lead_gets_it_and_no_one_else(self):
+        from hq import actions, human
+        from hq import address as addr
+        idle = self.start_orch("hub", "lead-a", "Idle one")
+        gone = self.start_orch("web", "lead-b", "Stopped one")
+        busy = self.start_orch("api", "lead-c", "Busy one")
+        ended = self.start_orch("docs", "lead-d", "Ended one")
+        down = self.start_orch("ops", "lead-e", "Lead stood down")
+        with self.agent("hub", "lead-a"):
+            self.hq("orch", "add", "studio", "--session", "member-s")
+        with self.agent("docs", "lead-d"):
+            self.hq("done", "finished")
+        human.member_done(down, f"ops/{down}")
+        self.fake.live.update({"lead-a": "done", "member-s": "done"})
+        self.fake.live.pop("lead-b")
+        got = actions.run("leads.message", {"message": "Wrap up and report where you are."})
+        self.assertEqual(sorted(got["sent"]), sorted([f"hub/{idle}", f"web/{gone}", f"api/{busy}"]))
+        self.assertEqual([s for s, _ in self.fake.rung], ["lead-a"], "the idle lead is rung; its member is not")
+        self.assertEqual([s for s, _ in self.fake.resumed], ["lead-b"], "the stopped lead is resumed")
+        for _, prompt in self.fake.rung + self.fake.resumed:
+            self.assertIn(core.REPORT, prompt, "every wake asks for progress and status")
+        events = [e for e in core.events() if e.get("kind") == "message"]
+        self.assertEqual({e["to"] for e in events}, set(got["sent"]))
+        for e in events:
+            self.assertEqual((e["from"], e["body"]), (addr.HUMAN, "Wrap up and report where you are."))
+            self.assertEqual(e["orch"], e["to"].split("/")[1], "each lands in its own orchestration's timeline")
+        with self.agent("api", "lead-c"):
+            self.assertEqual(len(self.as_json("msg", "inbox")), 1, "a busy lead reads it with its own wait")
+
+    def test_nothing_to_say_or_nobody_to_tell(self):
+        from hq import actions
+        with self.assertRaises(HQError):
+            actions.run("leads.message", {"message": "  "})
+        self.assertEqual(actions.run("leads.message", {"message": "hello"})["sent"], [])
+
+    def test_it_is_the_persons_alone(self):
+        """No CLI twin, so no MCP tool: an agent cannot reach every other orchestration's lead."""
+        from hq import actions
+        self.assertIsNone(actions.BY_NAME["leads.message"].cli)
+        self.assertEqual(actions.BY_NAME["leads.message"].voice.name, "message_all")
+
+
 class StateAndQuestions(HQTest):
     def member(self, oid, project):
         return next(m for m in self.as_json("orch", "show", oid)["members"] if m["project"] == project)

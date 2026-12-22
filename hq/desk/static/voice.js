@@ -58,6 +58,7 @@ function onVoice(m){
       V.status=liveTerm()?MENU+": words wait here.":""}
   }
   else if(m.type==="submit")COMMANDS["prompt.submit"].run({});
+  else if(m.type==="wrong")COMMANDS["voice.wrong"].run(m.meant?{meant:m.meant}:{});   // the fixed phrase: never a command itself
   else if(m.type==="mode"){V.mode=m.mode;V.words=m.words;V.interim=m.interim||""}
   else if(m.type==="note")V.status=m.text;
   else if(m.type==="resolving"){V.mode="resolving";V.said=m.said;V.status=m.via?`Asking ${who(m.via)}…`:""}
@@ -219,7 +220,7 @@ function popover(){
   el.hidden=!V.pop;if(!V.pop)return;
   const s=V.settings;
   if(!s){el.innerHTML=`<p class="vmuted">Loading…</p>`;return}
-  const f=s.followups||{},by=w=>Object.keys(f).filter(k=>f[k]===w);
+  const f=s.followups||{},by=w=>Object.keys(f).filter(k=>f[k]===w),ph=s.phrases||{},said=w=>Object.keys(ph).filter(k=>ph[k]===w);
   const num=(k,label,step,hint)=>`<label>${label}<input class="field" type="number" name="${k}" step="${step}" value="${s[k]}"><small>${hint}</small></label>`;
   const pct=(k,label,hint)=>`<label>${label}<input class="field" type="number" name="${k}" min="0" max="100" step="1" value="${Math.round(s[k]*100)}"><small>${hint}</small></label>`;
   el.innerHTML=`<form id="vform">
@@ -237,9 +238,12 @@ function popover(){
     <label>Submit phrase<input class="field" name="submit" value="${esc(s.submit)}"></label>
     <label>Repeat the last scroll<input class="field" name="again" value="${esc(list(by("again")))}"></label>
     <label>Scroll a little more<input class="field" name="more" value="${esc(list(by("more")))}"></label>
+    <label>The last command was wrong <small>(“…, I meant …” keeps what you meant)</small><input class="field" name="wrong" value="${esc(list(said("wrong")))}"></label>
+    <label>Message every lead <small>(the words after it are the message)</small><input class="field" name="message_all" value="${esc(list(said("message_all")))}"></label>
    </fieldset>
    <fieldset><legend>Timing <small>seconds</small></legend>
     ${num("command_pause","Command pause",".5","A command runs this long after the last word")}
+    ${num("message_pause","Message pause",".5","A message to every lead goes this long after the last word")}
     ${num("trigger_lapse","Trigger lapse","1","Back to dictation if nothing follows the trigger")}
     ${num("submit_wait","Submit wait",".1","The submit phrase counts if nothing follows it")}
     ${num("followup_window","Follow-up window","1","How long “again” repeats a scroll")}
@@ -251,6 +255,8 @@ function popover(){
    <fieldset><legend>Learning</legend>
     <label class="vinline"><input type="checkbox" name="fallback" ${s.fallback!=="off"?"checked":""}> Ask Haiku when Needle is unsure <small>(claude -p on your login, about 5 s)</small></label>
     <p class="vmuted">Every command and what you did next is kept in ~/.hq/voice.jsonl, on this Mac. Training a round on them is up to you.</p>
+    <label>Cactus key <small>${s.cactus&&s.cactus.key?"Set. Paste a new one to replace it.":"Not set: a round trains on the Cactus platform with it."}</small>
+     <input class="field" type="password" name="cactuskey" autocomplete="off" placeholder="${s.cactus&&s.cactus.key?"••••••••":"Paste a key"}"></label>
     <div id="vlearn">${learnStatus()}</div>
    </fieldset>
    <label class="vinline"><input type="checkbox" name="sounds" ${s.sounds?"checked":""}> A tick when a command runs, a low tone when none matched</label>
@@ -278,7 +284,10 @@ function saveSettings(d){
   for(const p of unlist(d.get("more")))followups[p]="more";
   const deepgram={model:d.get("dgmodel")};
   if(d.get("dgclear"))deepgram.key=null;else if(d.get("dgkey"))deepgram.key=d.get("dgkey");
+  const phrases={};
+  for(const w of ["wrong","message_all"])for(const p of unlist(d.get(w)))phrases[p]=w;
   voiceSend({type:"settings.set",settings:{provider:d.get("provider"),deepgram,trigger:unlist(d.get("trigger")),
+    ...(d.get("cactuskey")?{cactus:{key:d.get("cactuskey")}}:{}),phrases,message_pause:n("message_pause"),
     submit:d.get("submit"),followups,command_pause:n("command_pause"),trigger_lapse:n("trigger_lapse"),
     submit_wait:n("submit_wait"),followup_window:n("followup_window"),threshold:n("threshold")/100,
     threshold_effects:n("threshold_effects")/100,sounds:!!d.get("sounds"),

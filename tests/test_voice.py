@@ -246,6 +246,41 @@ class SettingsTest(unittest.TestCase):
                 settings.update(S, bad)
 
 
+    def test_phrases_and_the_cactus_key(self):
+        new = settings.update(S, {"phrases": {"That Was Wrong": "wrong", "tell the leads": "message_all"},
+                                  "message_pause": 5, "cactus": {"key": "ck"}})
+        self.assertEqual(new["phrases"], {"that was wrong": "wrong", "tell the leads": "message_all"})
+        self.assertEqual((new["message_pause"], new["cactus"]["key"]), (5.0, "ck"))
+        self.assertIs(settings.public(new)["cactus"]["key"], True, "the page never sees the key")
+        for bad in ({"phrases": {"x": "jump"}}, {"message_pause": 1}):
+            with self.assertRaises(ValueError, msg=bad):
+                settings.update(S, bad)
+
+
+class PhraseSegmenterTest(unittest.TestCase):
+    def setUp(self):
+        self.g = Segmenter(json.loads(json.dumps(S)))
+
+    def test_a_message_waits_longer_than_a_command(self):
+        self.g.final("Hey cockpit, message all orchestrators, wrap up", 1)
+        self.assertEqual(types(self.g.tick(4.0)), [], "command_pause would cut a message off mid-thought")
+        self.g.final("and report where you are.", 4.5)
+        self.assertEqual(types(self.g.tick(8.4)), [])
+        got = self.g.tick(8.5)
+        self.assertEqual(got[0], {"type": "phrase", "which": "message_all", "rest": "wrap up and report where you are.",
+                                  "text": "message all orchestrators, wrap up and report where you are."})
+
+    def test_that_was_wrong_keeps_what_was_meant(self):
+        self.g.final("hey cockpit that was wrong, I meant the wall", 1)
+        self.assertEqual(self.g.tick(4.0)[0]["rest"], "I meant the wall")
+        self.g.final("hey cockpit that’s wrong", 10)
+        self.assertEqual(self.g.tick(13)[0], {"type": "phrase", "which": "wrong", "rest": "", "text": "that’s wrong"})
+
+    def test_other_commands_are_unchanged(self):
+        self.g.final("hey cockpit wrong window", 1)
+        self.assertEqual(types(self.g.tick(4.0)), [("command", "wrong window")])
+
+
 class ThresholdTest(unittest.TestCase):
     def test_commands_with_effects_need_more_confidence_than_moving_around(self):
         from hq.voice.resolver import needed
@@ -372,6 +407,18 @@ class FallbackTest(unittest.TestCase):
         self.assertTrue(got["act"])
         self.assertEqual(needed([["voice.wrong", {}]], S), 0.7, "recording a miss changes nothing on screen")
 
+    def test_the_reasoner_messages_every_lead_in_the_persons_words(self):
+        """Said another way ("tell every lead …"), the phrase doesn't match and Haiku has message_all."""
+        from hq.voice.resolver import Resolver
+        tool = next(t for t in Screen(DATA, VIEW).tools(learned=True) if t["name"] == "message_all")
+        self.assertEqual(tool["parameters"]["required"], ["message"])
+        self.fake.answer = [{"name": "message_all", "arguments": {"message": " post your progress "}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("tell every lead to post your progress"))
+        self.assertEqual((got["commands"], got["act"]), ([["leads.message", {"message": "post your progress"}]], True))
+        self.fake.answer = [{"name": "message_all", "arguments": {}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("tell every lead"))
+        self.assertEqual(got["commands"], [], "no words, nothing sent")
+
     def test_outcomes_are_always_kept(self):
         """Sam: every command and what came of it is recorded; retraining from them is the person's call."""
         from hq.voice.resolver import Resolver
@@ -437,6 +484,43 @@ class LearnTest(unittest.TestCase):
         learn.labels()
         self.assertEqual(self.fake.count, 2, "judgments are cached, not asked again")
         self.assertEqual(learn.labels()[0]["test"], learn.labels()[0]["test"], "the test split is fixed by id")
+
+    def test_the_learned_functions_come_from_the_registry(self):
+        """A model trained on the five tools is scored without every function it never saw (stop_agent was missed
+        when it was a hand list), and every registry voice function counts as an effect."""
+        from hq.voice import learn
+        names = {t["name"] for t in learn.five({"tools": self.tools})["tools"]}
+        self.assertEqual(names & {"wrong", "done", "stop", "stop_agent", "message_all"}, set())
+        self.assertIn("go_to", names)
+        self.assertLessEqual({"answer", "done", "stop", "stop_agent", "message_all"}, learn.EFFECTS)
+
+    def test_a_round_trains_with_the_key_from_settings(self):
+        """The cockpit's button: the platform reads only CACTUS_API_KEY, so the round hands it the saved key; with
+        none, the button says so before labelling anything."""
+        from hq.voice import learn
+        saved_env = os.environ.pop("CACTUS_API_KEY", None)
+        try:
+            with self.assertRaises(learn.HQError):
+                learn.start()
+            self.assertEqual(learn.state(), {"phase": "idle"}, "nothing started")
+            settings.save(settings.update(settings.load(), {"cactus": {"key": "ck-test"}}))
+            seen = {}
+
+            def platform(argv, **kw):
+                seen.update(argv=argv, key=kw["env"].get("CACTUS_API_KEY"))
+                return subprocess.CompletedProcess(argv, 1, "", "stub: no run")
+            real, learn.subprocess.run = learn.subprocess.run, platform
+            try:
+                with self.assertRaises(learn.HQError):
+                    learn.run()
+            finally:
+                learn.subprocess.run = real
+            self.assertEqual(seen["key"], "ck-test")
+            self.assertEqual(seen["argv"][2:5], ["cactus", "platform", "finetune"])
+            self.assertEqual(learn.state()["phase"], "failed")
+        finally:
+            if saved_env is not None:
+                os.environ["CACTUS_API_KEY"] = saved_env
 
     def test_base_rows_get_the_learned_tools_from_their_own_screen(self):
         from hq.voice import learn
@@ -661,6 +745,36 @@ class VoiceSocketTest(test_desk.DeskTest):
         on_disk = json.loads(settings.path().read_text())
         self.assertEqual((on_disk["submit"], on_disk["deepgram"]["key"]), ("send it", "k123"))
         self.assertEqual(oct(settings.path().stat().st_mode & 0o777), "0o600")
+
+    def test_fixed_phrases_never_reach_a_model_and_meant_is_kept(self):
+        """'That was wrong, I meant …' marks the last command wrong (Needle once took it for a move); 'message all
+        orchestrators …' runs as said. Neither is resolved, so neither becomes a command of its own."""
+        self.keyed()
+        settings.save(settings.update(settings.load(), {"command_pause": 1.0, "message_pause": 2.0}))
+
+        async def talk():
+            ws = await self.client.ws_connect("/ws/voice", headers={"Origin": self.origin})
+            await ws.receive()
+
+            async def say(text):
+                await ws.send_str(json.dumps({"type": "transcript", "text": text, "final": True}))
+                while True:
+                    m = json.loads((await asyncio.wait_for(ws.receive(), 5)).data)
+                    if m["type"] not in ("mode", "interim"):
+                        return m
+            wrong = await say("hey cockpit that’s wrong, I meant open billing")
+            sent = await say("hey cockpit message all orchestrators: wrap up and report")
+            await ws.send_str(json.dumps({"type": "outcome", "id": "abc", "what": "wrong", "meant": "open billing"}))
+            await ws.close()
+            return wrong, sent
+
+        wrong, sent = self.run_(talk())
+        self.assertEqual(wrong, {"type": "wrong", "meant": "I meant open billing"})
+        self.assertEqual((sent["type"], sent["act"], sent["by"], sent["id"]), ("calls", True, "phrase", None))
+        self.assertEqual(sent["commands"], [["leads.message", {"message": "wrap up and report"}]])
+        recs = [json.loads(line) for line in (settings.path().parent / "voice.jsonl").read_text().splitlines()]
+        self.assertEqual([r for r in recs if "said" in r], [], "no model was asked")
+        self.assertEqual(recs[-1]["outcome"]["meant"], "open billing", "what the person meant is kept for the judge")
 
     def test_the_voice_socket_needs_the_key(self):
         async def try_it():

@@ -10,11 +10,15 @@ The rules:
     when it ends in the submit phrase; with no word within `trigger_lapse`, it lapses back to dictation;
   - "submit now" submits only when it ends a segment and nothing follows within `submit_wait`; otherwise it is
     dictated as words. Pauses never submit;
+  - a command that starts with one of the fixed `phrases` goes out as that phrase and the words after it, never
+    to a model; a message ("message all orchestrators …") ends `message_pause` after its last word, not
+    `command_pause`, since a message has pauses in it;
   - within `followup_window` of a scroll, a segment that is exactly a follow-up phrase repeats it;
   - control characters never reach the window.
 
 Actions out: {"type": "dictate", "text"}, {"type": "submit"}, {"type": "command", "text"},
-{"type": "followup", "which"}, {"type": "mode", "mode", "words"}, {"type": "note", "text"}.
+{"type": "phrase", "which", "rest", "text"}, {"type": "followup", "which"}, {"type": "mode", "mode", "words"},
+{"type": "note", "text"}.
 """
 from __future__ import annotations
 
@@ -28,7 +32,7 @@ def clean(text: str) -> str:
 
 
 def norm(token: str) -> str:
-    return re.sub(r"[^a-z0-9']", "", token.lower())
+    return re.sub(r"[^a-z0-9']", "", token.lower().replace("’", "'"))
 
 
 def words(phrase: str) -> list[str]:
@@ -51,6 +55,7 @@ class Segmenter:
         self.triggers = [words(t) for t in s["trigger"] if words(t)]
         self.submit = words(s["submit"])
         self.followups = {tuple(words(k)): v for k, v in s["followups"].items()}
+        self.phrases = [(words(k), v) for k, v in s.get("phrases", {}).items() if words(k)]
 
     # ----- inputs ------------------------------------------------------------------------------
 
@@ -115,7 +120,7 @@ class Segmenter:
             if not self.cmd and t - self.cmd_start >= self.s["trigger_lapse"]:
                 self.mode = "dictate"
                 out += [{"type": "note", "text": "Cockpit command lapsed: nothing was said after it."}, self._mode()]
-            elif self.cmd and t - self.last_word >= self.s["command_pause"]:
+            elif self.cmd and t - self.last_word >= self._pause():
                 out += self._fire()
         return out
 
@@ -131,9 +136,25 @@ class Segmenter:
     def _mode(self, interim: str = "") -> dict:
         return {"type": "mode", "mode": self.mode, "words": " ".join(self.cmd), "interim": interim}
 
+    def _phrase(self) -> tuple[str, list[str]] | None:
+        """(which fixed phrase the command starts with, the words after it), the longest that fits."""
+        for phrase, which in sorted(self.phrases, key=lambda p: -len(p[0])):
+            n = self._count_head(self.cmd, phrase)
+            if n:
+                return which, self.cmd[n:]
+        return None
+
+    def _pause(self) -> float:
+        hit = self._phrase()
+        return self.s.get("message_pause", 4.0) if hit and hit[0] == "message_all" else self.s["command_pause"]
+
     def _fire(self) -> list[dict]:
         text = " ".join(self.cmd)
+        hit = self._phrase()
         self.mode, self.cmd = "dictate", []
+        if hit:
+            rest = " ".join(hit[1]).lstrip(" ,.:;-").strip()
+            return [{"type": "phrase", "which": hit[0], "rest": rest, "text": text}, self._mode()]
         return [{"type": "command", "text": text}, self._mode()]
 
     def _maybe_fast_fire(self) -> list[dict]:
