@@ -371,8 +371,9 @@ def _has_line(path: Path, start: int, fields: dict) -> bool:
 def _in_pty(argv: list[str], cwd: str | None, done, timeout: float) -> str | None:
     """Run a command that needs a terminal until `done()` says it did its work, then hang up on it.
     None on success; else what it printed (it exited first, or `timeout` passed)."""
+    identity = {*session_envs().values(), "HQ_ADDRESS", "HQ_NO_RING"}   # whoever runs it, from any harness
     env = {k: v for k, v in os.environ.items()          # not a session of its own: no inherited identity
-           if not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID"))}
+           if k not in identity and not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID"))}
     master, slave = os.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
     try:
