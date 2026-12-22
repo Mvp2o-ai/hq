@@ -31,9 +31,18 @@ prompt; everything else is your job, including checking that it worked.
 5. **Doctor.** `hq doctor`, then fix each FAIL with its fix line and run it again until none is left.
 6. **Cockpit.** Tell them first: macOS may ask whether Python may read their repos folder, and they click
    Allow. Then `hq desk`, and check it is up: `hq service status`, and `hq doctor` once more.
-7. Agents use the `hq` CLI. Connect no MCP server: `hq mcp` is for the person to connect if they want it
-   (README, "CLI and MCP").
-8. **Report**, short: what was installed, the cockpit's address, anything left. A Deepgram key goes in
+7. **Connect hq's MCP server** in each agent CLI installed. It is how agents use hq (the CLI has the same
+   commands), and hq never connects it by itself. `hq mcp` is a stdio server; give it hq's full path,
+   since an agent CLI may start it without `~/.local/bin` on PATH:
+
+       claude mcp add --scope user hq -- "$(command -v hq)" mcp      # Claude Code
+       codex mcp add hq -- "$(command -v hq)" mcp                    # Codex
+
+   Cursor: add `"hq": {"command": "<full path to hq>", "args": ["mcp"]}` under `mcpServers` in
+   `~/.cursor/mcp.json` (create the file as `{"mcpServers": {...}}` if it is missing; keep what is there).
+   Already connected (`claude mcp get hq`, `codex mcp list`)? Leave it. hq's tools appear in sessions
+   started after this one; `hq doctor` says whether Claude Code has it.
+8. **Report**, short: what was installed, which CLIs have hq's MCP server, the cockpit's address, anything left. A Deepgram key goes in
    with `hq voice setup --deepgram-key <key>`.
 
 ## Rules

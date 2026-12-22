@@ -202,6 +202,9 @@ def place_skills(link: bool, force: bool, skip: set[str] = frozenset()) -> list[
     return notes
 
 
+MCP_NAME = "hq"
+
+
 def unseed_mcp() -> list[str]:
     """Take back an `hq mcp` registration an older setup made: hq offers its MCP server, it never connects it."""
     notes = []
@@ -377,6 +380,19 @@ def core_checks() -> list[dict]:
         else:
             out.append(result(f"skill {skill.name} ({name})", "warn", f"{target} differs from hq {__version__}'s",
                               "hq setup" + ("" if str(target) in core.installed() else " --force")))
+    for name in harness.enabled():
+        try:
+            a = harness.adapter(name)
+        except HQError:
+            continue                              # the harness check above reports it
+        if "mcp" not in getattr(a, "can", ()):
+            continue
+        try:
+            a.run("mcp_get", name=MCP_NAME)
+            out.append(result(f"mcp ({name})", "ok", f"hq's MCP server is connected as {MCP_NAME!r}"))
+        except HQError:
+            out.append(result(f"mcp ({name})", "warn", f"hq's MCP server is not connected in {name}",
+                              "connect it if you want hq's tools there: AGENT_README.md, step 7"))
     for r in service.status():
         if not r["on"]:
             out.append(result(f"job {r['job']}", "ok", "off"))

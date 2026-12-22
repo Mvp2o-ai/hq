@@ -5,7 +5,7 @@ description: Local agent HQ on this machine - orchestration status and progress,
 
 # hq
 
-`hq` is a CLI on PATH. `hq <command> --help` documents each command; `--json` gives machine output.
+hq's commands are tools of its MCP server when it is connected (`msg send` is `msg_send`, its flags are the arguments); use them first. The `hq` CLI has the same commands (`hq <command> --help`; `--json` for machine output), and `hq wait` is CLI only. Below, commands are written as the CLI.
 Not on PATH (`~/.local/bin/hq` is its usual place)? Install it: `curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh -s -- --yes`.
 
 "The person" below is the human hq works for. Their address on the bus is `human` (hq also knows

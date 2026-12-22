@@ -196,12 +196,12 @@ class Plugin(SetupTest):
 
 
 class NoMcpSeeded(SetupTest):
-    """Sam: hq offers `hq mcp`; I connect it if I want it. Setup connects nothing, and takes back what an
-    older setup registered, never one I added myself."""
+    """Sam: agents use hq's MCP server, and I (or my agent, from AGENT_README) connect it: setup connects
+    nothing, takes back what an older setup registered, never one I added, and doctor says if it is missing."""
 
     STUB = ("import json,os,sys; p=os.environ['MCP_STATE']; s=json.load(open(p)) if os.path.exists(p) else {}; "
             "verb,name=sys.argv[1],sys.argv[2]; s.pop(name,None) if verb=='remove' else None; "
-            "json.dump(s,open(p,'w'))")
+            "json.dump(s,open(p,'w')); sys.exit(0 if verb!='get' or name in s else 1)")
 
     def setUp(self):
         super().setUp()
@@ -209,7 +209,8 @@ class NoMcpSeeded(SetupTest):
         os.environ["MCP_STATE"] = str(self.state)
         profile = Path(self.tmp.name, "harnesses", "cli.toml")
         profile.write_text(profile.read_text().replace('can = ["list"]', 'can = ["list", "mcp"]').replace(
-            "[commands]\n", f"[commands]\nmcp_remove = {json.dumps(['-c', self.STUB, 'remove', '{name}'])}\n"))
+            "[commands]\n", "[commands]\n" + "".join(f"mcp_{verb} = {json.dumps(['-c', self.STUB, verb, '{name}'])}\n"
+                                     for verb in ("remove", "get"))))
 
     def tearDown(self):
         os.environ.pop("MCP_STATE", None)
@@ -220,7 +221,16 @@ class NoMcpSeeded(SetupTest):
         out = self.hq("setup", "--yes")
         self.assertNotIn("MCP", out)
         self.assertEqual(json.loads(self.state.read_text()), {"hq": ["hq", "mcp"]})
-        self.assertNotIn("mcp (cli)", {r["check"] for r in json.loads(self.hq("doctor", "--json"))})
+        self.assertEqual(self.doctor()["mcp (cli)"]["status"], "ok")
+
+    def test_doctor_warns_when_it_is_not_connected_and_says_how(self):
+        self.hq("setup", "--yes")
+        row = self.doctor()["mcp (cli)"]
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("AGENT_README.md", row["fix"])
+
+    def doctor(self) -> dict:
+        return {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
 
     def test_setup_takes_back_a_registration_an_older_setup_made(self):
         self.state.write_text(json.dumps({"hq": ["hq", "mcp"]}))

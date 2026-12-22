@@ -1,6 +1,6 @@
 """`hq mcp`: hq's commands as MCP tools, over stdio. Standard library only.
 
-Offered, never connected by hq: a person who wants it connects it to their agent CLI (README).
+How agents use hq. hq never connects it by itself: it is connected per agent CLI (AGENT_README.md, step 7).
 
 Each agent CLI starts its own copy per session (Claude Code passes it the session's environment,
 CLAUDE_CODE_SESSION_ID included), so the caller's address is exactly what `hq whoami` gives in that

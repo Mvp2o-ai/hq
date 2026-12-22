@@ -30,7 +30,7 @@ It installs [uv](https://docs.astral.sh/uv/) if you don't have it, then hq from 
 git or developer tools needed), then runs `hq setup`. Setup keeps one copy of hq's skills in `~/.hq/skills`
 and links each agent CLI's skills folder to it: `~/.claude/skills` (Claude Code; Cursor reads it too)
 and `~/.agents/skills` (Codex). One source, so `hq update` reaches them all. It connects no MCP
-server (see [CLI and MCP](#cli-and-mcp)). Options after `sh -s --`: `--voice` adds voice,
+server by itself (see [MCP and CLI](#mcp-and-cli)). Options after `sh -s --`: `--voice` adds voice,
 `--yes` asks nothing.
 
 Then:
@@ -55,17 +55,19 @@ plugins, the CLI, voice, `hq doctor` and the cockpit.
 
 Or ask your agent to "update hq". Agent sessions started after the update get the new plugin.
 
-## CLI and MCP
+## MCP and CLI
 
-Agents use the `hq` CLI. `hq mcp` serves the same commands as MCP tools (`msg send` is `msg_send`)
-for whoever wants them: hq never connects it, so connect it yourself where you want it:
+Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq
+never connects it by itself; connect it in each agent CLI you use (or ask your agent to, from
+[AGENT_README.md](AGENT_README.md)):
 
-    claude mcp add --scope user hq -- hq mcp      # Claude Code
-    codex mcp add hq -- hq mcp                    # Codex
+    claude mcp add --scope user hq -- "$(command -v hq)" mcp      # Claude Code
+    codex mcp add hq -- "$(command -v hq)" mcp                    # Codex
 
-Cursor: add `"hq": {"command": "hq", "args": ["mcp"]}` under `mcpServers` in `~/.cursor/mcp.json`.
-Each agent CLI starts its own `hq mcp` per session, so a tool call speaks as the same address as `hq`
-in that session's shell. `hq wait` stays CLI only: it blocks for up to an hour.
+Cursor: add `"hq": {"command": "<full path to hq>", "args": ["mcp"]}` under `mcpServers` in
+`~/.cursor/mcp.json`. Each agent CLI starts its own `hq mcp` per session, so a tool call speaks as the
+same address as `hq` in that session's shell. The `hq` CLI has the same commands, and keeps `hq wait`,
+which blocks for up to an hour.
 
 ## Project colors
 
