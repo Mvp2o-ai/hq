@@ -53,8 +53,7 @@ plugins, the CLI, voice, `hq doctor` and the cockpit.
     hq setup --remove    # stops hq's jobs and takes back every file and registration it placed
     uv tool uninstall hq
 
-Or ask your agent to "update hq". Sessions started after the update get the new plugin and hq tools; a
-session already open keeps the tools it started with until it is restarted.
+Or ask your agent to "update hq".
 
 ## Using hq
 
