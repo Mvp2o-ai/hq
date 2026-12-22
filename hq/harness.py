@@ -228,6 +228,32 @@ class Managed:
             pass
         return ""
 
+    def context_tokens(self, session: str, tail: int = 512 * 1024) -> int | None:
+        """The tokens in a session's context at its latest turn, read from its transcript (`[context]`); None when
+        the profile does not say how or no turn has been recorded."""
+        spec = self.p.get("context", {})
+        path = self.transcript(session)
+        if not spec.get("usage") or path is None:
+            return None
+        try:
+            with path.open("rb") as f:
+                f.seek(max(0, path.stat().st_size - tail))
+                lines = f.read().splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines):
+            if b'"usage"' not in line:
+                continue
+            try:
+                usage = json.loads(line)
+                for key in spec["usage"]:
+                    usage = usage.get(key) if isinstance(usage, dict) else None
+            except ValueError:
+                continue
+            if isinstance(usage, dict):
+                return sum(int(usage.get(k) or 0) for k in spec.get("tokens", []))
+        return None
+
     def stop(self, session: Session) -> None:
         self._run("stop", handle=session.handle, session=session.session)
 

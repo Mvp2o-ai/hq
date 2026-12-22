@@ -748,6 +748,26 @@ class Doorbell(HQTest):
         self.assertIn("msg_read", self.fake.queued[0][1])
         self.assertEqual((self.fake.stopped, self.fake.resumed, self.fake.rung), ([], [], []))
 
+    def test_a_member_continues_in_a_new_session_that_catches_up_from_the_old_transcript(self):
+        """Sam's member is out of context: one click gives it a fresh session with the same address."""
+        from hq import actions, orch as orch_mod
+        oid = self.setup_member()
+        old = Path(self.tmp.name, "cf-s.jsonl")
+        old.write_text("")
+        self.fake.transcripts["cf-s"] = old
+        out = actions.BY_NAME["member.continue"].run({"orch": oid, "member": f"studio/{oid}"})
+        new = out["session"]
+        launched = self.fake.launched[-1]
+        self.assertEqual((launched["cwd"], launched["worktree"]), (os.path.realpath("/tmp"), None), "its own folder")
+        self.assertEqual(launched["env"]["HQ_ADDRESS"], f"studio/{oid}")
+        self.assertIn(f"catch-up-from-transcript skill, on its transcript: {old}", launched["prompt"])
+        self.assertEqual(orch_mod.get(oid).members[f"studio/{oid}"].session, new, "same address, new session")
+        self.assertEqual(self.fake.stopped, ["cf-s"], "the old session is stopped")
+        with self.agent("studio", new):
+            self.assertIn(f"studio/{oid}", self.hq("whoami"), "the new session is the member")
+        with self.agent("studio", "cf-s"):
+            self.assertNotIn(f"studio/{oid}", self.hq("whoami"), "the old one gave up the address")
+
     def test_mail_to_a_running_member_does_not_resume_it(self):
         oid = self.setup_member()
         with self.agent("hub", "lead-s"):
@@ -1335,6 +1355,19 @@ taken   = {{ type = "queue-operation", operation = "enqueue", content = "{{text}
             harness.adapter("queue").deliver(self.session("idle"), "hq: read 8", timeout=1.5)
         self.assertIn("did not take the message", str(caught.exception))
         self.assertTrue(self.gone())
+
+    def test_context_tokens_are_the_latest_turns_prompt_tokens(self):
+        """input + cache written + cache read of the newest turn that recorded usage; output is not context."""
+        profile = harness.profiles()["claude"]
+        claude = harness.Managed({**profile, "transcript": str(self.dir / "{session}.jsonl")})
+        turn = lambda i, cw, cr, out: json.dumps({"type": "assistant", "message": {"usage": {
+            "input_tokens": i, "cache_creation_input_tokens": cw, "cache_read_input_tokens": cr, "output_tokens": out}}})
+        (self.dir / "c1.jsonl").write_text("\n".join([
+            turn(5, 100, 1000, 50), turn(2, 47, 48242, 8),
+            json.dumps({"type": "user", "message": {"content": "what does usage mean?"}})]) + "\n")
+        self.assertEqual(claude.context_tokens("c1"), 2 + 47 + 48242)
+        (self.dir / "c2.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "hi"}}) + "\n")
+        self.assertIsNone(claude.context_tokens("c2"), "no turn yet")
 
     def test_a_stopped_or_interactive_session_is_not_queued_into(self):
         queue = harness.adapter("queue")

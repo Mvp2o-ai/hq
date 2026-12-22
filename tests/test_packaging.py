@@ -53,7 +53,7 @@ class Plugins(unittest.TestCase):
     def test_the_package_ships_the_plugins_skills(self):
         skills = ROOT / "hq" / "skills"
         self.assertTrue(skills.is_symlink() and skills.resolve() == (PLUGIN / "skills").resolve())
-        for name in ("hq", "orchestrate", "join-orchestration"):
+        for name in ("hq", "orchestrate", "join-orchestration", "catch-up-from-transcript"):
             self.assertTrue((PLUGIN / "skills" / name / "SKILL.md").is_file())
 
 

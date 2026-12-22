@@ -215,8 +215,13 @@ function windowOf(m){
 const hostOf=x=>(x&&x.host)||"Terminal";
 const endIn=h=>h==="a terminal"?"type /exit in its terminal":`type /exit in it in ${h}, or close it`;
 const panel=w=>`<div class="panel"><h4>${esc(w.title)}</h4><p>${esc(w.text)}</p>${w.cmd?`<button class="btn" data-cmd="${w.cmd[0]}" data-args="${A(w.args)}">${esc(w.cmd[1])}</button>`:""}${w.show?` <button class="btn" data-cmd="session.show" data-args="${A({session:w.show})}">Show in ${esc(w.host||"Terminal")}</button>`:""}</div>`;
-const winbar=(name,sub,state,closeCmd,single)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
-  ${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
+const winbar=(name,sub,state,closeCmd,single,extra)=>`<div class="tb"><strong>${esc(name)}</strong><span>${esc(sub)}</span>${state?`<span class="state" data-state="${state}"><span class="dot"></span>${STATE_LABEL[state]||esc(state)}</span>`:""}<span class="spacer"></span>
+  ${extra||""}${closeCmd?`<button data-cmd="${closeCmd[0]}" data-args="${A(closeCmd[1])}">${esc(closeCmd[2])}</button>`:""}${single?"":`<button data-cmd="${S.max?"window.restore":"window.maximize"}">${S.max?"Restore":"Maximize"}</button>`}</div>`;
+
+// How full a member's context is (tokens at its latest turn, from its transcript), and a fresh session that
+// catches up from this one's transcript and takes its seat.
+const kTokens=n=>n>=1e6?(n/1e6).toFixed(1).replace(/\.0$/,"")+"M":Math.round(n/1e3)+"k";
+const contextBar=(o,m)=>`${m.live&&m.live.context!=null?`<span class="ctx" title="Tokens in this session's context at its latest turn">Context ${kTokens(m.live.context)}</span>`:""}<button data-cmd="member.continue" data-args="${A({orch:o.id,member:m.address})}" title="Start a new session for this agent that catches up from this one's transcript; this session is stopped">Continue in new session</button>`;
 
 function lastLines(m){
   if(!(m.live&&m.live.attachable))return "";
@@ -280,7 +285,8 @@ function orchView(){
       <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
     winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
-      m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"]),
+      m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"],false,
+      w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):""),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>`,
@@ -407,6 +413,7 @@ const COMMANDS={
  "orch.reopen":server("orch.reopen"),
  "orch.go":server("orch.go",{after(r){if(r)toast("Started. "+(r.notes||[]).join("; "))}}),
  "member.done":server("member.done"),
+ "member.continue":server("member.continue",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "member.stop":server("member.stop",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "session.stop":server("session.stop",{after(r){if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}}),
  "session.done":server("session.done",{after(r){if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}}),

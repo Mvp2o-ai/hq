@@ -56,6 +56,12 @@ enabled = "enabled"
 [connectors]
 connected = '^(?P<name>.+?): \S+.* - ✔'   # one line per server; this marks a connected one
 
+[context]
+# How full a session's context is: the latest turn's prompt tokens in its transcript (input, cache written and
+# cache read: what Claude Code's status line counts as context used; output is not part of it).
+usage  = ["message", "usage"]          # where a transcript line keeps its token counts
+tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+
 [ring]
 # Which sessions hq hands mail to. An interactive one is left alone: a person is at its keyboard.
 kinds = ["background"]
