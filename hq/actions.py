@@ -177,6 +177,12 @@ def _member_done(a):
     return {}
 
 
+def _member_continue(a):
+    from . import address as addr, seat
+    live, notes = seat.continue_member(a["orch"], a["member"], by=addr.HUMAN)
+    return {"session": live.session, "notes": notes}
+
+
 def _member_stop(a):
     from . import address as addr, verbs
     return {"notes": verbs.stop_member(a["member"], a.get("orch"), by=addr.HUMAN)}
@@ -273,6 +279,9 @@ ACTIONS: list[Action] = [
            _member_stop, ("orch", "stop"), [Arg("orch", kind="orch"), Arg("member", cli="address", kind="member")],
            voice=Voice("stop_agent", "Stop an agent in an orchestration and keep it stopped: nothing wakes it again "
                                      "until it is resumed"), ask_first=True),
+    Action("member.continue", "Continue an agent in a new session (it catches up from the old one's transcript; the "
+           "old session is stopped)", _member_continue, None, [_own("orch", "orch", "string"),
+                                                              _own("member", "member", "string")], spoken=False),
     Action("member.seat", "Put a session into an orchestration, or in place of one of its agents (that agent's session "
            "is stopped)", _seat, ("orch", "seat"), [Arg("orch", kind="orch", optional=False), _SESSION,
                                                    Arg("replace", kind="member")], spoken=False),

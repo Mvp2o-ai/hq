@@ -197,7 +197,9 @@ class Desk:
 def _live_json(live: harness.Session | None) -> dict | None:
     if live is None:
         return None
+    adapter = harness.adapter(live.harness)
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name, "process": live.process,
+            "context": adapter.context_tokens(live.session) if hasattr(adapter, "context_tokens") else None,
             "prompt": harness.first_prompt(live), "attachable": live.kind == "background",
             "host": None if live.kind == "background" else terminal.host_name(live.handle)}
 

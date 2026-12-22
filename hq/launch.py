@@ -36,6 +36,18 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
     return text
 
 
+def continue_kickoff(o: orch_mod.Orch, m: orch_mod.Member, transcript: str | None) -> str:
+    """A member's fresh session, taking over from one whose context is full: same address, so its mail, status and
+    progress carry on."""
+    lead = "You lead" if m.address == o.lead else f"You are {m.address}, the {m.role} for {m.project} in"
+    earlier = (f"Catch up on the previous session first with the catch-up-from-transcript skill, on its transcript: "
+               f"{transcript}. " if transcript else "The previous session's transcript could not be found; ")
+    return (f"{lead} the orchestration \"{o.title}\" ({o.id}){'' if m.address == o.lead else f', led by {o.lead}'}"
+            f", as {m.address}. You continue in a new session from one whose context was full. {earlier}"
+            f"Then read anything unread with `msg_read` and `orch_show`, and carry on from where it stopped; "
+            f"check the real state of the work (git, files) before redoing anything. {TOOLS}")
+
+
 def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, brief: bool = False) -> str:
     listed = "; ".join(f"{p['repo']} ({p['path'] or 'folder not found'})" for p in members) \
         or "none chosen: decide whether you need any"

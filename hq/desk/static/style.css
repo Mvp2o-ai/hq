@@ -134,6 +134,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .tb{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:8px 12px;background:color-mix(in srgb,var(--pfg) 10%,var(--pbg));font-size:13px}
 .tb strong{font:700 19px/1 var(--display);letter-spacing:.03em}
 .tb .state{display:inline-flex;gap:7px;align-items:center}
+.tb .ctx{font-size:12px;opacity:.8;font-variant-numeric:tabular-nums}
 .tb button{all:unset;cursor:pointer;border:1px solid color-mix(in srgb,var(--pfg) 35%,transparent);border-radius:4px;padding:3px 9px;font-size:12px}
 /* the window: the real terminal (xterm.js) fills it; typing in it is typing to that agent */
 .term-slot{height:clamp(300px,58vh,760px);padding:6px 4px 4px 10px;background:var(--pbg);position:relative}

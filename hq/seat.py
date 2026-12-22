@@ -142,6 +142,31 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     return o, m, notes
 
 
+def continue_member(oid: str, address: str, by: str | None = None) -> tuple[harness.Session, list[str]]:
+    """A member carries on in a new session, as the person would in a terminal when the context is full: a
+    fresh session in the member's own folder, told to catch up from the old one's transcript, takes the seat
+    (same address: mail, status and progress carry on), and the old session is stopped."""
+    o = orch_mod.get(oid)
+    if not o.active:
+        raise HQError(f"{o.id} has ended.")
+    m = o.members.get(address)
+    if m is None:
+        raise HQError(f"{address} is not in {o.id}.")
+    sessions, _ = harness.all_sessions()
+    was = next((s for s in sessions if s.session == m.session), None) if m.session else None
+    cwd = m.cwd or (was.cwd if was else None)
+    if not m.session or not cwd or not os.path.isdir(cwd):
+        raise HQError(f"{address} has no session and folder to continue from.")
+    adapter = harness.adapter(m.harness)
+    path = adapter.transcript(m.session) if hasattr(adapter, "transcript") else None
+    old, project = m.session, m.project
+    live = launch.launch_member(o, m, cwd, m.harness, worktree=False,
+                                prompt=launch.continue_kickoff(o, m, str(path) if path else None))
+    core.append({"kind": "member.continued", "orch": o.id, "from": by or addr.HUMAN, "address": address,
+                 "session": live.session, "previous": old})
+    return live, [f"{address} continues in session {live.session[:8]}", _vacate(old, project, sessions)]
+
+
 def _vacate(old: str, project: str, sessions: list[harness.Session]) -> str:
     """The replaced session gives up the address (its launch-time HQ_ADDRESS no longer counts) and stops."""
     addr.bind_session(old, project)
