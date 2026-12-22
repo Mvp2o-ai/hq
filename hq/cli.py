@@ -146,10 +146,31 @@ def _member_spec(spec: str) -> dict:
 
 
 def cmd_orch_start(args):
+    if args.lead:
+        _start_with_lead(args)
+        return
+    for flag in ("member", "cwd", "brief", "brief_file", "harness", "permission_mode"):
+        if getattr(args, flag):
+            raise HQError(f"--{flag.replace('_', '-')} goes with --lead (a new lead session). Leading it yourself, "
+                          "add members with `hq orch add`.")
     o = orch_mod.start(args.title, args.description, parse_duration(args.max_wait))
     out(args, {"id": o.id, "lead": o.lead},
         f"started {o.id}: {o.title}\nyou are {o.lead} (lead). Add members with `hq orch add <project> "
         f"--cwd DIR --brief-file F --launch`.")
+
+
+def _start_with_lead(args):
+    """Any agent starts an orchestration led by a new session in --lead's project, and stays out of it."""
+    def project(repo: str, cwd: str | None = None) -> dict:
+        found = cwd or projects.where(repo)
+        return {"repo": repo, "path": str(found) if found else None}
+    brief = Path(args.brief_file).read_text(encoding="utf-8") if args.brief_file else args.brief
+    o, live = launch.start_with_lead(
+        args.title, args.description, project(args.lead, args.cwd), [project(r) for r in args.member or []],
+        addr.whoami().address, parse_duration(args.max_wait), args.harness, args.permission_mode, brief)
+    out(args, {"id": o.id, "lead": o.lead, "session": live.session},
+        f"started {o.id}: {o.title}\n  lead {o.lead} launched ({live.harness} session {live.session} in "
+        f"{live.cwd}); it shows in the cockpit and brings in the members.\n  You are not in it.")
 
 
 def cmd_orch_add(args):
@@ -646,10 +667,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     orch = sub.add_parser("orch", help="start, add to, adopt, show and end orchestrations").add_subparsers(
         dest="orch_cmd", metavar="<orch command>")
-    sp = cmd(orch, "start", cmd_orch_start, "start an orchestration that you lead (one agent is fine)", True)
+    sp = cmd(orch, "start", cmd_orch_start, "start an orchestration for a request from the person or an agent: "
+             "you lead it (one agent is fine), or --lead <project> launches a new lead session there and you "
+             "need not be in it", True)
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
     sp.add_argument("--max-wait", default="1h", help="how long a member waits on another before pausing (default 1h)")
+    sp.add_argument("--lead", help="the lead's project: launches a new session there to lead, in the cockpit. "
+                    "Leave out to lead it yourself")
+    sp.add_argument("--member", action="append", help="with --lead: another project it needs; the lead adds and "
+                    "briefs it")
+    sp.add_argument("--cwd", help="with --lead: the lead project's folder, when hq can't find it")
+    sp.add_argument("--brief", help="with --lead: the lead's first message (the request, and what you know)")
+    sp.add_argument("--brief-file")
+    sp.add_argument("--harness", choices=harness.names(), help="with --lead; default: harnesses.default in config.toml")
+    sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
+                    help="with --lead; default: Claude Code's own setting")
     sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
     sp.add_argument("project")
     sp.add_argument("--role", default="member")
@@ -687,8 +720,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--orch")
     sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
     sp.add_argument("orch", nargs="?")
-    sp = cmd(orch, "receive", cmd_orch_receive, "set up a received orchestration from an intake item and launch "
-             "its lead to plan; you need not join", True)
+    sp = cmd(orch, "receive", cmd_orch_receive, "intake items only (tickets, PRs, posts): set up a received "
+             "orchestration and launch its lead to plan; you need not join. A request from the person or an "
+             "agent uses `hq orch start --lead <project>`", True)
     sp.add_argument("--intake", required=True, help="the item's key, source:ref")
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)

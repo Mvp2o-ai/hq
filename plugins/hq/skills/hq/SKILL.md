@@ -25,6 +25,7 @@ reply to you is new work for that project.
 | The person says | Run |
 |---|---|
 | "status of all orchestrations" | `hq orchs` (finished ones too: `--all`) |
+| "start an orchestration (lead is <project>)" | it is not intake. Unless they say *you* lead, launch a new lead there: `hq orch start --title … --description … --lead <project> [--member <project> …] --brief-file F` (the brief: their request and what you know). The lead runs in the cockpit and brings in the members; you are not in it, whether or not you are in another. "You lead": the orchestrate skill |
 | "what am I blocking" | `hq asks --blocking`, then summarize each question for them |
 | they answer one | `hq answer <id> "<their words>"`; it reaches the asker and wakes it |
 | "check your messages" | `hq msg read`, then summarize each for them: who, what they want, the seq. Reply only when they ask, or inside an orchestration |
@@ -65,6 +66,7 @@ Act only on your own orchestration. If your work touches a repo or deploy in ano
 
 Tickets, pull requests and channel posts (whichever sources are on: `intake.sources` in config.toml)
 arrive through listeners (`hq listen`) as new work for one project, with steps to follow.
+Only items from these sources are intake; a request from the person or an agent is `hq orch start`.
 - **If you receive one**, you set the orchestration up; you do not do the work and need not be in it,
   even if you are the wrong project. `hq intake show <key>`, pick the lead and the projects, then
   `hq orch receive --intake <key> --title … --description … --lead <project> [--member <project> …]`,

@@ -952,6 +952,59 @@ class Intake(HQTest):
         self.assertIn("not waiting to start", self.hq("orch", "go", oid, code=1))
 
 
+class StartedForOthers(HQTest):
+    """Sam: any agent can kick off an orchestration I ask for, led by a new session in the project I name,
+    whether or not that agent takes part. It is not intake: nothing waits for my Start."""
+
+    def setUp(self):
+        super().setUp()
+        self.saved_dev = os.environ.get("HQ_DEV_DIR")
+        self.dev = Path(self.tmp.name) / "dev"
+        for repo in ("hub", "studio", "mobile"):
+            (self.dev / repo).mkdir(parents=True)
+        os.environ["HQ_DEV_DIR"] = str(self.dev)
+
+    def tearDown(self):
+        if self.saved_dev is None:
+            os.environ.pop("HQ_DEV_DIR", None)
+        else:
+            os.environ["HQ_DEV_DIR"] = self.saved_dev
+        super().tearDown()
+
+    def test_any_agent_starts_one_led_by_a_new_session_and_stays_out(self):
+        oid = self.start_orch("hub", "busy-s", "Something else")      # the starter is busy in its own
+        with self.agent("hub", "busy-s"):
+            data = self.as_json("orch", "start", "--title", "Share for discussion", "--description", "Share a cut",
+                                "--lead", "studio", "--member", "mobile", "--brief", "Sam wants a share link.")
+            self.assertEqual(self.as_json("whoami")["address"], f"hub/{oid}", "the starter stays where it was")
+        o = self.as_json("orch", "show", data["id"])
+        self.assertEqual([m["address"] for m in o["members"]], [f"studio/{data['id']}"])
+        self.assertFalse(o["received"])
+        launched = self.fake.launched[-1]
+        self.assertEqual(launched["env"]["HQ_ADDRESS"], f"studio/{data['id']}")
+        self.assertIn(f"started by hub/{oid}", launched["prompt"])
+        self.assertIn("mobile", launched["prompt"])
+        self.assertIn("hq msg read", launched["prompt"])
+        with self.agent("studio", data["session"]):
+            self.assertIn("Sam wants a share link.", self.hq("msg", "read"))
+
+    def test_an_agent_in_no_orchestration_can_start_one_for_its_own_project(self):
+        with self.agent("studio", "terminal-s"):
+            data = self.as_json("orch", "start", "--title", "T", "--description", "D", "--lead", "studio")
+            self.assertEqual(self.as_json("whoami")["address"], "studio")
+        self.assertNotEqual(data["session"], "terminal-s", "the lead is a new session, not the caller")
+
+    def test_lead_flags_need_lead_and_an_unknown_lead_says_so(self):
+        with self.agent("hub", "s"):
+            self.assertIn("goes with --lead",
+                          self.hq("orch", "start", "--title", "T", "--description", "D", "--member", "x", code=1))
+            self.assertIn("no folder found",
+                          self.hq("orch", "start", "--title", "T", "--description", "D", "--lead", "nowhere", code=1))
+
+    def test_receive_says_it_is_for_intake_only(self):
+        self.assertIn("intake items only", self.hq("orch", "receive", "--help"))
+
+
 class ProfileOnlyHarness(HQTest):
     """Sam: another agent CLI is a config step. A CLI hq has no code for, described only by a profile in
     ~/.hq/harnesses, is launched, listed, rung and stopped like Claude Code."""

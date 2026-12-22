@@ -5,7 +5,7 @@ import os
 import time
 
 from . import address as addr
-from . import core, harness, projects
+from . import bus, core, harness, projects
 from . import orch as orch_mod
 from .core import HQError
 
@@ -31,10 +31,14 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
     return text
 
 
-def lead_kickoff(o: orch_mod.Orch, members: list[dict]) -> str:
-    listed = "; ".join(f"{p['repo']} ({p['path']})" for p in members) or "none chosen: decide whether you need any"
-    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {addr.NAME} from the "
-            f"CLI Cockpit. Goal: {o.description} Members {addr.NAME} chose: {listed}. Plan the work, then brief "
+def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, brief: bool = False) -> str:
+    listed = "; ".join(f"{p['repo']} ({p['path'] or 'folder not found'})" for p in members) \
+        or "none chosen: decide whether you need any"
+    who = (f"{addr.NAME} from the CLI Cockpit" if by == addr.HUMAN else
+           f"{by} for {addr.NAME}; it is not a member, so report through `hq status` and `hq ask`, not to it")
+    return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {who}. "
+            f"Goal: {o.description} " + ("Your brief is on the hq bus: run `hq msg read` first. " if brief else "") +
+            f"Members named: {listed}. Plan the work, then brief "
             f"and launch each member with `hq orch add <project> --cwd <path> --role <role> --brief-file "
             f"<file> --launch` (each gets its own worktree). Lead it with the orchestrate skill (roles, pushback, "
             f"peer review, sign-offs, decisions ledger, all on hq): `hq orch show`, `hq progress`, `hq status`, "
@@ -92,15 +96,21 @@ def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) 
 
 def start_with_lead(title: str, description: str, lead: dict, members: list[dict], by: str,
                     max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str | None = None,
-                    permission_mode: str | None = None) -> tuple[orch_mod.Orch, harness.Session]:
-    """An orchestration started from the cockpit: its lead is a new session in the lead project.
+                    permission_mode: str | None = None, brief: str | None = None
+                    ) -> tuple[orch_mod.Orch, harness.Session]:
+    """An orchestration whose lead is a new session in the lead project, started by the person from the
+    cockpit or by any agent (`hq orch start --lead`), which need not be in it.
 
-    lead and members are projects ({"repo", "path"}); the lead launches the members itself.
+    lead and members are projects ({"repo", "path"}); the lead launches the members itself. A brief is the
+    lead's first message.
     """
     if not lead.get("path"):
-        raise HQError(f"no folder known for {lead.get('repo')}; it should be in {os.path.dirname(lead.get('path') or '')}.")
+        raise HQError(f"no folder found for {lead.get('repo')} (no agent has worked in it); give its folder.")
     o = orch_mod.create(title, description, lead["repo"], by, max_wait)
     m = o.members[o.lead]
+    if brief and brief.strip():
+        bus.send(o.lead, f"Brief: {o.title}", brief)
     others = [p for p in members if p["repo"] != lead["repo"]]
-    live = launch_member(o, m, lead["path"], harness_name, permission_mode, prompt=lead_kickoff(o, others))
+    live = launch_member(o, m, lead["path"], harness_name, permission_mode,
+                         prompt=lead_kickoff(o, others, by, bool(brief and brief.strip())))
     return orch_mod.get(o.id), live
