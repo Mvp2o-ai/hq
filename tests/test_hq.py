@@ -760,7 +760,7 @@ class Doorbell(HQTest):
         launched = self.fake.launched[-1]
         self.assertEqual((launched["cwd"], launched["worktree"]), (os.path.realpath("/tmp"), None), "its own folder")
         self.assertEqual(launched["env"]["HQ_ADDRESS"], f"studio/{oid}")
-        self.assertIn(f"catch-up-from-transcript skill, on its transcript: {old}", launched["prompt"])
+        self.assertIn(f"catch up on the previous thread, session cf-s (its transcript: {old})", launched["prompt"])
         self.assertEqual(orch_mod.get(oid).members[f"studio/{oid}"].session, new, "same address, new session")
         self.assertEqual(self.fake.stopped, ["cf-s"], "the old session is stopped")
         with self.agent("studio", new):

@@ -161,7 +161,7 @@ def continue_member(oid: str, address: str, by: str | None = None) -> tuple[harn
     path = adapter.transcript(m.session) if hasattr(adapter, "transcript") else None
     old, project = m.session, m.project
     live = launch.launch_member(o, m, cwd, m.harness, worktree=False,
-                                prompt=launch.continue_kickoff(o, m, str(path) if path else None))
+                                prompt=launch.continue_kickoff(o, m, old, str(path) if path else None))
     core.append({"kind": "member.continued", "orch": o.id, "from": by or addr.HUMAN, "address": address,
                  "session": live.session, "previous": old})
     return live, [f"{address} continues in session {live.session[:8]}", _vacate(old, project, sessions)]
