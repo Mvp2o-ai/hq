@@ -341,6 +341,26 @@ class FallbackTest(unittest.TestCase):
         got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("mark new billing tiers done"))
         self.assertEqual((got["commands"], got["act"]), ([["orch.done", {"orch": "nbt"}]], True))
 
+    def test_the_reasoner_stops_an_agent_by_its_name_and_always_asks(self):
+        from hq.voice.resolver import Resolver
+        screen = Screen(DATA, VIEW)
+        stop = next(t for t in screen.tools(learned=True) if t["name"] == "stop_agent")
+        self.assertEqual(stop["parameters"]["required"], ["agent"], "the orchestration is optional, as on the CLI")
+        self.assertIn("API Server", stop["parameters"]["properties"]["agent"]["enum"])
+        for said, orch, member in (("API Server", "nbt", "API Server/nbt"),      # in one orchestration
+                                   ("Hub", "anb", "Hub/anb")):                    # in two: the open one
+            r = {**self.needle_unsure(f"stop the {said} agent"), "_tools": screen.tools(learned=True)}
+            self.fake.answer = [{"name": "stop_agent", "arguments": {"agent": said}}]
+            got = Resolver({**S, "fallback": "fake"}).fallback(r)
+            self.assertEqual(got["commands"], [["member.stop", {"member": member, "orch": orch}]])
+            self.assertFalse(got["act"], "stopping an agent by voice is offered, never run outright")
+        self.fake.answer = [{"name": "stop_agent", "arguments": {"agent": "Hub", "orchestration": "New billing tiers"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("stop hub in billing"))
+        self.assertEqual(got["commands"], [["member.stop", {"member": "Hub/nbt", "orch": "nbt"}]])
+        self.fake.answer = [{"name": "stop_agent", "arguments": {"agent": "Nobody"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("stop nobody"))
+        self.assertEqual(got["commands"], [], "a name not on screen runs nothing")
+
     def test_the_reasoner_can_record_that_the_last_command_was_wrong(self):
         from hq.voice.resolver import Resolver, needed
         screen = Screen(DATA, VIEW)
@@ -427,6 +447,7 @@ class LearnTest(unittest.TestCase):
         self.assertEqual(tools["done"]["parameters"]["properties"]["orchestration"]["enum"], ["Billing"])
         self.assertEqual(tools["stop"]["parameters"]["properties"]["sessions"]["items"]["enum"],
                          ["grafana panel", "iam policy"])
+        self.assertEqual(tools["stop_agent"]["parameters"]["properties"]["agent"]["enum"], ["A"])
         self.assertIn("wrong", tools)
 
     def test_base_data_comes_from_the_training_kit_once(self):

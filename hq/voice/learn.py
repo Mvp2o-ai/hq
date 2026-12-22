@@ -171,7 +171,9 @@ def augment(row: dict) -> dict:
     titles = re.findall(r"orchestration ([^;]+?): (?:not )?on screen", row["system"])
     m = re.search(r"sessions: ([^;]+)", row["system"])
     sessions = [re.sub(r" \([a-z]+\)$", "", s.strip()) for s in m.group(1).split(", ")] if m else []
-    return {**row, "tools": row["tools"] + learned_tools(titles, sessions)}
+    agents = list(dict.fromkeys(re.sub(r" \([a-z]+\)$", "", a.strip()) for listed in re.findall(r"agents: ([^;]+)", row["system"])
+                                for a in listed.split(", ")))
+    return {**row, "tools": row["tools"] + learned_tools(titles, sessions, agents)}
 
 
 def seed(name: str) -> bytes:

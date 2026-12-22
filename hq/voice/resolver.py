@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 
-from .. import core
+from .. import actions, core
 from . import reasoner as reasoner_mod
 from . import settings as settings_mod
 from .cockpit import Screen
@@ -24,8 +24,9 @@ from .cockpit import Screen
 # needs more confidence.
 MOVES = {"dashboard.show", "orch.open", "window.focus", "session.open", "needs.next", "window.maximize",
          "window.restore", "view.scroll", "mic.off", "prompt.clear", "voice.wrong"}
-# By voice these always ask first ("Did you mean"): a misheard one would interrupt an agent at work.
-ALWAYS_ASK = {"session.stop", "session.done"}
+# By voice these always ask first ("Did you mean"): a misheard one would interrupt an agent at work. Each action
+# says so itself (hq/actions.py).
+ALWAYS_ASK = actions.ALWAYS_ASK
 
 
 def asks_first(commands: list[list]) -> bool:

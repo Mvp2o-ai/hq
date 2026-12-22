@@ -34,8 +34,8 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import awake, core, harness, human, intake, launch, projects, seat, state, terminal, verbs
-from ..core import HQError, parse_duration
+from .. import actions, core, harness, projects, seat, state, terminal
+from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
 
@@ -185,75 +185,13 @@ class Desk:
     # ----- Actions -------------------------------------------------------------
 
     def act(self, name: str, a: dict):
-        if name == "ask.answer":
-            rec, notes = verbs.answer(int(a["ask"]), str(a["text"]))
-            return {"message": rec["seq"], "notes": notes}
-        if name == "ask.dismiss":
-            rec, notes = verbs.dismiss(int(a["ask"]), str(a.get("note") or ""))
-            return {"message": rec["seq"], "notes": notes}
-        if name == "lid.set":
-            return awake.set_lid(bool(a["on"]), addr.HUMAN)       # on raises the person's fingerprint dialog
-        if name == "awake.sleep":
-            return {"released": awake.release_all(addr.HUMAN)}
-        if name == "session.resume":
-            return {"resumed": seat.resume(a["session"], None, a.get("cwd"), a.get("harness"))}
-        if name == "session.bring":
-            return {"waiting": a["session"], "note": seat.bring(a["session"], by=addr.HUMAN)}
-        if name == "member.seat":
-            o, m, notes = seat.seat(str(a["session"]), a["orch"], replace=a.get("replace") or None, by=addr.HUMAN)
-            return {"orch": o.id, "member": m.address, "notes": notes}
-        if name == "orch.done":
-            return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
-        if name == "orch.reopen":
-            return {"orch": human.orch_reopen(a["orch"]).id}
-        if name == "orch.go":
-            return {"notes": intake.go(a["orch"], addr.HUMAN)}
-        if name == "member.done":
-            human.member_done(a["orch"], a["member"])
-            return {}
-        if name == "member.stop":
-            return {"notes": verbs.stop_member(a["member"], a["orch"], by=addr.HUMAN)}
-        if name in ("session.stop", "session.done"):
-            ids = a.get("sessions") or ([a["session"]] if a.get("session") else [])
-            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-                raise HQError("sessions is a list of session ids.")
-            return {"stopped": human.stop(ids)}
-        if name == "session.reopen":
-            human.reopen_session(a["session"])
-            return {"resumed": a["session"]}
-        if name == "session.track":
-            o = human.track(a["session"])
-            return {"orch": o.id, "lead": o.lead}
-        if name == "session.show":
-            sessions, _ = harness.all_sessions()
-            live = next((s for s in sessions if s.session == a["session"]), None)
-            if live is None or live.kind == "background":
-                raise HQError("that session runs in the background: open it here.")
-            note = terminal.show(live.handle)                       # an interactive session's handle is its pid
-            return {"shown": a["session"], "notes": [note]}
-        if name == "session.bring.cancel":
-            seat.unbring(a["session"], by=addr.HUMAN)
-            return {}
-        if name == "orch.start":
-            known = {p["repo"]: p for p in projects.known()}
-            if a.get("lead") not in known:
-                raise HQError(f"pick a lead project from the list ({a.get('lead')!r} is not a repo hq has found).")
-            o, live = launch.start_with_lead(
-                str(a["title"]), str(a["description"]), known[a["lead"]],
-                [known[r] for r in a.get("members", []) if r in known], addr.HUMAN,
-                parse_duration(a.get("maxWait") or "1h"), a.get("harness") or None,
-                a.get("permissionMode") or None)
-            return {"orch": o.id, "lead": o.lead, "session": live.session}
-        if name == "orch.closeout":
-            return {"notes": verbs.closeout(a["orch"], addr.HUMAN)}
-        if name == "orch.wake":
-            return {"notes": verbs.wake(a["orch"])}
+        """The person's actions are hq/actions.py's; only the desk's own shell windows are handled here."""
         if name == "shell.open":
             raise HQError("shell.open runs on the event loop")           # handled in api_act
         if name == "window.close":
             self.terms.close(a["window"])
             return {}
-        raise HQError(f"no action {name!r}.")
+        return actions.run(name, a)
 
 
 def _live_json(live: harness.Session | None) -> dict | None:
@@ -336,6 +274,10 @@ def make_app(desk: Desk) -> web.Application:
         # Each script and stylesheet URL carries the build, so a reload after an update fetches the new
         # files instead of the browser's cached ones.
         page = re.sub(r'((?:src|href)="/static/[^"?]+)"', rf'\1?v={desk.build}"', (STATIC / "index.html").read_text())
+        # The person's actions (hq/actions.py) reach the page in the page itself, before app.js reads them.
+        listed = json.dumps(actions.schema(), ensure_ascii=False).replace("</", "<\\/")
+        page = page.replace('<script src="/static/app.js', f'<script>window.HQ_ACTIONS={listed}</script>\n'
+                                                          '<script src="/static/app.js', 1)
         return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def api_state(request):

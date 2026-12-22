@@ -334,6 +334,11 @@ const ORCH=arg("orch","string","The orchestration, by id",{choices:"orch"});
 const SESSION=arg("session","string","The session, by id",{choices:"session"});
 const SHELL=arg("window","string","The shell window",{choices:"shell"});
 
+// The person's actions come from hq/actions.py, in the page as HQ_ACTIONS: their titles and arguments are written
+// once there (read from the CLI where it has the command). An entry here says only what the page does around the call.
+const ACTIONS=Object.fromEntries((window.HQ_ACTIONS||[]).map(a=>[a.name,a]));
+const server=(name,{before,after,args:shape}={})=>{const s=ACTIONS[name]||{title:name,voice:false,args:[]};
+  return{title:s.title,voice:s.voice,args:s.args,async run(a={}){if(before)before(a);const r=await act(name,shape?shape(a):a);return after?after(r,a):undefined}}};
 const COMMANDS={
  "dashboard.show":{title:"Back to the cockpit",run(){S.view="wall";S.max=false}},
  "orch.open":{title:"Open an orchestration",args:[ORCH],run(a){const o=byId(a.orch);if(!o)return"no orchestration "+a.orch;
@@ -346,44 +351,35 @@ const COMMANDS={
  "shell.open":{title:"Open a shell",args:[arg("cwd","string","The folder to start in; empty means home",{optional:true})],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
  "shell.show":{title:"Show a shell",args:[SHELL],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
  "window.close":{title:"Close a shell",voice:false,args:[SHELL],async run(a){await act("window.close",a);S.view="wall";S.window=null}},
- "ask.answer":{title:"Answer a question",args:[arg("ask","integer","The question",{choices:"ask"}),arg("text","string","The answer: one of its choices, or free text")],async run(a){const r=await act("ask.answer",a);return r?"answered; message "+r.message:"failed"}},
- "ask.dismiss":{title:"Dismiss a question: close it without an answer; the agent goes on with its own judgment",voice:false,args:[arg("ask","integer","The question",{choices:"ask"})],async run(a){const r=await act("ask.dismiss",a);return r?"dismissed; message "+r.message:"failed"}},
+ "ask.answer":server("ask.answer",{after:r=>r?"answered; message "+r.message:"failed"}),
+ "ask.dismiss":server("ask.dismiss",{after:r=>r?"dismissed; message "+r.message:"failed"}),
  "needs.next":{title:"Go to the next thing that needs you",run(){
    for(const o of D().orchestrations){const m=o.members.find(x=>x.state==="blocked")||o.members.find(x=>humanAsks(o).some(q=>q.blocking&&q.from===x.address));
      if(m){S.view="orch";S.orch=o.id;S.focus=m.address;S.max=false;return}}
    const s=D().sessions.find(x=>x.state==="blocked");if(s)return COMMANDS["session.open"].run({session:s.session})}},
  "orch.new":{title:"New orchestration",run(){S.dlg=true;S.pal=false}},
- "orch.start":{title:"Start an orchestration",voice:false,args:[arg("title","string","A short title"),
-   arg("description","string","What it is for"),arg("lead","string","The lead's project",{choices:"project"}),
-   arg("members","array","The other projects",{choices:"project"}),arg("maxWait","string","How long an agent waits for an answer, like 30m",{optional:true}),
-   arg("permissionMode","string","Permission mode for the agents",{enum:MODES.map(m=>m[0]),optional:true})],async run(a){
-   toast("Starting the lead in "+a.lead+"…");const r=await act("orch.start",a);if(!r)return"failed";
-   S.dlg=false;S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}},
- "orch.wake":{title:"Wake an orchestration's stopped and paused agents",args:[ORCH],async run(a){await act("orch.wake",a)}},
- "orch.closeout":{title:"Close out a finished orchestration",voice:false,args:[ORCH],async run(a){await act("orch.closeout",a)}},
- "session.resume":{title:"Resume a stopped session",args:[SESSION],async run(a){const r=await act("session.resume",a);if(r)toast("Resuming… it opens here in a few seconds.")}},
- "session.bring":{title:"Bring a session open in another app here",args:[SESSION],async run(a){const r=await act("session.bring",a);if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}},
- "orch.done":{title:"Mark an orchestration done (moves it to Finished; stops nothing)",args:[ORCH,arg("summary","string","A note for Finished",{optional:true})],async run(a){const r=await act("orch.done",a);if(r)toast("Marked done. Reopen is on its row under Finished.")}},
- "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
- "orch.go":{title:"Start a received orchestration (its agents do the work they planned)",args:[ORCH],async run(a){const r=await act("orch.go",a);if(r)toast("Started. "+(r.notes||[]).join("; "))}},
- "member.done":{title:"Mark an agent in an orchestration done",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.done",a)}},
- "member.stop":{title:"Stop an agent in an orchestration and keep it stopped (nothing wakes it until it is resumed)",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.stop",a)}},
- "session.stop":{title:"Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.stop",a);if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}},
- "session.done":{title:"Done with one or more loose sessions: stop them and move them to Closed",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.done",a);if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}},
- "session.reopen":{title:"Resume a closed session",args:[arg("session","string","The closed session, by id",{choices:"closed"})],async run(a){const r=await act("session.reopen",a);if(r)toast("Resuming… it shows on the wall in a few seconds.")}},
- "session.track":{title:"Track a loose session as a one-agent orchestration",args:[SESSION],async run(a){const r=await act("session.track",a);if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}},
+ "orch.start":server("orch.start",{before:a=>toast("Starting the lead in "+a.lead+"…"),after(r){if(!r)return"failed";S.dlg=false;S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}),
+ "orch.wake":server("orch.wake"),
+ "orch.closeout":server("orch.closeout"),
+ "session.resume":server("session.resume",{after(r){if(r)toast("Resuming… it opens here in a few seconds.")}}),
+ "session.bring":server("session.bring",{after(r){if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}}),
+ "orch.done":server("orch.done",{after(r){if(r)toast("Marked done. Reopen is on its row under Finished.")}}),
+ "orch.reopen":server("orch.reopen"),
+ "orch.go":server("orch.go",{after(r){if(r)toast("Started. "+(r.notes||[]).join("; "))}}),
+ "member.done":server("member.done"),
+ "member.stop":server("member.stop",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
+ "session.stop":server("session.stop",{after(r){if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}}),
+ "session.done":server("session.done",{after(r){if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}}),
+ "session.reopen":server("session.reopen",{after(r){if(r)toast("Resuming… it shows on the wall in a few seconds.")}}),
+ "session.track":server("session.track",{after(r){if(r){S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}}),
  "closed.toggle":{title:"Show or hide closed sessions",run(){S.closed=!S.closed}},
  "finished.toggle":{title:"Show or hide finished orchestrations",voice:false,run(){S.finished=!S.finished}},
- "session.show":{title:"Show a session in the app it is open in",args:[SESSION],async run(a){await act("session.show",a)}},
- "session.bring.cancel":{title:"Stop waiting to bring a session here",args:[SESSION],async run(a){await act("session.bring.cancel",a)}},
- "member.seat":{title:"Put a session into an orchestration, or in place of one of its agents (that agent's session is stopped)",voice:false,
-   args:[ORCH,SESSION,arg("replace","string","The agent it takes over from, by address",{choices:"member",optional:true})],
-   async run(a){const r=await act("member.seat",{orch:a.orch,session:a.session,replace:a.replace||""});if(r)toast(r.notes.join(". "))}},
+ "session.show":server("session.show"),
+ "session.bring.cancel":server("session.bring.cancel"),
+ "member.seat":server("member.seat",{args:a=>({orch:a.orch,session:a.session,replace:a.replace||""}),after(r){if(r)toast(r.notes.join(". "))}}),
  "lid.toggle":{title:"Turn lid mode on or off",async run(){return COMMANDS["lid.set"].run({on:!D().awake.lid_mode})}},
- "lid.set":{title:"Lid mode on (asks for your fingerprint) or off",args:[arg("on","boolean","On (true) or off (false)")],async run(a){
-   if(a.on)toast("Approve lid mode with your fingerprint on the Mac…");
-   const r=await act("lid.set",{on:!!a.on});if(r)toast(a.on?"Lid mode on: the lid can close while agents hold the Mac awake.":"Lid mode off.")}},
- "awake.sleep":{title:"Let the Mac sleep (drop every hold and timed wake)",async run(){const r=await act("awake.sleep",{});if(r)toast(r.released.length?"Released: "+r.released.join(", "):"Nothing was holding the Mac awake.")}},
+ "lid.set":server("lid.set",{args:a=>({on:!!a.on}),before(a){if(a.on)toast("Approve lid mode with your fingerprint on the Mac…")},after(r,a){if(r)toast(a.on?"Lid mode on: the lid can close while agents hold the Mac awake.":"Lid mode off.")}}),
+ "awake.sleep":server("awake.sleep",{args:()=>({}),after(r){if(r)toast(r.released.length?"Released: "+r.released.join(", "):"Nothing was holding the Mac awake.")}}),
  "palette.open":{title:"Open the command list",run(){S.pal=true;S.dlg=false}},
  "overlay.close":{title:"Close",run(){S.pal=false;S.dlg=false}},
 };

@@ -10,6 +10,8 @@ from __future__ import annotations
 import colorsys
 import re
 
+from .. import actions
+
 WALL, NEEDS = "the wall", "next thing that needs me"
 WINDOW = {"maximize": "window.maximize", "restore": "window.restore", "clear the prompt": "prompt.clear",
           "submit the prompt": "prompt.submit"}
@@ -50,25 +52,51 @@ def _E(values, desc):
     return {"type": "string", "enum": list(values), "description": desc}
 
 
-def learned_tools(titles: list[str], sessions: list[str]) -> list[dict]:
-    """The functions Needle learns from the loop (wrong, done, stop), for the live screen and for training rows alike."""
-    out = [{"name": "wrong", "description": "The person says the last voice command did the wrong thing "
-            "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if they say what they "
-            "meant, also call the tool that does it",
-            "parameters": {"type": "object", "properties": {"meant": {
-                "type": "string", "description": "what they meant, in their words, if they said"}}, "required": []}}]
-    if titles:
-        out.append({"name": "done", "description": "Mark an orchestration done (it moves to Finished; nothing "
-                    "is stopped). Reopening one is just going to it.",
-                    "parameters": {"type": "object", "properties": {
-                        "orchestration": _E(titles, "the orchestration")}, "required": ["orchestration"]}})
-    if sessions:
-        out.append({"name": "stop", "description": "Stop one or more sessions outside an orchestration "
-                    "(they move to Closed and can be resumed)",
-                    "parameters": {"type": "object", "properties": {"sessions": {
-                        "type": "array", "items": _E(sessions, "a session"),
-                        "description": "the sessions to stop"}}, "required": ["sessions"]}})
+WRONG = {"name": "wrong", "description": "The person says the last voice command did the wrong thing "
+         "(\"that was wrong\", \"no\", \"not that\"). Records it so voice learns; if they say what they "
+         "meant, also call the tool that does it",
+         "parameters": {"type": "object", "properties": {"meant": {
+             "type": "string", "description": "what they meant, in their words, if they said"}}, "required": []}}
+# Each kind of thing an action names, as a voice parameter over the names on screen.
+PARAM = {"orch": "orchestration", "member": "agent", "session": "session"}
+
+
+def _voice_args(act: actions.Action) -> list[dict]:
+    """The action's arguments that name a thing, as the registry gives them (optional or not, from the CLI)."""
+    listed = next(x for x in actions.schema([act]))
+    return [g for g in listed["args"] if g.get("choices") in PARAM]
+
+
+def learned_tools(titles: list[str], sessions: list[str], agents: list[str] = ()) -> list[dict]:
+    """The functions the reasoner has and Needle has not learned yet: `wrong`, and every action marked for voice in
+    hq/actions.py, its parameters the names on screen. An action is left out while nothing on screen fits it."""
+    names = {"orch": list(titles), "member": list(agents), "session": list(sessions)}
+    out = [WRONG]
+    for act in actions.ACTIONS:
+        if act.voice is None:
+            continue
+        props, required, fits = {}, [], True
+        for g in _voice_args(act):
+            kind, optional = g["choices"], g.get("optional", False)
+            if not names[kind]:
+                fits = fits and optional
+                continue
+            word = PARAM[kind]
+            if g["type"] == "array":
+                key = word + "s"
+                props[key] = {"type": "array", "items": _E(names[kind], f"a {word}"), "description": f"the {word}s"}
+            else:
+                key = word
+                props[key] = _E(names[kind], f"the {word}")
+            if not optional:
+                required.append(key)
+        if fits:
+            out.append({"name": act.voice.name, "description": act.voice.description,
+                        "parameters": {"type": "object", "properties": props, "required": required}})
     return out
+
+
+VOICE = {a.voice.name: a for a in actions.ACTIONS if a.voice}
 
 
 class Screen:
@@ -158,7 +186,7 @@ class Screen:
                  **({"orchestration": _E(titles, "the orchestration to wake")} if titles else {})}, "required": ["action"]}},
         ]
         if learned:
-            out += learned_tools(titles, list(self.every_session))
+            out += learned_tools(titles, list(self.every_session), names)
         if self.asks:
             choices = list(dict.fromkeys(c for a in self.asks for c in a["choices"]))
             out.append({"name": "answer", "description": "Answer the open question: " + "; ".join(self._ask_text(a) for a in self.asks),
@@ -193,7 +221,7 @@ class Screen:
         for c in calls:
             n, a = c.get("name"), c.get("arguments") or {}
             got = getattr(self, "_" + str(n), None)
-            run = got(a) if got else None
+            run = got(a) if got else self._action(VOICE[n], a) if n in VOICE else None
             if run:
                 out.extend(run)
             else:
@@ -243,15 +271,40 @@ class Screen:
         meant = a.get("meant")
         return [["voice.wrong", {"meant": meant} if isinstance(meant, str) and meant.strip() else {}]]
 
-    def _done(self, a: dict) -> list[list] | None:
-        o = self.orchs.get(a.get("orchestration"))
-        return [["orch.done", {"orch": o["id"]}]] if o else None
-
-    def _stop(self, a: dict) -> list[list] | None:
-        names = a.get("sessions")
-        if not isinstance(names, list) or not names or any(n not in self.every_session for n in names):
+    def _action(self, act: actions.Action, a: dict) -> list[list] | None:
+        """A registry action's voice call: each name said back to the id the action takes. None when a name is
+        not on screen or a required one is missing."""
+        said_orch = a.get("orchestration")
+        orch = self.orchs.get(said_orch) if said_orch is not None else None
+        if said_orch is not None and orch is None:
             return None
-        return [["session.stop", {"sessions": list(dict.fromkeys(self.every_session[n]["session"] for n in names))}]]
+        out: dict = {}
+        for g in _voice_args(act):
+            kind = g["choices"]
+            if kind == "member" and a.get("agent") is not None:
+                o = orch or self._orch_of(a["agent"])
+                if o is None:
+                    return None
+                out[g["name"]] = self.agents[o["id"]][a["agent"]]
+                orch = o                                   # an agent says which orchestration it is in
+            elif kind == "session" and a.get("sessions") is not None:
+                said = a["sessions"]
+                if not isinstance(said, list) or not said or any(n not in self.every_session for n in said):
+                    return None
+                out[g["name"]] = list(dict.fromkeys(self.every_session[n]["session"] for n in said))
+        for g in _voice_args(act):
+            if g["choices"] == "orch" and orch is not None:
+                out[g["name"]] = orch["id"]
+            if g["name"] not in out and not g.get("optional"):
+                return None
+        return [[act.name, out]]
+
+    def _orch_of(self, agent: str) -> dict | None:
+        """The orchestration an agent name means: the open one if it has it, else the only one that does."""
+        if self.current and agent in self.agents[self.current["id"]]:
+            return self.current
+        having = [o for o in self.orchs.values() if agent in self.agents[o["id"]]]
+        return having[0] if len(having) == 1 else None
 
     def _control(self, a: dict) -> list[list] | None:
         act = a.get("action")
