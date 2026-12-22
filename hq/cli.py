@@ -840,7 +840,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true", help="replace skill folders hq did not place")
     sp.add_argument("--remove", action="store_true", help="stop hq's jobs and remove every file hq placed")
     sp.add_argument("--config-only", action="store_true",
-                    help="only ~/.hq and the starter config (the hq plugin brings the skills and MCP)")
+                    help="only ~/.hq and the starter config (the hq plugin brings the skills)")
     sp = cmd(sub, "update", cmd_update, "update hq to the latest release (with the extras it has), then run setup again")
     sp.add_argument("--ref", help="a tag or branch instead of the latest release")
     cmd(sub, "doctor", cmd_doctor, "check hq's health: config, harnesses, skills, jobs, cockpit, intake; each "

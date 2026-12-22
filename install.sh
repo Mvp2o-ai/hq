@@ -6,9 +6,9 @@
 #
 #   --voice        add voice (Cactus); the voice model and your Deepgram key come from `hq voice setup`
 #   --yes          accepted for older callers; setup asks nothing
-#   --config-only  setup writes only ~/.hq/config.toml (the hq plugin brings the skills and MCP)
+#   --config-only  setup writes only ~/.hq/config.toml (the hq plugin brings the skills)
 #   --ref <ref>    a tag or branch instead of the latest release
-#   --quiet        print only errors (what the plugin's bootstrap uses)
+#   --quiet        print only errors
 set -eu
 
 REPO="Mvp2o-ai/hq"

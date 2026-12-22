@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "hq",
-      "description": "Agents across your repos message each other, run orchestrations and ask you questions; hq's skills and its MCP server (installs the hq CLI on first use).",
+      "description": "Agents across your repos message each other, run orchestrations and ask you questions: hq's skills (the hq CLI comes from its installer).",
       "source": "plugins/hq"
     }
   ]

@@ -17,13 +17,13 @@ prompt; everything else is your job, including checking that it worked.
        codex plugin marketplace add Mvp2o-ai/hq && codex plugin add hq@hq
 
    Cursor's plugin is picked in its UI, so leave it: setup gives Cursor the skills instead.
-3. **The hq CLI, now**, rather than waiting for a plugin's first start to bootstrap it:
+3. **The hq CLI** (the plugins bring only the skills):
 
        curl -LsSf https://raw.githubusercontent.com/Mvp2o-ai/hq/main/install.sh | sh -s -- --yes
 
    Add `--voice` for the cockpit's voice (it listens through the browser until they add a Deepgram key);
    leave it off only if they said no voice. It installs uv if missing, hq from the latest release, and runs
-   `hq setup`, which leaves skills and MCP to the plugins and links hq's skills into the CLIs that have
+   `hq setup`, which leaves skills to the plugins and links hq's skills into the CLIs that have
    none. `hq` lands in `~/.local/bin`; call it by that path if this shell's PATH lacks it.
 4. **Voice:** `hq voice setup --yes` (downloads the model; no key). If they gave you a Deepgram key,
    `hq voice setup --yes --deepgram-key <key>` instead; it is stored readable only by them. Never echo a
@@ -31,7 +31,8 @@ prompt; everything else is your job, including checking that it worked.
 5. **Doctor.** `hq doctor`, then fix each FAIL with its fix line and run it again until none is left.
 6. **Cockpit.** Tell them first: macOS may ask whether Python may read their repos folder, and they click
    Allow. Then `hq desk`, and check it is up: `hq service status`, and `hq doctor` once more.
-7. hq's MCP tools appear in agent sessions started from now on; this session has the `hq` CLI.
+7. Agents use the `hq` CLI. Connect no MCP server: `hq mcp` is for the person to connect if they want it
+   (README, "CLI and MCP").
 8. **Report**, short: what was installed, the cockpit's address, anything left. A Deepgram key goes in
    with `hq voice setup --deepgram-key <key>`.
 

@@ -153,8 +153,8 @@ class SkillReaders(SetupTest):
 
 
 class Plugin(SetupTest):
-    """Sam: install hq as a Claude Code, Cursor or Codex plugin. A CLI with the plugin gets skills and MCP
-    from it, so setup leaves both to the plugin and takes back its own copies there: one of each."""
+    """Sam: install hq as a Claude Code, Cursor or Codex plugin. A CLI with the plugin gets the skills
+    from it, so setup leaves them to the plugin and takes back its own copies there: one of each."""
 
     def setUp(self):
         super().setUp()
@@ -175,7 +175,7 @@ class Plugin(SetupTest):
     def test_with_the_plugin_setup_places_no_skills(self):
         self.plugin()
         out = self.hq("setup", "--yes")
-        self.assertIn("cli: skills and MCP come from the hq plugin", out)
+        self.assertIn("cli: skills come from the hq plugin", out)
         self.assertFalse(self.skills.exists())
         doctor = {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
         self.assertEqual(doctor["plugin (cli)"]["status"], "ok")
@@ -195,15 +195,13 @@ class Plugin(SetupTest):
         self.assertTrue((self.skills / "hq" / "SKILL.md").is_file())
 
 
-class McpRegistration(SetupTest):
-    """Sam: both the CLI and the MCP. Setup registers `hq mcp` in each CLI that takes MCP servers."""
+class NoMcpSeeded(SetupTest):
+    """Sam: hq offers `hq mcp`; I connect it if I want it. Setup connects nothing, and takes back what an
+    older setup registered, never one I added myself."""
 
     STUB = ("import json,os,sys; p=os.environ['MCP_STATE']; s=json.load(open(p)) if os.path.exists(p) else {}; "
-            "verb,name=sys.argv[1],sys.argv[2]; "
-            "os.fstat(0).st_rdev == os.stat('/dev/null').st_rdev or sys.exit('stdin was not /dev/null'); "
-            "verb=='add' and os.environ.get('MCP_FAIL') and sys.exit('could not add'); "
-            "(s.__setitem__(name,sys.argv[3:]) if verb=='add' else s.pop(name,None) if verb=='remove' else None); "
-            "json.dump(s,open(p,'w')); sys.exit(0 if verb!='get' or name in s else 1)")
+            "verb,name=sys.argv[1],sys.argv[2]; s.pop(name,None) if verb=='remove' else None; "
+            "json.dump(s,open(p,'w'))")
 
     def setUp(self):
         super().setUp()
@@ -211,42 +209,25 @@ class McpRegistration(SetupTest):
         os.environ["MCP_STATE"] = str(self.state)
         profile = Path(self.tmp.name, "harnesses", "cli.toml")
         profile.write_text(profile.read_text().replace('can = ["list"]', 'can = ["list", "mcp"]').replace(
-            "[commands]\n", "[commands]\n" + "".join(
-                f"mcp_{verb} = {json.dumps(['-c', self.STUB, verb, '{name}', *(['{server...}'] if verb == 'add' else [])])}\n"
-                for verb in ("add", "remove", "get"))))
+            "[commands]\n", f"[commands]\nmcp_remove = {json.dumps(['-c', self.STUB, 'remove', '{name}'])}\n"))
 
     def tearDown(self):
         os.environ.pop("MCP_STATE", None)
         super().tearDown()
 
-    def registered(self) -> dict:
-        return json.loads(self.state.read_text()) if self.state.exists() else {}
-
-    def test_setup_registers_hq_mcp_and_remove_takes_it_back(self):
+    def test_setup_connects_nothing_and_leaves_one_the_person_added(self):
+        self.state.write_text(json.dumps({"hq": ["hq", "mcp"]}))
         out = self.hq("setup", "--yes")
-        self.assertIn("registered MCP server 'hq'", out)
-        self.assertEqual(self.registered()["hq"][-1], "mcp")
-        self.assertIn("up to date", self.hq("setup", "--yes"))
-        doctor = {r["check"]: r for r in json.loads(self.hq("doctor", "--json"))}
-        self.assertEqual(doctor["mcp (cli)"]["status"], "ok")
-        self.assertIn("unregistered MCP server 'hq' from cli", self.hq("setup", "--remove"))
-        self.assertEqual(self.registered(), {})
+        self.assertNotIn("MCP", out)
+        self.assertEqual(json.loads(self.state.read_text()), {"hq": ["hq", "mcp"]})
+        self.assertNotIn("mcp (cli)", {r["check"] for r in json.loads(self.hq("doctor", "--json"))})
 
-    def test_a_cli_that_fails_to_register_leaves_setup_standing(self):
-        os.environ["MCP_FAIL"] = "1"
-        try:
-            out = self.hq("setup", "--yes")
-        finally:
-            os.environ.pop("MCP_FAIL")
-        self.assertIn("could not register MCP server 'hq'", out)
-        self.assertIn("registered MCP server 'hq'", self.hq("setup", "--yes"), "the next setup does it")
-
-    def test_an_hq_server_someone_else_registered_is_left_alone_unless_forced(self):
-        self.state.write_text(json.dumps({"hq": ["their", "server"]}))
-        self.assertIn("not by hq; left as it is", self.hq("setup", "--yes"))
-        self.assertEqual(self.registered()["hq"], ["their", "server"])
-        self.hq("setup", "--yes", "--force")
-        self.assertEqual(self.registered()["hq"][-1], "mcp")
+    def test_setup_takes_back_a_registration_an_older_setup_made(self):
+        self.state.write_text(json.dumps({"hq": ["hq", "mcp"]}))
+        core.record_installed("mcp:cli:hq", "hq setup")
+        self.assertIn("unregistered the MCP server 'hq' an older hq setup registered", self.hq("setup", "--yes"))
+        self.assertEqual(json.loads(self.state.read_text()), {})
+        self.assertNotIn("mcp:cli:hq", core.installed())
 
 
 class Doctor(SetupTest):

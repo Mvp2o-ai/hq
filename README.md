@@ -12,8 +12,8 @@ Everything runs on your Mac: the bus is a log in `~/.hq`, nothing is sent anywhe
 The easy way: ask your agent to "set up hq from github.com/Mvp2o-ai/hq". It follows
 [AGENT_README.md](AGENT_README.md) and asks you nothing.
 
-As a plugin, in the agent CLI you use. Each brings hq's skills and its MCP server, and installs the
-`hq` CLI itself the first time the MCP server starts (give it a minute, or restart the session once):
+As a plugin, in the agent CLI you use. Each brings hq's skills; the `hq` CLI comes from the installer
+below (run it once):
 
     claude plugin install hq --marketplace Mvp2o-ai/hq                       # Claude Code
 
@@ -29,8 +29,8 @@ Or with the installer, which works without any plugin and asks a few questions:
 It installs [uv](https://docs.astral.sh/uv/) if you don't have it, then hq from the latest release (no
 git or developer tools needed), then runs `hq setup`. Setup keeps one copy of hq's skills in `~/.hq/skills`
 and links each agent CLI's skills folder to it: `~/.claude/skills` (Claude Code; Cursor reads it too)
-and `~/.agents/skills` (Codex). One source, so `hq update` reaches them all. It also registers
-`hq mcp` in Claude Code. Options after `sh -s --`: `--voice` adds voice,
+and `~/.agents/skills` (Codex). One source, so `hq update` reaches them all. It connects no MCP
+server (see [CLI and MCP](#cli-and-mcp)). Options after `sh -s --`: `--voice` adds voice,
 `--yes` asks nothing.
 
 Then:
@@ -57,10 +57,15 @@ Or ask your agent to "update hq". Agent sessions started after the update get th
 
 ## CLI and MCP
 
-The same commands two ways: the `hq` CLI, and `hq mcp`, which serves them as MCP tools
-(`msg send` is `msg_send`). Each agent CLI starts its own `hq mcp` per session, so a tool call speaks
-as the same address as `hq` in that session's shell. `hq wait` stays CLI only: it blocks for up to an
-hour. `hq setup` registers the server where there's no plugin; `hq doctor` checks it is there.
+Agents use the `hq` CLI. `hq mcp` serves the same commands as MCP tools (`msg send` is `msg_send`)
+for whoever wants them: hq never connects it, so connect it yourself where you want it:
+
+    claude mcp add --scope user hq -- hq mcp      # Claude Code
+    codex mcp add hq -- hq mcp                    # Codex
+
+Cursor: add `"hq": {"command": "hq", "args": ["mcp"]}` under `mcpServers` in `~/.cursor/mcp.json`.
+Each agent CLI starts its own `hq mcp` per session, so a tool call speaks as the same address as `hq`
+in that session's shell. `hq wait` stays CLI only: it blocks for up to an hour.
 
 ## Project colors
 

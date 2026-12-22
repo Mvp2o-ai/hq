@@ -22,10 +22,8 @@ attach   = ["attach", "{handle}"]      # what a cockpit window runs
 logs     = ["logs", "{handle}"]        # a background session's screen, for the cockpit's cards
 headless = ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "{tools...}", "--no-session-persistence"]
 connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`hq doctor` checks listeners')
-mcp_add    = ["mcp", "add", "--scope", "user", "{name}", "--", "{server...}"]   # `hq setup` registers `hq mcp`
-mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]
-mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when it is registered
-plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves skills and MCP to it
+mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]   # takes back a registration an older hq setup made
+plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves the skills to it
 
 [options]
 worktree        = ["-w", "{worktree}"]

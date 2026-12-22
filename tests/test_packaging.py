@@ -45,13 +45,10 @@ class Plugins(unittest.TestCase):
             self.assertEqual((ROOT / source).resolve(), PLUGIN.resolve(), m)
             self.assertNotIn("version", entry, f"{m}: the version lives in the plugin's manifest only")
 
-    def test_the_mcp_server_installs_hq_when_missing_then_runs_it(self):
-        server = load(PLUGIN / ".mcp.json")["mcpServers"]["hq"]
-        script = server["args"][-1]
-        self.assertEqual(server["command"], "sh")
-        self.assertIn("install.sh", script)
-        self.assertIn("--config-only", script)
-        self.assertTrue(script.rstrip().endswith("exec hq mcp"))
+    def test_the_plugin_connects_no_mcp_server(self):
+        self.assertFalse((PLUGIN / ".mcp.json").exists())
+        for manifest in PLUGIN.glob(".*-plugin/plugin.json"):
+            self.assertNotIn("mcpServers", load(manifest), manifest)
 
     def test_the_package_ships_the_plugins_skills(self):
         skills = ROOT / "hq" / "skills"
