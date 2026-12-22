@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -41,6 +42,8 @@ class FakeHarness:
         self.stopped: list[str] = []
         self.resumed: list[tuple[str, str]] = []
         self.rung: list[tuple[str, str]] = []
+        self.queues = False                  # True: its own queue takes mail into a running session
+        self.queued: list[tuple[str, str]] = []
         self.launched: list[dict] = []
 
     def sessions(self):
@@ -66,12 +69,18 @@ class FakeHarness:
         self.stopped.append(session.session)
         self.live.pop(session.session, None)
 
+    def delivers(self, session):
+        return self.queues
+
     def ring(self, session, prompt):
+        if self.queues:
+            self.queued.append((session.session, prompt))
+            return "queued"
         if session.state != "idle":
-            return False
+            return None
         self.rung.append((session.session, prompt))
         self.live[session.session] = "busy"
-        return True
+        return "rang"
 
 
 class FakeMac:
@@ -675,6 +684,20 @@ class Doorbell(HQTest):
         with self.agent("hub", "lead-s"):
             self.assertIn("rang session", self.hq("msg", "send", f"studio/{oid}", "c", "d"))
 
+    def test_a_harness_with_a_queue_gets_the_notice_while_working_or_typed_in(self):
+        """Nothing restarts, so neither a turn in progress nor the person typing in its window holds it."""
+        from hq import doorbell
+        oid = self.setup_member()
+        self.fake.queues = True
+        doorbell.typed("cf-s")
+        with self.agent("hub", "lead-s"):
+            out = self.hq("msg", "send", f"studio/{oid}", "next step", "go")
+        self.assertIn(f"queued the notice for studio/{oid}", out)
+        self.assertEqual([s for s, _ in self.fake.queued], ["cf-s"])
+        self.assertIn("msg_read", self.fake.queued[0][1])
+        self.assertEqual((self.fake.stopped, self.fake.resumed, self.fake.rung), ([], [], []))
+        self.assertEqual(doorbell._load()["held"], [])
+
     def test_mail_to_a_running_member_does_not_resume_it(self):
         oid = self.setup_member()
         with self.agent("hub", "lead-s"):
@@ -709,15 +732,20 @@ class Doorbell(HQTest):
         self.assertEqual(sorted(s for s, _ in self.fake.resumed), ["cf-s", "lead-s"])
         self.assertIn("woke", out)
 
-    def test_claude_rings_a_stopped_or_idle_background_session_and_leaves_busy_or_waiting_ones(self):
+    def test_claude_queues_into_a_running_background_session_and_resumes_a_stopped_one(self):
         """Claude lists a stopped background session with no status and state blocked (a member that
-        ended its turn after `hq pause`). That one is resumed; an idle one restarted; others left."""
-        calls = []
+        ended its turn after `hq pause`). That one is resumed. One whose process runs, idle, busy or
+        waiting on a permission prompt, takes the notice in its own queue: nothing is stopped. A session
+        open in a Terminal tab is left to the person there."""
+        calls, delivered = [], []
 
         class Recorded(harness.Managed):
             def _run(self, verb, cwd=None, timeout=30, env=None, **values):
                 calls.append((verb, values.get("session") or values.get("handle")))
                 return ""
+
+            def deliver(self, session, text, timeout=30):
+                delivered.append(session.session)
 
         claude = Recorded(harness.profiles()["claude"])
         rows = [{"sessionId": "stopped", "kind": "background", "state": "blocked"},
@@ -728,8 +756,10 @@ class Doorbell(HQTest):
         claude.sessions = lambda: harness.Managed.sessions(type("R", (harness.Managed,), {
             "_run": lambda self, *a, **k: json.dumps(rows)})(claude.p))
         rung = {s.session: claude.ring(s, "mail") for s in claude.sessions()}
-        self.assertEqual(rung, {"stopped": True, "idle": True, "busy": False, "asking": False, "terminal": False})
-        self.assertEqual(calls, [("resume", "stopped"), ("stop", "idle"), ("resume", "idle")])
+        self.assertEqual(rung, {"stopped": "resumed", "idle": "queued", "busy": "queued", "asking": "queued",
+                                "terminal": None})
+        self.assertEqual(calls, [("resume", "stopped")], "nothing stopped")
+        self.assertEqual(delivered, ["idle", "busy", "asking"])
 
     def test_wake_reaches_a_blocked_member(self):
         oid = self.setup_member()
@@ -1169,6 +1199,81 @@ state = ["activity"]
         with self.assertRaises(HQError) as caught:
             fake.launch(str(self.work), "n", {}, "p", worktree="tree")
         self.assertIn("cannot take a worktree", str(caught.exception))
+
+
+class QueueDelivery(HQTest):
+    """A harness with its own queue (Claude Code: `claude --resume <id> "<text>"` against a running session)
+    takes the notice into the session without restarting it. Its CLI refuses a pipe, so hq runs it in a
+    pseudo-terminal and hangs up once the transcript shows the queue took the text."""
+
+    PROFILE = """
+name = "queue"
+binary = [{python}, {script}]
+style = "managed"
+transcript = {transcripts}
+can = ["ring", "deliver"]
+
+[ring]
+kinds = ["background"]
+
+[deliver]
+running = ["resume", "{{session}}", "{{text}}"]
+pty     = true
+taken   = {{ type = "queue-operation", operation = "enqueue", content = "{{text}}" }}
+"""
+
+    def setUp(self):
+        super().setUp()
+        folder = Path(self.tmp.name, "harnesses")
+        folder.mkdir()
+        self.dir = Path(self.tmp.name, "transcripts")
+        self.dir.mkdir()
+        (folder / "queue.toml").write_text(self.PROFILE.format(
+            python=json.dumps(sys.executable), script=json.dumps(str(ROOT / "tests" / "fixtures" / "queuecli.py")),
+            transcripts=json.dumps(str(self.dir / "{session}.jsonl"))))
+        os.environ["QUEUECLI_DIR"] = str(self.dir)
+        (self.dir / "s1.jsonl").write_text(json.dumps({"type": "user", "message": {"content": "hello"}}) + "\n")
+
+    def tearDown(self):
+        os.environ.pop("QUEUECLI_DIR", None)
+        os.environ.pop("QUEUECLI_DROP", None)
+        super().tearDown()
+
+    def session(self, process):
+        return Session("queue", "s1", "s1", str(self.dir), "s1", "background", "idle", process=process)
+
+    def gone(self) -> bool:
+        """Its process has ended (a child of Python's launcher is reaped a moment after the hang-up)."""
+        pid = int((self.dir / "pid").read_text())
+        for _ in range(30):
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout
+            if not state.strip() or state.startswith("Z"):
+                return True
+            time.sleep(0.1)
+        return False
+
+    def test_a_running_session_takes_the_notice_in_its_queue_and_hq_hangs_up(self):
+        queue = harness.adapter("queue")
+        for process in ("idle", "busy", "waiting"):
+            self.assertTrue(queue.delivers(self.session(process)), process)
+        self.assertEqual(queue.ring(self.session("busy"), "hq: read 7"), "queued")
+        rows = [json.loads(line) for line in (self.dir / "s1.jsonl").read_text().splitlines()]
+        self.assertEqual(rows[-1], {"type": "queue-operation", "operation": "enqueue", "content": "hq: read 7"})
+        self.assertTrue(self.gone(), "detached once taken, not left attached")
+
+    def test_a_queue_that_never_takes_the_text_is_a_failure(self):
+        os.environ["QUEUECLI_DROP"] = "1"
+        with self.assertRaises(HQError) as caught:
+            harness.adapter("queue").deliver(self.session("idle"), "hq: read 8", timeout=1.5)
+        self.assertIn("did not take the message", str(caught.exception))
+        self.assertTrue(self.gone())
+
+    def test_a_stopped_or_interactive_session_is_not_queued_into(self):
+        queue = harness.adapter("queue")
+        self.assertFalse(queue.delivers(self.session("")), "no process: resumed instead")
+        terminal = self.session("idle")
+        terminal.kind = "interactive"
+        self.assertFalse(queue.delivers(terminal), "a person is at its keyboard")
 
 
 class PersonalSettings(HQTest):

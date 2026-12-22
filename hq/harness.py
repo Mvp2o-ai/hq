@@ -14,11 +14,16 @@ Which harnesses are on, and which one hq uses when nobody says: [harnesses] in c
 """
 from __future__ import annotations
 
+import fcntl
 import glob
 import json
 import os
 import re
+import signal
+import struct
 import subprocess
+import termios
+import time
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -65,7 +70,8 @@ class Adapter(Protocol):
     def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None: ...
     def stop(self, session: Session) -> None: ...
     def remove(self, session: Session) -> None: ...
-    def ring(self, session: Session, prompt: str) -> bool: ...
+    def ring(self, session: Session, prompt: str) -> str | None: ...
+    def delivers(self, session: Session) -> bool: ...
     def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str: ...
     def command(self, verb: str, **values) -> list[str]: ...
 
@@ -132,7 +138,9 @@ class Managed:
 
     def _run(self, verb: str, cwd: str | None = None, timeout: float = 30, env: dict | None = None,
              **values) -> str:
-        argv = self.command(verb, **values)
+        return self._run_argv(verb, self.command(verb, **values), cwd, timeout, env)
+
+    def _run_argv(self, verb: str, argv: list[str], cwd: str | None, timeout: float, env: dict | None = None) -> str:
         try:
             # No stdin: hq never types to a CLI, and some fail when handed a terminal as input.
             out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
@@ -223,28 +231,62 @@ class Managed:
     def remove(self, session: Session) -> None:
         self._run("remove", handle=session.handle, session=session.session)
 
+    def _rings(self, session: Session) -> bool:
+        return "ring" in self.can and session.kind in self.p.get("ring", {}).get("kinds", [session.kind])
+
+    def delivers(self, session: Session) -> bool:
+        """Its own queue takes a message into this session (`[deliver] running`): one whose process runs,
+        working or not. Nothing is restarted."""
+        return (self._rings(session) and "deliver" in self.can and bool(self.p.get("deliver", {}).get("running"))
+                and session.process != "")
+
     def ringable(self, session: Session) -> bool:
         """Between turns: no process running, or one sitting idle. A busy process is left to read its mail
         at its next `hq wait`, and one waiting on a person (a permission prompt) is left to the person."""
-        how = self.p.get("ring", {})
-        if "ring" not in self.can or session.kind not in how.get("kinds", [session.kind]):
+        if not self._rings(session):
             return False
         if session.process is not None:
             return session.process in ("", "idle")
         return session.state == "idle"
 
-    def ring(self, session: Session, prompt: str) -> bool:
-        """Hand a prompt to a session that is between turns; False when it cannot be rung now
-        (it reads its mail at its next `hq wait`)."""
+    def ring(self, session: Session, prompt: str) -> str | None:
+        """Hand a prompt to a session. Into its own queue when it runs and the harness has one ("queued");
+        a resume when no process runs ("resumed"); else, between turns, the profile's ring ("rang", or
+        "restarted" for `how = "restart"`). None when it cannot be rung now (it reads its mail at its next
+        `hq wait`). HQError when the harness did not take it."""
+        if self.delivers(session):
+            self.deliver(session, prompt)
+            return "queued"
         if not self.ringable(session):
-            return False
-        if self.p.get("ring", {}).get("how") == "restart" or session.process == "":
-            if session.process != "":                     # a stopped session needs no stop
-                self.stop(session)
+            return None
+        if session.process == "":
             self.resume(session.session, prompt, session.cwd or None)
-            return True
+            return "resumed"
+        if self.p.get("ring", {}).get("how") == "restart":
+            self.stop(session)
+            self.resume(session.session, prompt, session.cwd or None)
+            return "restarted"
         self._run("ring", cwd=session.cwd or None, handle=session.handle, session=session.session, prompt=prompt)
-        return True
+        return "rang"
+
+    def deliver(self, session: Session, text: str, timeout: float = 30) -> None:
+        """Put text in a running session's own queue (`[deliver]`). With `pty`, the command runs in a
+        pseudo-terminal and is detached once the transcript has a line whose fields match `taken`; it is
+        a failure when none comes. Without, the command's exit status says."""
+        spec = self.p.get("deliver", {})
+        values = {"session": session.session, "handle": session.handle, "text": text}
+        argv = [*self.binary, *fill(spec["running"], values)]
+        if not spec.get("pty"):
+            self._run_argv("deliver", argv, session.cwd or None, timeout)
+            return
+        taken = {k: fill([v], values)[0] if isinstance(v, str) else v for k, v in spec.get("taken", {}).items()}
+        path = self.transcript(session.session)
+        if path is None or not taken:
+            raise HQError(f"{self.name} delivers in a terminal, but hq has no transcript to see it taken.")
+        start = path.stat().st_size
+        out = _in_pty(argv, session.cwd or None, lambda: _has_line(path, start, taken), timeout)
+        if out is not None:
+            raise HQError(f"{self.name} did not take the message into {session.session[:8]}: {out[-300:]}")
 
     def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str:
         """One headless turn (a listener): only the named tools, nothing saved as a session to resume."""
@@ -262,6 +304,66 @@ class Managed:
         rows = json.loads(self._run("plugins", timeout=60) or "[]")
         return {str(r.get(spec.get("id", "id")) or "").split("@")[0] for r in rows
                 if r.get(spec.get("enabled", "enabled"), True)}
+
+
+def _has_line(path: Path, start: int, fields: dict) -> bool:
+    """A JSON line written to `path` after byte `start` with all these fields."""
+    try:
+        with path.open("rb") as f:
+            f.seek(start)
+            lines = f.read().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and all(row.get(k) == v for k, v in fields.items()):
+            return True
+    return False
+
+
+def _in_pty(argv: list[str], cwd: str | None, done, timeout: float) -> str | None:
+    """Run a command that needs a terminal until `done()` says it did its work, then hang up on it.
+    None on success; else what it printed (it exited first, or `timeout` passed)."""
+    env = {k: v for k, v in os.environ.items()          # not a session of its own: no inherited identity
+           if not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID"))}
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env={**env, "TERM": "xterm-256color"}, stdin=slave, stdout=slave,
+                                stderr=slave, close_fds=True, start_new_session=True,
+                                preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    except OSError as exc:
+        os.close(master)
+        os.close(slave)
+        return str(exc)
+    os.close(slave)
+    os.set_blocking(master, False)
+    screen, ok, until = bytearray(), False, time.monotonic() + timeout
+    try:
+        while time.monotonic() < until:
+            try:
+                screen += os.read(master, 65536)     # keep its output flowing: a full terminal would stall it
+            except OSError:
+                pass
+            if done():
+                ok = True
+                break
+            if proc.poll() is not None:
+                ok = done()
+                break
+            time.sleep(0.1)
+    finally:
+        os.close(master)                             # the hang-up: it detaches; the session runs on
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGHUP)
+                proc.wait(timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.terminate()
+    return None if ok else re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", screen.decode(errors="replace")).strip()
 
 
 def _prompt_text(line: str) -> str:

@@ -132,12 +132,11 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
         notes.append(f"{sid[:8]} is not running; `hq wake {address}` resumes it.")
     elif live.kind != "background":
         notes.append(bring(sid, kickoff, by=by, sessions=sessions))
-    elif live.state == "working":
-        notes.append(f"{sid[:8]} is busy; it learns its address with its next `hq whoami` or when rung.")
     else:
         try:
-            harness.adapter(live.harness).ring(live, kickoff)
-            notes.append(f"rang {sid[:8]} with its kickoff")
+            how = harness.adapter(live.harness).ring(live, kickoff)
+            notes.append(f"{how} {sid[:8]} with its kickoff" if how else
+                         f"{sid[:8]} is busy; it learns its address with its next `hq whoami` or when rung.")
         except HQError as exc:
             notes.append(f"could not ring {sid[:8]}: {exc}")
     return o, m, notes
