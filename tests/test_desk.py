@@ -167,6 +167,17 @@ class DeskTest(HQTest):
         self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
         self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
 
+    def test_the_person_stops_a_member_from_its_card(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live["cf-s"] = "busy"
+        self.keyed()
+        self.assertTrue(self.act("member.stop", {"orch": oid, "member": f"studio/{oid}"})[1]["ok"])
+        self.assertEqual(self.fake.stopped, ["cf-s"])
+        cf = next(m for m in self.get_json("/api/state")["orchestrations"][0]["members"] if m["project"] == "studio")
+        self.assertEqual((cf["state"], cf["done"]["by"]), ("done", "sam"))
+
     def test_the_person_marks_an_orchestration_and_a_member_done_and_reopens(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):

@@ -10,24 +10,29 @@ from . import orch as orch_mod
 from .core import HQError
 
 
+# Agents use hq through its MCP tools; prompts name the tools, and say once that the CLI has the same commands.
+TOOLS = ("hq's commands are tools of its MCP server, named as the commands (`msg_read` is `hq msg read`; its "
+         "flags are the arguments): use the tools. If they are not connected, the `hq` CLI has the same commands. "
+         "`hq wait` is the one you run in the shell, in the background.")
+
 # A received orchestration is queued for the person: its agents plan and ask, and build nothing until Start.
 PLAN_ONLY = ("It is RECEIVED, not started: {name} has not started the work. Until {name} presses Start, plan "
              "and do not build: no edits, commits, branches, deploys, or replies in the source. Read the item "
-             "with `hq intake show {key}` and study your repo. Questions for {name}: `hq ask \"<question>\"`, "
-             "one each, with --choice where it helps; no questions is fine. When your plan is posted: "
-             "`hq status \"planned\"`, then `hq pause \"planned; waiting for {name} to start\" --on {handle}` and "
-             "end your turn. Start wakes you.")
+             "with `intake_show` (key {key}) and study your repo. Questions for {name}: `ask`, one each, with "
+             "`choice` where it helps; no questions is fine. When your plan is posted: `status` \"planned\", then "
+             "`pause` (reason \"planned; waiting for {name} to start\", on {handle}) and end your turn. Start "
+             "wakes you.")
 
 
 def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
     text = (f"You are {m.address}, the {m.role} for {m.project} in the orchestration "
-            f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: run "
-            f"`hq msg read`. Report with `hq status`, `hq progress`, `hq ask` and `hq done`; wait for "
-            f"replies with `hq wait` in the background. Act only on this orchestration. Follow the "
-            f"join-orchestration skill: review the plan against your repo and push back where it does not fit.")
+            f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: read it with "
+            f"`msg_read`. Report with `status`, `progress`, `ask` and `done`; wait for replies with `hq wait` "
+            f"in the background. {TOOLS} Act only on this orchestration. Follow the join-orchestration skill: "
+            f"review the plan against your repo and push back where it does not fit.")
     if o.queued:
         text += (" " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
-                 + " Send your plan to the lead with `hq msg send`.")
+                 + " Send your plan to the lead with `msg_send`.")
     return text
 
 
@@ -35,15 +40,14 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, br
     listed = "; ".join(f"{p['repo']} ({p['path'] or 'folder not found'})" for p in members) \
         or "none chosen: decide whether you need any"
     who = (f"{addr.NAME} from the CLI Cockpit" if by == addr.HUMAN else
-           f"{by} for {addr.NAME}; it is not a member, so report through `hq status` and `hq ask`, not to it")
+           f"{by} for {addr.NAME}; it is not a member, so report through `status` and `ask`, not to it")
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {who}. "
-            f"Goal: {o.description} " + ("Your brief is on the hq bus: run `hq msg read` first. " if brief else "") +
-            f"Members named: {listed}. Plan the work, then brief "
-            f"and launch each member with `hq orch add <project> --cwd <path> --role <role> --brief-file "
-            f"<file> --launch` (each gets its own worktree). Lead it with the orchestrate skill (roles, pushback, "
-            f"peer review, sign-offs, decisions ledger, all on hq): `hq orch show`, `hq progress`, `hq status`, "
-            f"`hq ask --blocking` for {addr.NAME}, `hq wait` in the background, `hq done` once every member has "
-            f"stood down.")
+            f"Goal: {o.description} " + ("Your brief is on the hq bus: read it with `msg_read` first. " if brief else "") +
+            f"Members named: {listed}. Plan the work, then brief and launch each member with `orch_add` "
+            f"(project, cwd, role, brief_file, launch; each gets its own worktree). Lead it with the orchestrate "
+            f"skill (roles, pushback, peer review, sign-offs, decisions ledger, all on hq): `orch_show`, "
+            f"`progress`, `status`, `ask` (blocking) for {addr.NAME}, `hq wait` in the background, `orch_stop` "
+            f"for a member that must halt, `done` once every member has stood down. {TOOLS}")
 
 
 def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
@@ -51,10 +55,10 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}. It came in as {o.intake} and was "
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
             + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
-            f" Add the members you need with `hq orch add <project> --cwd <path> --role <role> --brief-file "
-            f"<file> --launch` ({projects.where_text()}; --cwd is optional for a repo it finds); "
-            f"they plan their parts too. Post the whole plan to the orchestration with "
-            f"`hq msg send @{o.id} \"Plan\" --file <file>` before you pause.")
+            f" Add the members you need with `orch_add` (project, cwd, role, brief_file, launch; "
+            f"{projects.where_text()}; cwd is optional for a repo it finds); they plan their parts too. Post the "
+            f"whole plan to the orchestration with `msg_send` (to @{o.id}, title \"Plan\", file <file>) before "
+            f"you pause. {TOOLS}")
 
 
 def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str | None = None,

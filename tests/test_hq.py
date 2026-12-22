@@ -475,6 +475,50 @@ class Orchestrations(HQTest):
                          [f"hq/{oid}", f"hq/{oid}.desk"])
 
 
+class StoppingAMember(HQTest):
+    """Sam: the lead (or I, from the cockpit) halts an agent and it stays halted: its session is stopped
+    through Claude Code, and nothing in hq wakes it again until someone resumes it."""
+
+    def setUp(self):
+        super().setUp()
+        self.oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "dup-s", "--name", "r2")
+        self.dup = f"studio/{self.oid}.r2"
+
+    def test_the_lead_stops_a_member_and_mail_no_longer_wakes_it(self):
+        self.fake.live["dup-s"] = "busy"
+        with self.agent("hub", "lead-s"):
+            out = self.hq("orch", "stop", self.dup, "--summary", "a duplicate")
+            self.assertIn("stopped", out)
+            self.assertEqual(self.fake.stopped, ["dup-s"], "stopped through the harness, not killed")
+            self.hq("msg", "send", self.dup, "one more thing", "read this")
+            self.hq("msg", "send", f"@{self.oid}", "everyone", "standup")
+            self.assertIn("nobody to wake", self.hq("wake", self.dup))
+        self.assertEqual(self.fake.resumed, [], "no message or wake resumes a stopped member")
+        member = next(m for m in self.as_json("orch", "show", self.oid)["members"] if m["address"] == self.dup)
+        self.assertEqual((member["state"], member["done"]["summary"]), ("done", "a duplicate"))
+
+    def test_only_the_lead_stops_a_member_and_not_itself(self):
+        with self.agent("studio", "dup-s"):
+            self.assertIn("only the lead", self.hq("orch", "stop", f"hub/{self.oid}", code=1))
+        with self.agent("hub", "lead-s"):
+            self.assertIn("end the orchestration", self.hq("orch", "stop", f"hub/{self.oid}", code=1))
+
+    def test_a_stopped_members_wait_ends(self):
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "stop", self.dup)
+        with self.agent("studio", "dup-s"):
+            self.assertIn("stood down", self.hq("wait", "--max", "30s", "--interval", "0.1"))
+
+    def test_one_open_in_a_terminal_tab_is_stood_down_and_its_window_left_to_the_person(self):
+        self.fake.live["dup-s"], self.fake.kinds["dup-s"] = "idle", "interactive"
+        with self.agent("hub", "lead-s"):
+            self.assertIn("/exit", self.hq("orch", "stop", self.dup))
+            self.hq("msg", "send", self.dup, "hello", "x")
+        self.assertEqual((self.fake.stopped, self.fake.rung), ([], []))
+
+
 class StateAndQuestions(HQTest):
     def member(self, oid, project):
         return next(m for m in self.as_json("orch", "show", oid)["members"] if m["project"] == project)
@@ -885,7 +929,7 @@ class Intake(HQTest):
         self.assertIn("linear:MVP-412: received", out)
         message = [e for e in core.events() if e.get("kind") == "message"][-1]
         self.assertEqual((message["to"], message["from"]), ("roadtrip", "hq/intake"))
-        self.assertIn("hq orch receive --intake linear:MVP-412", message["body"])
+        self.assertIn("`orch_receive` (intake linear:MVP-412", message["body"])
         self.assertIn("Do not change code", message["body"])
         launched = self.fake.launched[-1]
         self.assertEqual(launched["cwd"], str(self.dev / "roadtrip"))
@@ -932,7 +976,7 @@ class Intake(HQTest):
         self.assertEqual([m["address"] for m in o["members"]], [f"roadtrip/{oid}"])   # the receiver is not in it
         lead_prompt = self.fake.launched[-1]["prompt"]
         self.assertIn("RECEIVED, not started", lead_prompt)
-        self.assertIn("hq intake show linear:MVP-412", lead_prompt)
+        self.assertIn("`intake_show` (key linear:MVP-412)", lead_prompt)
         self.assertIn("mobile-app", lead_prompt)
         lead_session = [s for s in self.fake.live if s.startswith("launched-")][-1]
         with self.agent("roadtrip", lead_session):

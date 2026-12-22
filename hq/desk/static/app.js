@@ -267,7 +267,7 @@ function orchView(){
       <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
     winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
-      m.done||o.health==="finished"?null:["member.done",{orch:o.id,member:m.address},"Mark done"]),
+      m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"]),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>
@@ -367,6 +367,7 @@ const COMMANDS={
  "orch.reopen":{title:"Reopen a finished orchestration",args:[ORCH],async run(a){await act("orch.reopen",a)}},
  "orch.go":{title:"Start a received orchestration (its agents do the work they planned)",args:[ORCH],async run(a){const r=await act("orch.go",a);if(r)toast("Started. "+(r.notes||[]).join("; "))}},
  "member.done":{title:"Mark an agent in an orchestration done",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.done",a)}},
+ "member.stop":{title:"Stop an agent in an orchestration and keep it stopped (nothing wakes it until it is resumed)",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],async run(a){await act("member.stop",a)}},
  "session.stop":{title:"Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.stop",a);if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}},
  "session.done":{title:"Done with one or more loose sessions: stop them and move them to Closed",args:[arg("sessions","array","The sessions, by id",{choices:"session"})],async run(a){const r=await act("session.done",a);if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}},
  "session.reopen":{title:"Resume a closed session",args:[arg("session","string","The closed session, by id",{choices:"closed"})],async run(a){const r=await act("session.reopen",a);if(r)toast("Resuming… it shows on the wall in a few seconds.")}},

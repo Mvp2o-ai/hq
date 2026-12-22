@@ -15,11 +15,13 @@ The mechanics are `hq` (load the `hq` skill if it is not in context). This skill
 
 ## How hq carries the conversation
 
-- **Addresses.** Starting the orchestration makes you `<your project>/<orch id>`; each member is `<project>/<orch id>` (a second agent from one project: `<project>/<orch id>.<name>`). `hq whoami` prints yours. `@<orch id>` reaches every member.
-- **Messages.** `hq msg send <address> "<title>" "<body>"` (`--file` for a long body). `hq msg read` prints your unread mail in order and marks it read. Answer a specific message with `hq msg reply <seq> "<title>" "<body>"`: it goes to the sender's full address, and hq refuses a reply to a message you have not read.
-- **Waiting.** Run `hq wait` in the background while you work: it exits 0 with new mail, or 2 at the orchestration's max wait. When your only work left is waiting on someone, `hq pause "<reason>" --on <address>` and end your turn: mail to you resumes your session, so nothing has to poll. The same holds for every member, so a message to a stopped or idle member wakes it.
-- **What the person sees.** The cockpit and `hq orchs` show each member's `hq status` line, `hq progress` and questions. Keep yours current; it is how the person and the members follow you without a message.
-- **Questions for the person.** `hq ask "<question>" [--blocking] [--choice …]`: only product direction, spend, promised dates or irreversible deletes. Technical calls are yours and the owners'.
+- **Addresses.** Starting the orchestration makes you `<your project>/<orch id>`; each member is `<project>/<orch id>` (a second agent from one project: `<project>/<orch id>.<name>`). `whoami` shows yours. `@<orch id>` reaches every member.
+- **Tools.** Use hq's MCP tools, named after its commands (`msg_send` is `hq msg send`; flags are arguments: `--brief-file` is `brief_file`). `hq wait` is the one you run in the shell, in the background. Without the tools, the `hq` CLI has the same commands.
+- **Messages.** `msg_send` (to, title, body; file for a long body). `msg_read` returns your unread mail in order and marks it read. Answer a specific message with `msg_reply` (seq, title, body): it goes to the sender's full address, and hq refuses a reply to a message you have not read.
+- **Waiting.** Run `hq wait` in the background while you work: it exits 0 with new mail, or 2 at the orchestration's max wait. When your only work left is waiting on someone, `pause` (reason, on <address>) and end your turn: mail to you resumes your session, so nothing has to poll. The same holds for every member, so a message to a stopped or idle member wakes it, unless it was stood down.
+- **Stopping a member.** `orch_stop` (its address, summary) halts it and keeps it halted. Use it for a duplicate, or for one that must not go on: its session is stopped through Claude Code and it is stood down, so no message or wake brings it back. Never kill its process: Claude Code restarts a killed background session.
+- **What the person sees.** The cockpit and `orchs` show each member's `status` line, `progress` and questions. Keep yours current; it is how the person and the members follow you without a message.
+- **Questions for the person.** `ask` (question, blocking, choice […]): only product direction, spend, promised dates or irreversible deletes. Technical calls are yours and the owners'.
 
 ## Roles: coordinator and follower
 
@@ -34,18 +36,18 @@ Both roles stay engaged until integration, review dispositions and production ve
 
 1. Write the plan in this repo's `plans/` (follow the repo's own AGENTS.md / CLAUDE.md for where and how). The plan must state, per sister project, **what we need from them** as a contract: names, shapes, behaviors, versions, and the facts we do not yet know. Say what is decided and what is open.
 2. Create a coordination ledger next to the plan, `plans/<feature>/COORDINATION.md`: one row per sister (address, what they owe, status, last seq), the contract version, decisions with their reasons, and the test, peer-review and deploy gates. Track review assignments, exact reviewed SHAs, findings, owner dispositions and final sign-offs. Keep it current. Record exact test-resource identifiers and ownership when resources are created (for example, environment, test user, session, container ID, and process/session handle), who owns cleanup, and the cleanup result. It is how you survive a context reset.
-3. Start it: `hq orch start --title "<feature>" --description "<the outcome, one sentence>"`. If `hq whoami` already shows an orchestration address (the person started it from the cockpit), you lead that one.
-   - **Who leads.** You lead when the person says so, or the feature grows out of the work in front of you. When they only name the lead project ("start an orchestration, the lead is <project>"), or you are busy with something else, launch a new lead instead: `hq orch start … --lead <project> [--member <project> …] --brief-file <their request and what you know>`. It runs in the cockpit, writes the plan and brings in the members; you are not in it. Never route a person's request through `hq intake`.
-   - **Where the lead lives.** The person watches orchestrations in the cockpit. Leading from a Terminal tab, tell them `hq bring <your session id>` moves you there.
+3. Start it: `orch_start` (title "<feature>", description "<the outcome, one sentence>"). If `whoami` already shows an orchestration address (the person started it from the cockpit), you lead that one.
+   - **Who leads.** You lead when the person says so, or the feature grows out of the work in front of you. When they only name the lead project ("start an orchestration, the lead is <project>"), or you are busy with something else, launch a new lead instead: `orch_start` (title, description, lead <project>, member [<project> …], brief_file: their request and what you know). It runs in the cockpit, writes the plan and brings in the members; you are not in it. Never route a person's request through intake.
+   - **Where the lead lives.** The person watches orchestrations in the cockpit. Leading from a Terminal tab, tell them `bring` (your session id) moves you there.
 
 ## Step 2: Bring in each sister (do this before anything else long)
 
 Write each sister's kickoff from the template below to a file, then, one per sister:
 
-- **No agent running there:** `hq orch add <project> --role <role> --brief-file <kickoff file> --launch`. hq finds the repo by name where agents have worked (`hq where <project>`); give `--cwd <repo path>` when it can't. hq starts its session in its own worktree with its address, and the kickoff waits for it as its first message.
-- **An agent already working there** (`hq sessions` lists them, with each one's first prompt): `hq orch seat <session id>`, then `hq msg send <its address> "Brief" --file <kickoff file>`. hq rings it with its kickoff; one in a Terminal tab moves to the cockpit once the person types /exit there. `--replace <address>` puts it in place of a member (that member's session is stopped).
+- **No agent running there:** `orch_add` (project, role, brief_file <kickoff file>, launch). hq finds the repo by name where agents have worked (`where`); give cwd <repo path> when it can't. hq starts its session in its own worktree with its address, and the kickoff waits for it as its first message.
+- **An agent already working there** (`sessions` lists them, with each one's first prompt): `orch_seat` (session id), then `msg_send` (to its address, title "Brief", file <kickoff file>). hq rings it with its kickoff; one in a Terminal tab moves to the cockpit once the person types /exit there. replace (an address) puts it in place of a member (that member's session is stopped).
 
-Then run `hq wait` in the background and set your own `hq status` and `hq progress`.
+Then run `hq wait` in the background and set your own `status` and `progress`.
 
 ### Kickoff template (self-contained; the sister may not have this skill)
 
@@ -66,13 +68,14 @@ Your job, and I mean this:
    job built, tested, and released; you own how your project achieves the agreed
    outcome. We will discuss evidence and tradeoffs, and I will challenge concerns
    too. A reasoned "no, do it this way" is useful engineering input.
-2. Reply with `hq msg reply <this seq>` as soon as you have read this, even if only
+2. Reply with hq's `msg_reply` tool (this seq) as soon as you have read this, even if only
    "received, reviewing". Then one consolidated review: accept / push back /
    alternatives, plus facts I got wrong.
-3. Talk to me on hq: `hq msg read` for mail, `hq msg reply` to answer, `hq wait` in
-   the background while you work. When you are only waiting on me, `hq pause
+3. Talk to me on hq, with its MCP tools (the `hq` CLI has the same commands): `msg_read`
+   for mail, `msg_reply` to answer, `hq wait` in the shell in the background while you
+   work. When you are only waiting on me, `pause
    "<reason>" --on <my address>` and end your turn; my message wakes you. Keep
-   `hq status` and `hq progress` current. Read incoming messages in order; pure
+   `status` and `progress` current. Read incoming messages in order; pure
    acknowledgments/FYIs do not need another acknowledgment.
 4. Own your side: write your own plan in your repo, work in a worktree per your repo's
    rules, publish contract fixtures if the contract has a wire shape, and tell me the
@@ -88,20 +91,20 @@ Your job, and I mean this:
 7. Stop and tell me if a change would break your principles, other users, or a prod data
    path. Don't guess.
 A passing test must prove the intended operation actually occurred.
-Clean up owned test resources and report the outcome before `hq done`.
+Clean up owned test resources and report the outcome before `done`.
 ```
 
 ## Step 3: Run the loop while you build your own side
 
 - Implement this repo's side in a worktree, following this repo's shipping procedure. Do not wait for sisters unless a contract fact blocks you.
-- **Read every incoming message in order** (`hq msg read`). Respond this cycle to requests, decisions, blockers, and milestones needing action or confirmation. Pure acknowledgments/FYIs can be recorded without a reply. A response needing work states the next milestone; do not create acknowledgment loops.
-- **Push-back is the point.** Evaluate each on the merits, decide, record the decision and its reason in the ledger, and tell the sister. If they are right, change the plan and say so. If you disagree, give your reason once and then decide. Do not ask the person about technical calls. Ask them (`hq ask`) only about product direction, spend, or irreversible deletes.
+- **Read every incoming message in order** (`msg_read`). Respond this cycle to requests, decisions, blockers, and milestones needing action or confirmation. Pure acknowledgments/FYIs can be recorded without a reply. A response needing work states the next milestone; do not create acknowledgment loops.
+- **Push-back is the point.** Evaluate each on the merits, decide, record the decision and its reason in the ledger, and tell the sister. If they are right, change the plan and say so. If you disagree, give your reason once and then decide. Do not ask the person about technical calls. Ask them (`ask`) only about product direction, spend, or irreversible deletes.
 - **Conflicts**: two sisters want incompatible things, or a sister's reply contradicts the plan. Write the options and your recommended resolution, send it to both (or `@<orch id>`), and settle it in the thread. Bump the contract version for any change to the contract.
 - **Contracts**: freeze a numbered version in the plan, with fixtures when there is a wire shape. Any change gets a new version number sent to everyone it touches.
 - **Testing**: you own the cross-repo test. Each sister runs its own tests and reports. When both sides are built, run the end-to-end test against the sister's deployed probe, not against a mock. Per-repo gates are in the ledger. A passing test must prove the intended operation actually occurred; validate its preconditions and observed outcome. For cancellation, prove work was running before cancellation and stopped afterward; an absent artifact does not prove it stopped. A surprising result is a gate: report it to the person and wait, per this repo's rules.
 - **Deploys**: order them in the ledger (the side that stays backward compatible ships first). Verify each with the sister's probe or status before the next step. Report anything still running instead of calling it done.
 - **No feature flags, kill switches or dual code paths.** A change ships as the one way the code works. Do not ask a sister to ship "behind a setting," and push back when a sister proposes one. A flag keeps an old path alive that will never be used again: it is bloat, it doubles what must be reviewed and tested, and it hides regressions in the "off" branch. Rollback is a git revert and redeploy. Safety comes from the gates before release (tests, exact-SHA peer review, a deployed probe of the backward-compatible side), not from a runtime switch. Migrations are one-off utilities, never modes in production code.
-- **Never go quiet on someone waiting.** Before long work, update `hq status "<current step>"`; send the milestone the moment you have it, not in a recap at the end.
+- **Never go quiet on someone waiting.** Before long work, update `status` (the current step); send the milestone the moment you have it, not in a recap at the end.
 
 ## Step 4: Coordinate peer review and owner sign-off
 
@@ -117,8 +120,8 @@ After a material change, have the affected peer re-review the new diff and rerun
 
 1. The end-to-end test has passed on the deployed pair. Peer review, reasoned owner dispositions and explicit final sign-offs are recorded for the released revisions. Each repository owner has completed its release steps and verified production.
 2. Each owner cleans only its proven owned test resources using recorded identifiers, and records removal or confirmed absence. Resolve cleanup obligations before closing ledger rows.
-3. Each member sends its closing facts (final SHAs, versions, probes, cleanup outcomes) and stands down with `hq done "<summary>"`. Read their closing messages and close the ledger rows. `hq orch show` shows who is still on.
-4. Stand down last: `hq done "<one-line summary: what shipped, SHAs, anything owed>"`. The lead's done ends the orchestration at 100%.
+3. Each member sends its closing facts (final SHAs, versions, probes, cleanup outcomes) and stands down with `done` (summary). Read their closing messages and close the ledger rows. `orch_show` shows who is still on.
+4. Stand down last: `done` (a one-line summary: what shipped, SHAs, anything owed). The lead's done ends the orchestration at 100%.
 5. Report to the person briefly: what shipped, where, what was pushed back on and decided, and anything still owed.
 
 ## Hard rules

@@ -77,5 +77,5 @@ def ring(to: str, sender: str, seq: int) -> list[str]:
         return []
     snap = state.snapshot()
     return wake(snap, list(_targets(snap, to, sender)), sender,
-                f"hq: {sender} sent {seq} to {{address}}. Run `hq msg read {seq}`, then "
-                "`hq msg read` for anything else unread, and carry on.")
+                f"hq: {sender} sent {seq} to {{address}}. Read it with hq's `msg_read` tool (seqs [{seq}]; the "
+                f"CLI: `hq msg read {seq}`), then `msg_read` for anything else unread, and carry on.")

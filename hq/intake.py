@@ -123,13 +123,15 @@ It is {what}
 You are the receiver: you set the orchestration up, you do not do the work, and you need not be in it.
 You may be the wrong project for this; that is fine, you decide who leads.
 
-1. Read the item: `hq intake show {key}` (the raw text and the source's metadata).
+Use hq's MCP tools, named as its commands (`intake_show` is `hq intake show`); the `hq` CLI has the same.
+
+1. Read the item: `intake_show` (key {key}): the raw text and the source's metadata.
 2. Decide the lead project and any other projects it needs. If the metadata names a project, start
-   there; {projects.where_text()}. `hq orchs` shows what is already running.
-3. Set it up: `hq orch receive --intake {key} --title "<short title>" --description "<the goal>"
-   --lead <project> [--member <project> ...]`. It is created as received (queued for {addr.NAME}) and its lead
-   is launched to plan with the members it needs. Nothing is built until {addr.NAME} presses Start.
-4. Stand down: `hq unbind`, and end your turn.
+   there; {projects.where_text()}. `orchs` shows what is already running.
+3. Set it up: `orch_receive` (intake {key}, title "<short title>", description "<the goal>", lead <project>,
+   member [<project>, ...]). It is created as received (queued for {addr.NAME}) and its lead is launched to
+   plan with the members it needs. Nothing is built until {addr.NAME} presses Start.
+4. Stand down: `unbind`, and end your turn.
 
 Do not change code, make branches, deploy, or reply in {item['source']}.
 """
@@ -141,7 +143,8 @@ def _launch_receiver(project: str, seq: int, item: dict) -> str:
         return f"no folder found for {project}; new work {seq} waits for any {project} agent to claim it"
     env = {"HQ_HOME": str(core.home())} if os.environ.get("HQ_HOME") else {}
     prompt = (f"hq: new work for {project} arrived from {item['source']}: {item['title']}. "
-              f"Run `hq msg claim {seq}`, then `hq msg read {seq}` and follow it.")
+              f"Claim it with hq's `msg_claim` tool (seq {seq}), then read it with `msg_read` (seqs [{seq}]) and "
+              f"follow it. The CLI has the same: `hq msg claim {seq}`, `hq msg read {seq}`.")
     try:
         live = harness.adapter().launch(str(path), f"Receive · {item['title'][:60]}", env, prompt)
     except HQError as exc:
@@ -266,9 +269,9 @@ def go(oid: str, by: str) -> list[str]:
     snap = state.snapshot()
     o = snap.orchs[oid]
     return doorbell.wake(snap, [(o, m) for m in o.members.values()], by,
-                         f"hq: {addr.NAME} started \"{o.title}\" ({oid}). You are {{address}}. Run `hq msg read` for "
-                         f"{addr.NAME}'s answers, then do the work you planned. Report with `hq progress` and `hq status`; "
-                         "`hq done` when your part has shipped.") or ["nobody to wake"]
+                         f"hq: {addr.NAME} started \"{o.title}\" ({oid}). You are {{address}}. Read {addr.NAME}'s answers "
+                         f"with hq's `msg_read` tool (the CLI: `hq msg read`), then do the work you planned. Report "
+                         "with `progress` and `status`; `done` when your part has shipped.") or ["nobody to wake"]
 
 
 # ----- Listeners -----------------------------------------------------------------------------------------

@@ -182,6 +182,12 @@ def claim(seq: int) -> tuple[dict, addr.Identity]:
     return holder["original"], addr.bind(task)
 
 
+def stood_down(me: addr.Identity, events: list[dict]) -> bool:
+    """The caller is a member that has stood down, or was stopped: it waits for nothing more."""
+    o = orch_mod.of(me, events)
+    return o is not None and o.members[me.address].done is not None
+
+
 def wait(max_seconds: float, interval: float = 5.0) -> list[dict]:
     """Block until mail arrives for the caller; return it (marked read), or [] at max wait."""
     started = time.monotonic()
@@ -192,6 +198,8 @@ def wait(max_seconds: float, interval: float = 5.0) -> list[dict]:
         if mail:
             mark_read(me, [e["seq"] for e in mail], events)
             return mail
+        if stood_down(me, events):
+            return []
         if time.monotonic() - started >= max_seconds:
             return []
         time.sleep(interval)

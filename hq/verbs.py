@@ -102,6 +102,47 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
     return orch_mod.get(o.id), ending
 
 
+def stop_member(address: str, oid: str | None = None, by: str | None = None, summary: str = "") -> list[str]:
+    """Halt a member and keep it halted: its session is stopped through its harness (a killed process is
+    brought back by Claude Code's own daemon; a stop is not) and it is recorded as stood down, so no
+    message, `hq wake` or timed wake resumes it (`hq resume <session>` reopens it by hand). The lead does
+    this from the CLI, the person from the cockpit (by=human)."""
+    snap = state.snapshot()
+    if oid:
+        o = snap.orchs.get(oid)
+        if o is None:
+            raise HQError(f"no orchestration {oid!r}.")
+    else:
+        o = next((x for x in snap.orchs.values() if x.active and address in x.members), None)
+        if o is None:
+            raise HQError(f"{address} is not a member of an active orchestration. `hq orchs` lists them.")
+    if not o.active:
+        raise HQError(f"{o.id} has ended.")
+    m = o.members.get(address)
+    if m is None:
+        raise HQError(f"{address} is not in {o.id}.")
+    by = by or addr.whoami().address
+    if by not in (addr.HUMAN, o.lead):
+        raise HQError(f"only the lead ({o.lead}) or {addr.NAME} stops a member; you are {by}.")
+    if address == o.lead:
+        raise HQError(f"{address} leads {o.id}: end the orchestration instead (`hq orch end`).")
+    notes = []
+    live = snap.session(m.session)
+    if live is not None and live.kind != "background":
+        notes.append(f"{address} is open in a {live.kind} session ({live.handle}); it is stood down, "
+                     "but its window stays open until someone types /exit there")
+    elif live is not None:
+        harness.adapter(live.harness).stop(live)
+        notes.append(f"stopped {address}'s session {live.session[:8]}")
+    if not m.done:
+        core.append({"kind": "done", "orch": o.id, "from": by, "for": address,
+                     "summary": summary.strip() or f"stopped by {addr.NAME if by == addr.HUMAN else by}"})
+    awake.release(address, "stopped")
+    notes.append(f"{address} is stood down: no message or wake resumes it"
+                 + (f" (`hq resume {m.session[:8]}` reopens its session by hand)" if m.session else ""))
+    return notes
+
+
 def closeout(oid: str, by: str) -> list[str]:
     """Close out a finished orchestration: stop and remove its members' background sessions (Claude
     Code removes each worktree when that is safe). Sessions a person has open in Terminal are left."""
@@ -147,6 +188,6 @@ def wake(target: str) -> list[str]:
     if not pairs[0][0].active:
         raise HQError(f"{target} has ended.")
     notes = doorbell.wake(snap, pairs, me.address,
-                          f"hq: {me.address} woke you as {{address}}. Run `hq msg read`, "
-                          "then carry on with your part.")
+                          f"hq: {me.address} woke you as {{address}}. Read your mail with hq's `msg_read` "
+                          "tool (the CLI: `hq msg read`), then carry on with your part.")
     return notes or ["nobody to wake: every member is running or stood down"]

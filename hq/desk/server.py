@@ -211,6 +211,8 @@ class Desk:
         if name == "member.done":
             human.member_done(a["orch"], a["member"])
             return {}
+        if name == "member.stop":
+            return {"notes": verbs.stop_member(a["member"], a["orch"], by=addr.HUMAN)}
         if name in ("session.stop", "session.done"):
             ids = a.get("sessions") or ([a["session"]] if a.get("session") else [])
             if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):

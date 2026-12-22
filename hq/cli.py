@@ -296,6 +296,10 @@ def cmd_listen(args):
         time.sleep(every)
 
 
+def cmd_orch_stop(args):
+    print("\n".join(verbs.stop_member(args.address, args.orch, summary=args.summary or "")))
+
+
 def cmd_orch_end(args):
     o = orch_mod.end(args.summary, args.orch)
     print(f"ended {o.id}: {o.title}")
@@ -496,6 +500,9 @@ def cmd_wait(args):
     if mail:
         print(f"[wait] {len(mail)} new for {me.address}:\n")
         _print_messages(mail)
+        return
+    if bus.stood_down(me, core.events()):
+        print(f"[wait] {me.address} is stood down: nothing more to wait for.")
         return
     print(f"[wait] max wait reached: nothing for {me.address} in {fmt_duration(max_seconds)}. "
           "If you are waiting on another agent, pause with "
@@ -718,6 +725,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(orch, "end", cmd_orch_end, "end an orchestration")
     sp.add_argument("summary")
     sp.add_argument("--orch")
+    sp = cmd(orch, "stop", cmd_orch_stop, "the lead halts a member and it stays halted: its session is stopped "
+             "and it is stood down, so no message or wake resumes it")
+    sp.add_argument("address", help="the member's address (`hq orch show`)")
+    sp.add_argument("--orch", help="default: the active orchestration it is in")
+    sp.add_argument("--summary", help="why, for its card (default: stopped by <you>)")
     sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
     sp.add_argument("orch", nargs="?")
     sp = cmd(orch, "receive", cmd_orch_receive, "intake items only (tickets, PRs, posts): set up a received "

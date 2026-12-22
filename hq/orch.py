@@ -120,8 +120,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             if target is not None:
                 target.paused = None
         elif kind == "done":
-            # An agent stands itself down; the person may mark any member done (`for`).
-            target = o.members.get(e.get("for", "")) if e.get("from") == addr.HUMAN else sender
+            # An agent stands itself down; the person or the lead may stand a member down (`for`).
+            target = o.members.get(e["for"]) if e.get("for") and e.get("from") in (addr.HUMAN, o.lead) else sender
             if target is not None:
                 target.done = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
                 target.paused = None
