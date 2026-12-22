@@ -48,7 +48,7 @@ function connectState(){
   ws.onopen=()=>{S.online=true;ws.send(JSON.stringify({type:"commands",commands:schema()}));render()};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type!=="state")return;
     if(S.build&&m.state.build!==S.build){location.reload();return}      // hq was updated: load the new page
-    S.build=m.state.build;S.data=m.state;showNotes();render()};
+    S.build=m.state.build;S.data=m.state;showNotes();render();reattachWhenRunning()};
   ws.onclose=()=>{S.online=false;render();setTimeout(connectState,1500)};
 }
 
@@ -97,7 +97,7 @@ function openTerm(wid,theme,big){
   T.term.onData(d=>send({t:"in",d}));
   T.term.onResize(({cols,rows})=>send({t:"resize",cols,rows}));
   T.obs=new ResizeObserver(()=>fitTerm());T.obs.observe($("#slot"));
-  T.retries=0;connectTerm();
+  T.waiting=false;connectTerm();
   T.term.focus();
 }
 function send(m){if(T.ws&&T.ws.readyState===1)T.ws.send(JSON.stringify(m))}
@@ -109,16 +109,25 @@ function connectTerm(){
   ws.onopen=()=>{if(T.ws!==ws)return;T.term.reset();termMsg(null);fitTerm();send({t:"resize",cols:T.term.cols,rows:T.term.rows})};
   ws.onmessage=e=>{
     if(T.ws!==ws)return;
-    if(typeof e.data!=="string"){T.retries=0;T.term.write(new Uint8Array(e.data));return}
+    if(typeof e.data!=="string"){T.term.write(new Uint8Array(e.data));return}
     const m=JSON.parse(e.data);
-    // A Claude session that restarts (hq rings a background session by restarting it) comes back in a few
-    // seconds: close this socket and let onclose reconnect, for up to ~30s, before asking for a click.
-    const claude=wid.startsWith("claude:"),again=claude&&(T.retries=(T.retries||0)+1)<=15;
-    if(again&&(m.t==="exit"||m.t==="error")){termMsg("The session is restarting; reattaching…");ws.close();return}
-    if(m.t==="exit")termMsg("This window's program has ended.",claude?"Reattach":"Reopen");
-    else if(m.t==="error")termMsg(m.text,claude?"Reattach":null);
+    // A Claude window ends when its session stops (a restart, or someone stopped it). It reattaches when the
+    // session list shows the session running again (reattachWhenRunning, on every state push).
+    const claude=wid.startsWith("claude:");
+    if(claude&&(m.t==="exit"||m.t==="error")){T.waiting=true;termMsg("The session is not running; this window reattaches when it runs again.","Reattach");return}
+    if(m.t==="exit")termMsg("This window's program has ended.","Reopen");
+    else if(m.t==="error")termMsg(m.text);
   };
   ws.onclose=()=>{if(T.ws===ws&&T.wid===wid)setTimeout(()=>{if(T.ws===ws&&T.wid===wid)connectTerm()},2000)};
+}
+function sessionRunning(sid){
+  const d=D();if(!d)return false;
+  const m=[...(d.orchestrations||[]),...(d.finished||[])].flatMap(o=>o.members).find(x=>x.session===sid);
+  const live=m?m.live:(d.sessions||[]).find(s=>s.session===sid);
+  return !!live&&live.process!=="";      // a stopped session has no process; null: its harness does not say
+}
+function reattachWhenRunning(){
+  if(T.term&&T.waiting&&T.wid.startsWith("claude:")&&sessionRunning(T.wid.slice(7))){T.waiting=false;termMsg(null);connectTerm()}
 }
 function termMsg(text,button){
   let el=T.host&&T.host.parentNode&&T.host.parentNode.querySelector(".term-msg");
@@ -377,7 +386,7 @@ const COMMANDS={
  "window.focus":{title:"Focus an agent's window",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
  "window.maximize":{title:"Maximize the focused window",run(){S.max=true}},
  "window.restore":{title:"Restore the focused window",run(){S.max=false}},
- "window.reattach":{title:"Reattach the focused window",run(){if(T.term){T.retries=0;termMsg(null);connectTerm()}}},
+ "window.reattach":{title:"Reattach the focused window",run(){if(T.term){T.waiting=false;termMsg(null);connectTerm()}}},
  "session.open":{title:"Open a session's window",args:[SESSION],run(a){S.view="session";S.session=a.session;S.window=null;S.max=true}},
  "shell.open":{title:"Open a shell",args:[arg("cwd","string","The folder to start in; empty means home",{optional:true})],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
  "shell.show":{title:"Show a shell",args:[SHELL],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},
