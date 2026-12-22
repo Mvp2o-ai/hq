@@ -41,7 +41,7 @@ reply to you is new work for that project.
 | "tell me when something needs me" | Keep `hq asks --wait` running in the background. It exits 0 with each new question to the person, or with an agent paused on them, and 2 after an hour with nothing. Bring each result to them, then run the `Next:` line it prints so nothing is missed in between |
 | "open the cockpit" | `hq desk` (a background job; `hq service stop desk` stops it) |
 | "make <project> orange" / "change the colors" | `color` (project, '#rrggbb'). The text color picks itself (fg to choose it); auto goes back to its palette color; `color` (project) alone shows it. Pick a real color for what they said; it refuses one too hard to read |
-| "update hq" | `hq update`: the latest release, its plugins, and the cockpit restarted |
+| "update hq" | `hq update`: the latest release, its plugins, and the cockpit restarted. If it says hq runs from a checkout (hq's own developers), `git -C <that folder> pull --ff-only`, then `hq service restart desk`, and check `hq --version` |
 | "is intake running" | `hq service status`; to turn it on or off: `hq service start listen` / `hq service stop listen` |
 | "add this session (or me) to <orchestration>" | `orch_seat` (session id, orch); `whoami` gives your own id. To take over an agent's place, add replace (its address); its session is stopped. A session open in another app moves to the cockpit once the person ends it there; `bring` says where |
 | "move this to the cockpit" / "bring it here" | `bring` (session id), then tell the person what it said (where to end the session). The cockpit continues it in the background |
