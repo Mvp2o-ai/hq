@@ -16,6 +16,10 @@
     [desk]
     port = 4700                  # where the cockpit listens
 
+    [wake]
+    quiet = "5m"                 # how long a session must be quiet (transcript unchanged, nobody typing in
+                                 # its cockpit window) before mail may restart it, for a harness that rings so
+
     [intake]
     sources = ["linear"]         # which listeners `hq listen` runs; unset runs every listener
     every = "15m"                # how often the listen job runs
@@ -39,6 +43,7 @@ DEFAULTS = {
     "harnesses.enabled": ["claude"],   # whose sessions hq lists (hq/harnesses/*.toml, ~/.hq/harnesses)
     "harnesses.default": "claude",     # what hq launches when nobody names a harness
     "desk.port": 4700,
+    "wake.quiet": "5m",        # quiet this long before mail may restart a session (doorbell.py)
     "projects.root": None,     # folders that hold repos (one or a list); repos are also found where agents worked
     "projects.colors": {},
     "intake.sources": None,

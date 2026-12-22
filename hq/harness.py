@@ -72,6 +72,9 @@ class Adapter(Protocol):
     def remove(self, session: Session) -> None: ...
     def ring(self, session: Session, prompt: str) -> str | None: ...
     def delivers(self, session: Session) -> bool: ...
+    def restarts(self, session: Session) -> bool: ...
+    def restart(self, session: Session, prompt: str) -> None: ...
+    def transcript(self, session: str) -> Path | None: ...
     def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str: ...
     def command(self, verb: str, **values) -> list[str]: ...
 
@@ -240,6 +243,22 @@ class Managed:
         return (self._rings(session) and "deliver" in self.can and bool(self.p.get("deliver", {}).get("running"))
                 and session.process != "")
 
+    def restarts(self, session: Session) -> bool:
+        """Ringing this running session restarts it (`how = "restart"`), dropping any window attached to it."""
+        return session.process != "" and not self.delivers(session) and self.p.get("ring", {}).get("how") == "restart"
+
+    def restart(self, session: Session, prompt: str, timeout: float = 30) -> None:
+        """Stop a running session and resume it with a prompt: the ring of last resort. Claude's stop returns
+        before the process has ended, and a resume then starts a copy, so this resumes once the session list
+        shows no process running it."""
+        self.stop(session)
+        until = time.monotonic() + timeout
+        while any(s.session == session.session and s.process != "" for s in self.sessions()):
+            if time.monotonic() > until:
+                raise HQError(f"{self.name} did not stop {session.session[:8]} within {timeout:.0f}s; not resumed.")
+            time.sleep(0.5)
+        self.resume(session.session, prompt, session.cwd or None)
+
     def ringable(self, session: Session) -> bool:
         """Between turns: no process running, or one sitting idle. A busy process is left to read its mail
         at its next `hq wait`, and one waiting on a person (a permission prompt) is left to the person."""
@@ -262,9 +281,8 @@ class Managed:
         if session.process == "":
             self.resume(session.session, prompt, session.cwd or None)
             return "resumed"
-        if self.p.get("ring", {}).get("how") == "restart":
-            self.stop(session)
-            self.resume(session.session, prompt, session.cwd or None)
+        if self.restarts(session):
+            self.restart(session, prompt)
             return "restarted"
         self._run("ring", cwd=session.cwd or None, handle=session.handle, session=session.session, prompt=prompt)
         return "rang"

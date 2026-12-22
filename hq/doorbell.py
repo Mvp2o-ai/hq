@@ -1,17 +1,21 @@
 """Waking an agent whose session has stopped or paused when something arrives at its address.
 
 Whichever process posts the message rings the recipient, through its harness adapter, so this
-works with the cockpit closed. What a session is handed is a short notice; the mail stays on the bus.
-A harness with its own queue (`[deliver]` in its profile) takes the notice into a running session,
-working or idle, with nothing restarted. A session with no process running is resumed with it.
-Otherwise an idle session is rung when its harness can (`ring`), and a working one reads its mail at its
-next `hq wait`. Only members of active orchestrations are rung, so old sessions are never resurrected by
-a stray message.
+works with the cockpit closed. What a session is handed is a short notice; the mail stays on the bus,
+and the unread mail is the queue: nothing else is kept. Tried in order:
 
-A harness that rings by restarting would pull a cockpit window out from under someone typing in it. So a
-session the person is typing in there counts as a person at the keyboard: the desk marks it (`typed`), its
-rings are held, and the desk delivers them once the person has stopped typing for IN_USE_FOR or closed the
-window (`deliver_held`).
+1. A harness with its own queue (`[deliver]` in its profile) takes the notice into a running session,
+   working or idle, with nothing restarted.
+2. A working session reads its mail at its next `hq wait` (in the background, its harness starts a turn
+   when that returns).
+3. A harness that rings by restarting (`how = "restart"`), or whose queue failed to take the notice,
+   restarts the session with it, but only once it is quiet: its transcript unchanged and no keystroke in
+   its cockpit window for `wake.quiet` (config.toml). A restart drops any window attached to it, so it
+   never happens under someone at work. A message to a quiet session rings at once; for one that is not,
+   the cockpit's refresh (and the next message) rings it when it is: one ring per message.
+
+A session with no process running is resumed with the notice: nothing is open to drop. Only members of
+active orchestrations are rung, so old sessions are never resurrected by a stray message.
 """
 from __future__ import annotations
 
@@ -22,7 +26,8 @@ import os
 import time
 
 from . import address as addr
-from . import core, harness, seat, state
+from . import config, core, harness, seat, state
+from . import orch as orch_mod
 from .core import HQError
 
 
@@ -46,11 +51,11 @@ def _deliver(adapter_name: str | None, session: str, cwd: str | None, prompt: st
     return harness.adapter(adapter_name).ring(live, prompt)
 
 
-def _delivers(adapter_name: str | None, live: harness.Session) -> bool:
+def _adapter(name: str | None):
     try:
-        return harness.adapter(adapter_name).delivers(live)
+        return harness.adapter(name)
     except HQError:
-        return False
+        return None
 
 
 def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) -> str | None:
@@ -63,12 +68,11 @@ def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) 
         return None
 
 
-IN_USE_FOR = 300.0         # seconds since the person last typed in a cockpit window, for it to count as in use
-
+# ----- Quiet: the two facts a restart waits on --------------------------------
 
 @contextlib.contextmanager
 def _locked():
-    with (core.home() / "in-use.lock").open("a") as f:
+    with (core.home() / "typed.lock").open("a") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
             yield
@@ -76,117 +80,153 @@ def _locked():
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def _load() -> dict:
+def _marks() -> dict[str, float]:
+    """session -> when the person last typed in its cockpit window."""
     try:
-        data = json.loads((core.home() / "in-use.json").read_text())
-    except (OSError, ValueError):
-        data = {}
-    return {"typing": data.get("typing", {}), "held": data.get("held", [])}
-
-
-def _save(data: dict) -> None:
-    path = core.home() / "in-use.json"
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data))
-    os.replace(tmp, path)
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except OSError:
-        return False
+        return {k: float(v) for k, v in json.loads((core.home() / "typed.json").read_text()).items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def typed(session: str) -> None:
-    """The desk: the person typed in this session's window just now."""
+    """The desk: the person typed in this session's cockpit window just now."""
     with _locked():
-        data = _load()
-        data["typing"][session] = {"ts": time.time(), "pid": os.getpid()}
-        _save(data)
+        now = time.time()
+        marks = {k: v for k, v in _marks().items() if now - v < 86400}
+        marks[session] = now
+        path = core.home() / "typed.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(marks))
+        os.replace(tmp, path)
 
 
-def left(session: str) -> None:
-    """The desk: nobody has this session's window open any more."""
-    with _locked():
-        data = _load()
-        if data["typing"].pop(session, None) is not None:
-            _save(data)
+def quiet_for() -> float:
+    return core.parse_duration(str(config.get("wake.quiet")))
 
 
-def in_use(session: str, data: dict | None = None) -> bool:
-    mark = (data or _load())["typing"].get(session)
-    return bool(mark) and time.time() - mark["ts"] < IN_USE_FOR and _alive(mark["pid"])
+def quiet(live: harness.Session, marks: dict[str, float] | None = None) -> bool:
+    """Its transcript unchanged and no keystroke in its cockpit window for `wake.quiet`. A session whose
+    transcript hq cannot read is not known to be quiet."""
+    adapter = _adapter(live.harness)
+    try:
+        path = adapter.transcript(live.session) if adapter is not None else None
+        changed = path.stat().st_mtime if path else None
+    except (AttributeError, OSError):
+        changed = None
+    if changed is None:
+        return False
+    last = max(changed, (_marks() if marks is None else marks).get(live.session, 0.0))
+    return time.time() - last >= quiet_for()
 
 
-def _hold(address: str, session: str, sender: str, prompt: str) -> None:
-    with _locked():
-        data = _load()
-        data["held"].append({"address": address, "session": session, "sender": sender, "prompt": prompt})
-        _save(data)
+# ----- Ringing ----------------------------------------------------------------
 
-
-def deliver_held() -> list[str]:
-    """The desk, every refresh: rings held for a session the person has stopped using go out now, once each."""
-    with _locked():
-        data = _load()
-        due = [h for h in data["held"] if not in_use(h["session"], data)]
-        if not due:
-            return []
-        data["held"] = [h for h in data["held"] if h not in due]
-        data["typing"] = {k: v for k, v in data["typing"].items() if in_use(k, data)}
-        _save(data)
-    snap = state.snapshot()
-    notes = []
-    for h in {h["address"]: h for h in due}.values():       # one ring each: its prompt says to read all the mail
-        pairs = [(o, o.members[h["address"]]) for o in snap.orchs.values() if o.active and h["address"] in o.members]
-        notes += wake(snap, pairs, h["sender"], h["prompt"])
-    return notes
-
-
-def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
+def wake(snap: state.Snapshot, pairs, sender: str, prompt: str, seq: int | None = None) -> list[str]:
     """Resume members whose session is gone, queue the notice for ones whose harness has a queue, and
     ring ones between turns; leave other working ones to their `hq wait`. Blocked counts: a member that
-    asked the person still reads mail that arrives meanwhile."""
+    asked the person still reads mail that arrives meanwhile. For mail (`seq`), a ring that would restart a
+    session waits until it is quiet; a wake someone asked for (`hq wake`) does not."""
     notes = []
     for o, m in pairs:
         member_state = state.member_state(snap, m)
         live = snap.session(m.session) if m.session else None
-        queues = live is not None and _delivers(m.harness, live)
+        adapter = _adapter(m.harness)
+        queues = live is not None and adapter is not None and adapter.delivers(live)
         if member_state not in ("paused", "stopped", "idle", "blocked") and not (queues and member_state == "working"):
             continue
         if not m.session:
             notes.append(f"{m.address} has no session to resume")
             continue
-        if live is not None and not queues and in_use(m.session):
-            _hold(m.address, m.session, sender, prompt)
-            notes.append(f"{m.address} is open in the cockpit and {addr.NAME} is typing in it; it gets the mail "
-                         "when they stop")
+        if seq is not None and live is not None and adapter is not None and adapter.restarts(live) \
+                and not quiet(live):
+            notes.append(f"{m.address} is rung once its session has been quiet for "
+                         f"{core.fmt_duration(quiet_for())} (a ring restarts it)")
             continue
         try:
             how = _deliver(m.harness, m.session, m.cwd, prompt.format(address=m.address), live)
         except HQError as exc:
-            notes.append(f"could not wake {m.address}: {exc}")
+            if queues and seq is not None:
+                core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session,
+                             "how": "failed", "seq": seq})
+                notes.append(f"could not queue the notice for {m.address}: {exc}. It is restarted with it once "
+                             "its session is quiet")
+            else:
+                notes.append(f"could not wake {m.address}: {exc}")
             continue
         if how is None:
             if member_state == "paused":
                 notes.append(f"{m.address} is paused in an open {live.kind} session; "
                              "it reads the mail on its next turn")
             continue
-        core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session, "how": how})
+        core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session, "how": how,
+                     **({"seq": seq} if seq is not None else {})})
         notes.append(f"queued the notice for {m.address} (session {m.session[:8]})" if how == "queued"
                      else f"woke {m.address} ({how} session {m.session[:8]})")
     return notes
 
 
+def notice(sender: str, seq: int) -> str:
+    """What a session is handed for message `seq`. It names the seq: the recipient's own `hq wait` may have
+    marked it read just before."""
+    return (f"hq: {sender} sent {seq} to {{address}}. Read it with hq's `msg_read` tool (seqs [{seq}]; the "
+            f"CLI: `hq msg read {seq}`), then `msg_read` for anything else unread, and carry on.")
+
+
 def ring(to: str, sender: str, seq: int) -> list[str]:
-    """Wake the recipients of event `seq`. The prompt names the seq: the recipient's own `hq wait`
-    may have marked it read just before the ring stopped that session."""
+    """Wake the recipients of event `seq`."""
     if os.environ.get("HQ_NO_RING"):
         return []
-    held = deliver_held()                   # rings held for a window nobody types in now (the cockpit may be closed)
+    earlier = ring_quiet()                  # rings waiting for a session to go quiet (the cockpit may be closed)
     snap = state.snapshot()
-    return held + wake(snap, list(_targets(snap, to, sender)), sender,
-                f"hq: {sender} sent {seq} to {{address}}. Read it with hq's `msg_read` tool (seqs [{seq}]; the "
-                f"CLI: `hq msg read {seq}`), then `msg_read` for anything else unread, and carry on.")
+    return earlier + wake(snap, list(_targets(snap, to, sender)), sender, notice(sender, seq), seq)
+
+
+def ring_quiet(events: list[dict] | None = None) -> list[str]:
+    """The cockpit, every refresh: a member with unread mail it was not rung for, whose ring restarts its
+    session (its harness rings that way, or its queue failed to take the notice), is rung now if the session
+    is quiet. Once per message: the ring is recorded with the newest seq it covers, whatever its outcome."""
+    from . import bus                        # imported here: bus imports this module
+    events = core.events() if events is None else events
+    rung: dict[str, int] = {}
+    failed: dict[str, int] = {}
+    for e in events:
+        if e.get("kind") == "wake" and e.get("seq"):
+            into = failed if e.get("how") == "failed" else rung
+            into[e["to"]] = max(into.get(e["to"], 0), e["seq"])
+    due = []
+    for o in orch_mod.fold(events).values():
+        if not o.active:
+            continue
+        for m in o.members.values():
+            adapter = _adapter(m.harness)
+            if m.done or not m.session or adapter is None:
+                continue
+            after_failure = failed.get(m.address, 0) > rung.get(m.address, 0)
+            if not after_failure and "deliver" in adapter.can:
+                continue                     # its queue took every notice it was handed
+            project, task = addr.split(m.address)
+            me = addr.Identity(m.address, project, task, "session", m.session, m.harness, m.cwd or "")
+            new = [e for e in bus.unread(me, events) if e["seq"] > rung.get(m.address, 0)]
+            if new:
+                due.append((o, m, adapter, new[-1], after_failure))
+    if not due:
+        return []
+    snap = state.snapshot(events)
+    marks, notes = _marks(), []
+    for o, m, adapter, last, after_failure in due:
+        live = snap.session(m.session)
+        if live is None or live.process == "" or not quiet(live, marks):
+            continue                         # gone: the next message resumes it; at work: not yet
+        if not after_failure and not adapter.restarts(live):
+            continue
+        try:
+            adapter.restart(live, notice(last["from"], last["seq"]).format(address=m.address))
+        except HQError as exc:
+            notes.append(f"could not wake {m.address}: {exc}")
+            how = "restart failed"
+        else:
+            notes.append(f"woke {m.address} (restarted quiet session {m.session[:8]})")
+            how = "restarted"
+        core.append({"kind": "wake", "orch": o.id, "from": last["from"], "to": m.address, "session": m.session,
+                     "how": how, "seq": last["seq"]})
+    return notes

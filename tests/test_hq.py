@@ -35,6 +35,7 @@ IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "HQ_SESSIO
 class FakeHarness:
     name = "claude"
     can = {"list", "launch", "resume", "stop", "remove", "ring"}
+    p: dict = {}                             # no profile: no transcript for seat.resume to check
 
     def __init__(self):
         self.live: dict[str, str] = {}       # session -> raw state
@@ -44,6 +45,10 @@ class FakeHarness:
         self.rung: list[tuple[str, str]] = []
         self.queues = False                  # True: its own queue takes mail into a running session
         self.queued: list[tuple[str, str]] = []
+        self.queue_fails = False
+        self.restart_ring = False            # True: ringing a running session restarts it
+        self.restarted: list[tuple[str, str]] = []
+        self.transcripts: dict[str, Path] = {}
         self.launched: list[dict] = []
 
     def sessions(self):
@@ -72,12 +77,27 @@ class FakeHarness:
     def delivers(self, session):
         return self.queues
 
+    def transcript(self, session):
+        return self.transcripts.get(session)
+
+    def restarts(self, session):
+        return self.restart_ring and not self.queues and session.process != ""
+
+    def restart(self, session, prompt):
+        self.restarted.append((session.session, prompt))
+        self.live[session.session] = "busy"
+
     def ring(self, session, prompt):
+        if self.queues and self.queue_fails:
+            raise HQError("the queue did not take it")
         if self.queues:
             self.queued.append((session.session, prompt))
             return "queued"
         if session.state != "idle":
             return None
+        if self.restarts(session):
+            self.restart(session, prompt)
+            return "restarted"
         self.rung.append((session.session, prompt))
         self.live[session.session] = "busy"
         return "rang"
@@ -649,40 +669,71 @@ class Doorbell(HQTest):
         self.assertEqual([s for s, _ in self.fake.rung], ["cf-s"])
         self.assertEqual(self.fake.resumed, [])
 
-    def test_mail_is_held_while_the_person_types_in_its_cockpit_window(self):
-        """Ringing restarts a background session; that must not pull the window out from under someone typing."""
+    def quiet(self, session, seconds_ago):
+        """Its transcript last written, and its window last typed in, this long ago."""
+        from hq import doorbell
+        path = Path(self.tmp.name, f"{session}.jsonl")
+        path.touch()
+        self.fake.transcripts[session] = path
+        then = time.time() - seconds_ago
+        os.utime(path, (then, then))
+        doorbell.typed(session)
+        marks = json.loads(Path(self.tmp.name, "typed.json").read_text())
+        marks[session] = then
+        Path(self.tmp.name, "typed.json").write_text(json.dumps(marks))
+
+    def test_a_ring_that_restarts_a_session_waits_until_it_is_quiet(self):
+        """A restart drops the cockpit window: never while the transcript moves or someone types there."""
         from hq import doorbell
         oid = self.setup_member()
+        self.fake.restart_ring = True
         self.fake.live["cf-s"] = "done"
-        doorbell.typed("cf-s")                                     # the desk: Sam typed in its window
+        self.quiet("cf-s", 60)                                      # Sam typed a minute ago
         with self.agent("hub", "lead-s"):
             out = self.hq("msg", "send", f"studio/{oid}", "next step", "go")
-            self.hq("msg", "send", f"studio/{oid}", "and this", "too")
-        self.assertIn("typing in it", out)
-        self.assertEqual(self.fake.rung, [], "not restarted while in use")
-        self.assertEqual(doorbell.deliver_held(), [], "still in use: still held")
-        doorbell.left("cf-s")                                      # Sam closed the window
-        self.assertIn(f"woke studio/{oid}", " ".join(doorbell.deliver_held()))
-        self.assertEqual([x for x, _ in self.fake.rung], ["cf-s"], "rung once for both messages")
-        self.assertEqual(doorbell.deliver_held(), [], "delivered once")
+            second = self.hq("msg", "send", f"studio/{oid}", "and this", "too").split()[1]
+        self.assertIn("rung once its session has been quiet for 5m", out)
+        self.assertEqual(doorbell.ring_quiet(), [])
+        self.assertEqual(self.fake.restarted, [], "not restarted while in use")
+        self.quiet("cf-s", 301)
+        self.assertIn(f"woke studio/{oid}", " ".join(doorbell.ring_quiet()))
+        self.assertEqual([x for x, _ in self.fake.restarted], ["cf-s"], "rung once for both messages")
+        self.assertIn(f"hq msg read {second}", self.fake.restarted[0][1], "with the newest")
+        self.fake.live["cf-s"] = "done"
+        self.assertEqual(doorbell.ring_quiet(), [], "once per message")
+        with self.agent("hub", "lead-s"):                           # quiet now: the next message rings at once
+            self.assertIn("restarted quiet session", self.hq("msg", "send", f"studio/{oid}", "c", "d"))
+        self.assertEqual(len(self.fake.restarted), 2)
 
-    def test_typing_long_ago_or_a_closed_cockpit_does_not_hold_mail(self):
+    def test_a_queue_that_fails_falls_back_to_a_restart_once_quiet(self):
         from hq import doorbell
         oid = self.setup_member()
-        self.fake.live["cf-s"] = "done"
-        doorbell.typed("cf-s")
-        data = doorbell._load()
-        data["typing"]["cf-s"]["ts"] -= doorbell.IN_USE_FOR + 1
-        doorbell._save(data)
+        self.fake.queues = self.fake.queue_fails = True
+        self.quiet("cf-s", 10)
         with self.agent("hub", "lead-s"):
-            self.assertIn("rang session", self.hq("msg", "send", f"studio/{oid}", "a", "b"))
+            out = self.hq("msg", "send", f"studio/{oid}", "next step", "go")
+        self.assertIn("could not queue the notice", out)
+        self.assertEqual(doorbell.ring_quiet(), [])
+        self.quiet("cf-s", 301)
+        self.assertIn(f"woke studio/{oid}", " ".join(doorbell.ring_quiet()))
+        self.assertEqual([x for x, _ in self.fake.restarted], ["cf-s"])
+        self.assertEqual(doorbell.ring_quiet(), [], "once")
+
+    def test_unread_mail_never_restarts_a_session_whose_queue_took_it_or_was_never_asked(self):
+        """Mail from before queues existed, or mail a queue took, is no reason to restart anyone."""
+        from hq import doorbell
+        oid = self.setup_member()
+        self.fake.queues = True
         self.fake.live["cf-s"] = "done"
-        doorbell.typed("cf-s")
-        data = doorbell._load()
-        data["typing"]["cf-s"]["pid"] = 999999                     # the cockpit that marked it is gone
-        doorbell._save(data)
+        self.quiet("cf-s", 3600)
+        os.environ["HQ_NO_RING"] = "1"
         with self.agent("hub", "lead-s"):
-            self.assertIn("rang session", self.hq("msg", "send", f"studio/{oid}", "c", "d"))
+            self.hq("msg", "send", f"studio/{oid}", "old", "never rung")
+        os.environ.pop("HQ_NO_RING")
+        with self.agent("hub", "lead-s"):
+            self.hq("msg", "send", f"studio/{oid}", "new", "queued")
+        self.assertEqual(doorbell.ring_quiet(), [])
+        self.assertEqual(self.fake.restarted, [])
 
     def test_a_harness_with_a_queue_gets_the_notice_while_working_or_typed_in(self):
         """Nothing restarts, so neither a turn in progress nor the person typing in its window holds it."""
@@ -696,7 +747,6 @@ class Doorbell(HQTest):
         self.assertEqual([s for s, _ in self.fake.queued], ["cf-s"])
         self.assertIn("msg_read", self.fake.queued[0][1])
         self.assertEqual((self.fake.stopped, self.fake.resumed, self.fake.rung), ([], [], []))
-        self.assertEqual(doorbell._load()["held"], [])
 
     def test_mail_to_a_running_member_does_not_resume_it(self):
         oid = self.setup_member()
@@ -760,6 +810,24 @@ class Doorbell(HQTest):
                                 "terminal": None})
         self.assertEqual(calls, [("resume", "stopped")], "nothing stopped")
         self.assertEqual(delivered, ["idle", "busy", "asking"])
+
+    def test_a_restart_resumes_only_once_the_list_shows_the_process_gone(self):
+        """Claude's stop returns before its process ends; a resume then would start a copy."""
+        calls, listed = [], [["busy"], ["busy"], []]
+
+        class Recorded(harness.Managed):
+            def _run(self, verb, cwd=None, timeout=30, env=None, **values):
+                calls.append(verb)
+                return ""
+
+            def sessions(self):
+                calls.append("list")
+                rows = listed.pop(0) if listed else []
+                return [Session("claude", "s", "s", "/tmp", "s", "background", "busy", process=p) for p in rows]
+
+        claude = Recorded(harness.profiles()["claude"])
+        claude.restart(Session("claude", "s", "s", "/tmp", "s", "background", "idle", process="idle"), "mail")
+        self.assertEqual(calls, ["stop", "list", "list", "list", "resume"])
 
     def test_wake_reaches_a_blocked_member(self):
         oid = self.setup_member()
