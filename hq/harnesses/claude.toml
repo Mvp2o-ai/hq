@@ -45,7 +45,8 @@ started_per_second = 1000              # startedAt is in milliseconds
 # task's outcome (working, blocked, done) and can say working while the process sits idle. A busy
 # process is working; otherwise blocked wins; then the live status; else the state.
 state   = ["status=busy", "state=blocked", "status", "state"]
-# A stopped background session stays in the list with no status: no process runs. Ringing resumes it.
+# A stopped background session has no status (no process runs); Claude Code 2.1.309 leaves it out of the
+# list altogether unless asked for --all. Either way, mail resumes it.
 process = "status"
 
 [plugins]                              # how to read the plugins command's JSON rows

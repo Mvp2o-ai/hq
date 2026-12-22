@@ -373,8 +373,6 @@ def make_app(desk: Desk) -> web.Application:
         finally:
             term.viewers.discard(ws)
             term.last_viewed = time.monotonic()
-            if session and not term.viewers:
-                await asyncio.to_thread(doorbell.left, session)
         return ws
 
     async def ws_voice(request):
@@ -502,7 +500,7 @@ async def pusher(desk: Desk) -> None:
                     await asyncio.to_thread(lambda: (desk.build_state(), desk.check_bringing()))
                 else:
                     await push(desk)
-            for text in await asyncio.to_thread(doorbell.deliver_held):    # rings held while the person typed
+            for text in await asyncio.to_thread(doorbell.ring_quiet):    # rings waiting for a session to go quiet
                 desk.notes.append({"ts": core.iso(core.now()), "text": text})
         except Exception as exc:          # one bad refresh must not stop the cockpit
             print(f"[desk] refresh failed: {exc!r}", flush=True)
