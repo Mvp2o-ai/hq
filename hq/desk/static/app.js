@@ -97,7 +97,7 @@ function openTerm(wid,theme,big){
   T.term.onData(d=>send({t:"in",d}));
   T.term.onResize(({cols,rows})=>send({t:"resize",cols,rows}));
   T.obs=new ResizeObserver(()=>fitTerm());T.obs.observe($("#slot"));
-  connectTerm();
+  T.retries=0;connectTerm();
   T.term.focus();
 }
 function send(m){if(T.ws&&T.ws.readyState===1)T.ws.send(JSON.stringify(m))}
@@ -109,10 +109,14 @@ function connectTerm(){
   ws.onopen=()=>{if(T.ws!==ws)return;T.term.reset();termMsg(null);fitTerm();send({t:"resize",cols:T.term.cols,rows:T.term.rows})};
   ws.onmessage=e=>{
     if(T.ws!==ws)return;
-    if(typeof e.data!=="string"){T.term.write(new Uint8Array(e.data));return}
+    if(typeof e.data!=="string"){T.retries=0;T.term.write(new Uint8Array(e.data));return}
     const m=JSON.parse(e.data);
-    if(m.t==="exit")termMsg("This window's program has ended.",wid.startsWith("claude:")?"Reattach":"Reopen");
-    else if(m.t==="error")termMsg(m.text);
+    // A Claude session that restarts (hq rings a background session by restarting it) comes back in a few
+    // seconds: close this socket and let onclose reconnect, for up to ~30s, before asking for a click.
+    const claude=wid.startsWith("claude:"),again=claude&&(T.retries=(T.retries||0)+1)<=15;
+    if(again&&(m.t==="exit"||m.t==="error")){termMsg("The session is restarting; reattaching…");ws.close();return}
+    if(m.t==="exit")termMsg("This window's program has ended.",claude?"Reattach":"Reopen");
+    else if(m.t==="error")termMsg(m.text,claude?"Reattach":null);
   };
   ws.onclose=()=>{if(T.ws===ws&&T.wid===wid)setTimeout(()=>{if(T.ws===ws&&T.wid===wid)connectTerm()},2000)};
 }
@@ -346,7 +350,7 @@ const COMMANDS={
  "window.focus":{title:"Focus an agent's window",args:[ORCH,arg("member","string","The agent, by address",{choices:"member"})],run(a){S.view="orch";S.orch=a.orch;S.focus=a.member}},
  "window.maximize":{title:"Maximize the focused window",run(){S.max=true}},
  "window.restore":{title:"Restore the focused window",run(){S.max=false}},
- "window.reattach":{title:"Reattach the focused window",run(){if(T.term){termMsg(null);connectTerm()}}},
+ "window.reattach":{title:"Reattach the focused window",run(){if(T.term){T.retries=0;termMsg(null);connectTerm()}}},
  "session.open":{title:"Open a session's window",args:[SESSION],run(a){S.view="session";S.session=a.session;S.window=null;S.max=true}},
  "shell.open":{title:"Open a shell",args:[arg("cwd","string","The folder to start in; empty means home",{optional:true})],async run(a){const r=await act("shell.open",{cwd:a.cwd||""});if(!r)return"failed";S.view="session";S.window=r.window;S.session=null;S.max=true;refresh()}},
  "shell.show":{title:"Show a shell",args:[SHELL],run(a){S.view="session";S.window=a.window;S.session=null;S.max=true}},

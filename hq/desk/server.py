@@ -34,7 +34,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import actions, core, harness, projects, seat, state, terminal
+from .. import actions, core, doorbell, harness, projects, seat, state, terminal
 from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
@@ -346,12 +346,17 @@ def make_app(desk: Desk) -> web.Application:
         if not term.alive:
             await ws.send_json({"t": "exit", "code": term.exit_code})
         term.viewers.add(ws)
+        session = wid.removeprefix("claude:") if wid.startswith("claude:") else None
+        marked = 0.0
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.TEXT:
                     d = json.loads(msg.data)
                     if d.get("t") == "in":
                         term.write(d["d"].encode("utf-8"))
+                        if session and time.monotonic() - marked > 5:      # the person is at this keyboard
+                            marked = time.monotonic()
+                            await asyncio.to_thread(doorbell.typed, session)
                     elif d.get("t") == "resize":
                         term.resize(int(d["cols"]), int(d["rows"]))
                 elif msg.type == WSMsgType.BINARY:
@@ -359,6 +364,8 @@ def make_app(desk: Desk) -> web.Application:
         finally:
             term.viewers.discard(ws)
             term.last_viewed = time.monotonic()
+            if session and not term.viewers:
+                await asyncio.to_thread(doorbell.left, session)
         return ws
 
     async def ws_voice(request):
@@ -416,6 +423,8 @@ async def pusher(desk: Desk) -> None:
                     await asyncio.to_thread(lambda: (desk.build_state(), desk.check_bringing()))
                 else:
                     await push(desk)
+            for text in await asyncio.to_thread(doorbell.deliver_held):    # rings held while the person typed
+                desk.notes.append({"ts": core.iso(core.now()), "text": text})
         except Exception as exc:          # one bad refresh must not stop the cockpit
             print(f"[desk] refresh failed: {exc!r}", flush=True)
         await asyncio.sleep(PUSH_EVERY)

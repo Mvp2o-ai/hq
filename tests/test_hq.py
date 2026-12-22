@@ -640,6 +640,41 @@ class Doorbell(HQTest):
         self.assertEqual([s for s, _ in self.fake.rung], ["cf-s"])
         self.assertEqual(self.fake.resumed, [])
 
+    def test_mail_is_held_while_the_person_types_in_its_cockpit_window(self):
+        """Ringing restarts a background session; that must not pull the window out from under someone typing."""
+        from hq import doorbell
+        oid = self.setup_member()
+        self.fake.live["cf-s"] = "done"
+        doorbell.typed("cf-s")                                     # the desk: Sam typed in its window
+        with self.agent("hub", "lead-s"):
+            out = self.hq("msg", "send", f"studio/{oid}", "next step", "go")
+            self.hq("msg", "send", f"studio/{oid}", "and this", "too")
+        self.assertIn("typing in it", out)
+        self.assertEqual(self.fake.rung, [], "not restarted while in use")
+        self.assertEqual(doorbell.deliver_held(), [], "still in use: still held")
+        doorbell.left("cf-s")                                      # Sam closed the window
+        self.assertIn(f"woke studio/{oid}", " ".join(doorbell.deliver_held()))
+        self.assertEqual([x for x, _ in self.fake.rung], ["cf-s"], "rung once for both messages")
+        self.assertEqual(doorbell.deliver_held(), [], "delivered once")
+
+    def test_typing_long_ago_or_a_closed_cockpit_does_not_hold_mail(self):
+        from hq import doorbell
+        oid = self.setup_member()
+        self.fake.live["cf-s"] = "done"
+        doorbell.typed("cf-s")
+        data = doorbell._load()
+        data["typing"]["cf-s"]["ts"] -= doorbell.IN_USE_FOR + 1
+        doorbell._save(data)
+        with self.agent("hub", "lead-s"):
+            self.assertIn("rang session", self.hq("msg", "send", f"studio/{oid}", "a", "b"))
+        self.fake.live["cf-s"] = "done"
+        doorbell.typed("cf-s")
+        data = doorbell._load()
+        data["typing"]["cf-s"]["pid"] = 999999                     # the cockpit that marked it is gone
+        doorbell._save(data)
+        with self.agent("hub", "lead-s"):
+            self.assertIn("rang session", self.hq("msg", "send", f"studio/{oid}", "c", "d"))
+
     def test_mail_to_a_running_member_does_not_resume_it(self):
         oid = self.setup_member()
         with self.agent("hub", "lead-s"):
