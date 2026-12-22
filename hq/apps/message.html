@@ -1,0 +1,174 @@
+<!doctype html>
+<!-- hq's message view (MCP Apps 2026-01-26, ui://hq/message): one message, its text and the files sent with
+     it. It runs in any MCP Apps host (the cockpit, Claude, ChatGPT) and talks to it only over postMessage
+     JSON-RPC: ui/initialize, then the tool's input and result; files come through resources/read. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>hq message</title>
+<style>
+/* The host's standard style variables (hostContext.styles) win; these are the fallbacks. */
+:root{--bg:var(--color-background-primary,#ffffff);--fg:var(--color-text-primary,#1b1f24);--muted:#5d6670;
+  --line:#d9dee3;--chip:#eef1f4;--accent:#2f6fde;
+  font:14px/1.45 var(--font-sans,-apple-system,BlinkMacSystemFont,system-ui,sans-serif)}
+:root[data-theme=dark]{--bg:var(--color-background-primary,#16191d);--fg:var(--color-text-primary,#e6e9ec);
+  --muted:#98a1ab;--line:#2c3238;--chip:#232830;--accent:#6aa0ff}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg)}
+body{padding:10px 12px}
+.head{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;color:var(--muted);font-size:12px}
+.head .sp{flex:1}
+button{font:inherit;font-size:12px;color:var(--fg);background:var(--chip);border:1px solid var(--line);border-radius:6px;
+  padding:3px 9px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+h1{font-size:15px;margin:4px 0 6px;font-weight:600}
+.body{white-space:pre-wrap;word-break:break-word;margin:0 0 8px}
+[data-mode=inline] .body{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.files{display:grid;gap:10px}
+figure{margin:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--chip)}
+figcaption{display:flex;gap:8px;padding:5px 9px;font-size:12px;color:var(--muted)}
+figcaption b{color:var(--fg);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.show{display:block;width:100%;border:0;background:var(--bg)}
+img.show,video.show{object-fit:contain;max-height:70vh}
+[data-mode=inline] img.show,[data-mode=inline] video.show{max-height:160px}
+iframe.show{height:70vh}
+[data-mode=inline] iframe.show{height:180px}
+.pages{display:grid;gap:8px;padding:8px;justify-items:center}
+.pages canvas{max-width:100%;box-shadow:0 1px 3px #0003;background:#fff}
+[data-mode=inline] .pages{max-height:180px;overflow:hidden}
+.note{padding:10px;color:var(--muted);font-size:12px}
+[data-mode=inline] .files figure:nth-child(n+2){display:none}
+.more{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body data-mode="inline">
+<div class="head"><span id="route"></span><span id="when"></span><span class="sp"></span><button id="full" hidden>⤢ Full screen</button></div>
+<h1 id="title">…</h1>
+<p class="body" id="body"></p>
+<div class="files" id="files"></div>
+<p class="more" id="more" hidden></p>
+<script>
+"use strict";
+const PROTOCOL="2026-01-26",PDFJS="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+const $=id=>document.getElementById(id);
+let next=1,ctx={},msg=null,shown=null;
+const pending=new Map();
+
+// ----- JSON-RPC over postMessage to the host -----
+function post(m){window.parent.postMessage({jsonrpc:"2.0",...m},"*")}
+function rpc(method,params){const id=next++;post({id,method,params});
+  return new Promise((ok,bad)=>pending.set(id,{ok,bad}))}
+const notify=(method,params)=>post({method,params});
+window.addEventListener("message",e=>{
+  if(e.source!==window.parent)return;
+  const m=e.data;if(!m||m.jsonrpc!=="2.0")return;
+  if(m.id!=null&&!m.method){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);
+    m.error?p.bad(new Error(m.error.message||"error")):p.ok(m.result);return}
+  if(m.method==="ui/notifications/tool-input"&&!msg)preview(m.params&&m.params.arguments||{});
+  else if(m.method==="ui/notifications/tool-result")show(m.params&&m.params.structuredContent);
+  else if(m.method==="ui/notifications/host-context-changed")context({...ctx,...m.params});
+  else if(m.method==="ui/resource-teardown")post({id:m.id,result:{}});
+  else if(m.id!=null&&m.method)post({id:m.id,error:{code:-32601,message:"no method "+m.method}});
+});
+
+function context(c){
+  const was=ctx.displayMode;ctx=c||{};
+  document.documentElement.dataset.theme=ctx.theme==="dark"?"dark":"light";
+  const vars=ctx.styles&&ctx.styles.variables||{};
+  for(const [k,v] of Object.entries(vars))if(v)document.documentElement.style.setProperty(k,v);
+  document.body.dataset.mode=ctx.displayMode==="fullscreen"?"fullscreen":"inline";
+  const modes=ctx.availableDisplayModes||[];
+  $("full").hidden=!modes.includes("fullscreen");
+  $("full").textContent=ctx.displayMode==="fullscreen"?"✕ Close":"⤢ Full screen";
+  if(was!==ctx.displayMode&&msg)files();        // fullscreen shows every file, and every PDF page
+}
+async function mode(want){
+  try{const r=await rpc("ui/request-display-mode",{mode:want});context({...ctx,displayMode:r.mode})}catch(e){}
+}
+$("full").onclick=()=>mode(ctx.displayMode==="fullscreen"?"inline":"fullscreen");
+// Keys typed in the view stay in its frame, so Esc out of full screen is the view's to handle.
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&ctx.displayMode==="fullscreen"){e.preventDefault();mode("inline")}});
+
+// ----- The message -----
+const esc=s=>String(s==null?"":s);
+function preview(a){$("title").textContent=esc(a.title)||"…";$("body").textContent=esc(a.body);
+  $("route").textContent=a.to?"→ "+a.to:""}
+function show(m){
+  if(!m||typeof m!=="object")return;
+  msg=m;
+  $("route").textContent=`${esc(m.from)} → ${esc(m.to)}`;
+  $("when").textContent=m.ts?new Date(m.ts).toLocaleString([], {hour:"2-digit",minute:"2-digit",month:"short",day:"numeric"}):"";
+  $("title").textContent=esc(m.title);
+  $("body").textContent=esc(m.body);
+  files();
+}
+const urls=new Map();          // uri -> {blob URL, mime, bytes}
+async function fetchFile(a){
+  if(urls.has(a.uri))return urls.get(a.uri);
+  const r=await rpc("resources/read",{uri:a.uri});
+  const c=r&&r.contents&&r.contents[0];if(!c)throw new Error("empty");
+  const bytes=c.blob!=null?Uint8Array.from(atob(c.blob),x=>x.charCodeAt(0)):new TextEncoder().encode(c.text||"");
+  const mime=c.mimeType||a.mime;
+  const got={url:URL.createObjectURL(new Blob([bytes],{type:mime})),mime,bytes};
+  urls.set(a.uri,got);return got;
+}
+const size=n=>n<1024?n+" B":n<1048576?(n/1024).toFixed(0)+" KB":(n/1048576).toFixed(1)+" MB";
+async function files(){
+  const list=(msg&&msg.attachments)||[],box=$("files"),full=ctx.displayMode==="fullscreen";
+  const key=JSON.stringify([msg&&msg.seq,full]);if(shown===key)return;shown=key;
+  box.innerHTML="";
+  $("more").hidden=full||list.length<2;$("more").textContent=list.length>1?`+${list.length-1} more file${list.length>2?"s":""} in full screen`:"";
+  for(const a of list){
+    const fig=document.createElement("figure");
+    fig.innerHTML=`<div class="note">Loading…</div><figcaption><b></b><span></span></figcaption>`;
+    fig.querySelector("b").textContent=a.name;fig.querySelector("figcaption span").textContent=size(a.size||0);
+    box.appendChild(fig);
+    render(fig,a,full).catch(e=>{fig.firstChild.replaceWith(note(/not found/i.test(e.message)?"No longer kept (hq keeps the files of its latest messages).":"Could not load: "+e.message))});
+  }
+}
+function note(t){const d=document.createElement("div");d.className="note";d.textContent=t;return d}
+async function render(fig,a,full){
+  const f=await fetchFile(a),mime=f.mime||"";let el;
+  if(mime==="text/html"){
+    el=document.createElement("iframe");el.className="show";
+    el.setAttribute("sandbox","allow-scripts");        // its own opaque origin, inside this view's sandbox
+    el.srcdoc=new TextDecoder().decode(f.bytes);
+  }else if(mime.startsWith("image/")){el=document.createElement("img");el.className="show";el.src=f.url;el.alt=a.name}
+  else if(mime.startsWith("video/")){el=document.createElement("video");el.className="show";el.controls=true;el.src=f.url;el.preload="metadata"}
+  else if(mime.startsWith("audio/")){el=document.createElement("audio");el.className="show";el.controls=true;el.src=f.url}
+  else if(mime==="application/pdf"){el=document.createElement("div");el.className="pages";await pdf(el,f.bytes,full)}
+  else if(mime.startsWith("text/")||mime==="application/json"){el=document.createElement("pre");el.className="note";
+    el.style.cssText="white-space:pre-wrap;margin:0;max-height:"+(full?"none":"160px")+";overflow:auto";
+    el.textContent=new TextDecoder().decode(f.bytes)}
+  else el=note("No preview for "+(mime||"this file")+".");
+  fig.firstChild.replaceWith(el);
+}
+function script(src){return new Promise((ok,bad)=>{if(document.querySelector(`script[src="${src}"]`))return ok();
+  const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>bad(new Error("could not load pdf.js"));document.head.appendChild(s)})}
+async function pdf(el,bytes,full){
+  // pdf.js runs its worker code on this page (pdfjsWorker), since a worker from another origin can't start here.
+  await script(PDFJS+"pdf.min.js");await script(PDFJS+"pdf.worker.min.js");
+  const doc=await pdfjsLib.getDocument({data:bytes.slice()}).promise;
+  const pages=full?doc.numPages:1,width=Math.max(320,el.parentElement?el.parentElement.clientWidth-16:600);
+  for(let n=1;n<=pages;n++){
+    const page=await doc.getPage(n),base=page.getViewport({scale:1});
+    const vp=page.getViewport({scale:Math.min(2,width/base.width)*devicePixelRatio});
+    const c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;c.style.width=(vp.width/devicePixelRatio)+"px";
+    el.appendChild(c);await page.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+  }
+  if(!full&&doc.numPages>1)el.appendChild(note(doc.numPages+" pages · full screen shows them all"));
+}
+
+// ----- Size, then start -----
+let last="";
+new ResizeObserver(()=>{if(ctx.displayMode==="fullscreen")return;
+  const h=Math.ceil(document.body.getBoundingClientRect().height),w=Math.ceil(innerWidth),k=w+"x"+h;   // the content, not the frame
+  if(k!==last){last=k;notify("ui/notifications/size-changed",{width:w,height:h})}}).observe(document.body);
+rpc("ui/initialize",{appInfo:{name:"hq-message",version:"1"},protocolVersion:PROTOCOL,
+  appCapabilities:{availableDisplayModes:["inline","fullscreen"]}})
+  .then(r=>{context(r&&r.hostContext);notify("ui/notifications/initialized",{})})
+  .catch(()=>notify("ui/notifications/initialized",{}));
+</script>
+</body>
+</html>

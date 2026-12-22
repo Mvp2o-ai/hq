@@ -7,21 +7,45 @@ CLAUDE_CODE_SESSION_ID included), so the caller's address is exactly what `hq wh
 session's shell. The tools are generated from the CLI's own parser and run the same command code, so
 the CLI and the MCP cannot drift apart: `msg send` is the tool `msg_send`, its flags are its arguments.
 
+Protocol 2026-07-28 only (modelcontextprotocol.io/specification/2026-07-28): no initialize handshake;
+`server/discover` says what hq offers, and every request carries its protocol version and the client's
+capabilities in `_meta`. An `initialize` gets an error naming the version hq speaks.
+
+msg_send and msg_reply are an MCP App (extension io.modelcontextprotocol/ui, 2026-01-26): the tool
+declares the view `ui://hq/message`, which renders the message from the result's structuredContent,
+attached files included (read as resources `hq://attachments/<seq>/<name>`). The cockpit is a host for
+the same view (hq/desk/static/apphost.js).
+
 Left out (EXCLUDED): commands that block for long, run or install processes, or spend. Agents keep
 `hq wait` in their shell.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import os
+import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 from . import __version__
 
-PROTOCOL = "2025-06-18"
+PROTOCOL = "2026-07-28"
+UI_EXTENSION = "io.modelcontextprotocol/ui"
+UI_MIME = "text/html;profile=mcp-app"
+VIEW_URI = "ui://hq/message"
+VIEW_FILE = Path(__file__).parent / "apps" / "message.html"
+VIEW_CSP = {"resourceDomains": ["blob:", "https://cdnjs.cloudflare.com", "https://cdn.jsdelivr.net",
+                                "https://unpkg.com"]}
+VIEW_TOOLS = {("msg", "send"), ("msg", "reply")}
+ATTACHMENT = re.compile(r"^hq://attachments/(\d+)/([^/]+)$")
+SERVER_INFO = {"name": "hq", "version": __version__}
+INSTRUCTIONS = ("hq: messages between agents, orchestrations, questions to the person, status and progress. "
+                "Same commands as the `hq` CLI; `hq wait` stays in the shell. To show the person something "
+                "(an HTML page, a diagram, a PDF, an image, a video), attach the file to msg_send.")
 EXCLUDED = {
     "wait": "blocks for up to an hour; run it in the background from the shell",
     "desk": "starts the cockpit's server",
@@ -36,6 +60,14 @@ EXCLUDED = {
     "mcp": "this server",
 }
 _SKIP = (argparse._HelpAction, argparse._VersionAction, argparse._SubParsersAction)
+# JSON-RPC and MCP error codes (2026-07-28)
+INVALID_PARAMS, METHOD_NOT_FOUND, UNSUPPORTED_VERSION = -32602, -32601, -32022
+
+
+class RpcError(Exception):
+    def __init__(self, code: int, message: str, data: dict | None = None):
+        super().__init__(message)
+        self.code, self.data = code, data
 
 
 def commands(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()) -> dict[tuple[str, ...], argparse.ArgumentParser]:
@@ -84,8 +116,11 @@ def tools(parser: argparse.ArgumentParser) -> list[dict]:
             props[a.dest] = _schema(a)
             if not a.option_strings and a.nargs not in ("?", "*") or a.required:
                 required.append(a.dest)
-        out.append({"name": tool_name(path), "description": f"hq {' '.join(path)}: {sub.description or ''}".strip(),
-                    "inputSchema": {"type": "object", "properties": props, "required": required}})
+        tool = {"name": tool_name(path), "description": f"hq {' '.join(path)}: {sub.description or ''}".strip(),
+                "inputSchema": {"type": "object", "properties": props, "required": required}}
+        if path in VIEW_TOOLS:
+            tool["_meta"] = {"ui": {"resourceUri": VIEW_URI}}
+        out.append(tool)
     return out
 
 
@@ -114,50 +149,156 @@ def argv_for(path: tuple[str, ...], parser: argparse.ArgumentParser, args: dict)
     return [*path, *options, *(["--", *positionals] if positionals else [])]
 
 
-def call(parser: argparse.ArgumentParser, name: str, args: dict) -> tuple[str, bool]:
-    """Run one tool as its hq command. Returns (output, is_error)."""
+def call(parser: argparse.ArgumentParser, name: str, args: dict) -> tuple[str, bool, object]:
+    """Run one tool as its hq command. Returns (output, is_error, what the command returned)."""
     from . import cli
     found = {tool_name(p): (p, sub) for p, sub in commands(parser).items() if p[0] not in EXCLUDED}
     if name not in found:
-        return f"no tool {name!r}", True
+        raise RpcError(INVALID_PARAMS, f"no tool {name!r}")
     path, sub = found[name]
     try:
         argv = argv_for(path, sub, args or {})
     except ValueError as exc:
-        return str(exc), True
-    out, saved_stdin, code = io.StringIO(), sys.stdin, 0
+        return str(exc), True, None
+    out, saved_stdin, code, value = io.StringIO(), sys.stdin, 0, None
     sys.stdin = io.StringIO("")            # the protocol owns stdin; a command never reads it
     try:
         with redirect_stdout(out), redirect_stderr(out):
             try:
-                cli.main(argv)
+                value = cli.run(argv, parser)
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     finally:
         sys.stdin = saved_stdin
-    return out.getvalue().strip() or ("ok" if code == 0 else f"exited {code}"), code != 0
+    return out.getvalue().strip() or ("ok" if code == 0 else f"exited {code}"), code != 0, value
 
 
-def handle(parser: argparse.ArgumentParser, message: dict) -> dict | None:
-    method, mid = message.get("method"), message.get("id")
-    if mid is None:
-        return None                          # a notification (initialized, cancelled): nothing to answer
+# ----- The message view ----------------------------------------------------------
+
+
+def attachment_uri(seq: int, name: str) -> str:
+    return f"hq://attachments/{seq}/{name}"
+
+
+def message_view(rec: dict) -> dict:
+    """A message as the view gets it (the tool result's structuredContent)."""
+    view = {k: rec[k] for k in ("seq", "ts", "from", "to", "title", "body", "in_reply_to", "orch") if k in rec}
+    view["attachments"] = [{**a, "uri": attachment_uri(rec["seq"], a["name"])} for a in rec.get("attachments") or []]
+    return view
+
+
+def message_call(rec: dict, text: str | None = None) -> dict:
+    """The tools/call result of sending this message: what the agent got, and what the view renders."""
+    from . import bus
+    files = rec.get("attachments") or []
+    content = [{"type": "text", "text": text or f"sent {rec['seq']} → {rec['to']}: {rec.get('title', '')}"}]
+    for a in files:
+        if bus.attachment_path(rec["seq"], a["name"]):
+            content.append({"type": "resource_link", "uri": attachment_uri(rec["seq"], a["name"]), "name": a["name"],
+                            "mimeType": a["mime"], "size": a["size"]})
+    return {"content": content, "structuredContent": message_view(rec), "isError": False}
+
+
+def message_input(rec: dict) -> dict:
+    """The tool arguments a message stands for (the view's tool-input)."""
+    args = {"to": rec["to"], "title": rec.get("title", ""), "body": rec.get("body", "")}
+    if rec.get("attachments"):
+        args["attach"] = [a["name"] for a in rec["attachments"]]
+    return args
+
+
+def view_resource() -> dict:
+    return {"uri": VIEW_URI, "name": "hq_message", "title": "hq message",
+            "description": "One hq message: its text and the files sent with it (page, diagram, PDF, image, video)",
+            "mimeType": UI_MIME}
+
+
+def read_resource(uri: str) -> dict:
+    """resources/read's contents for one URI; RpcError when there is no such resource."""
+    from . import bus
+    if uri == VIEW_URI:
+        return {"uri": VIEW_URI, "mimeType": UI_MIME, "text": VIEW_FILE.read_text(encoding="utf-8"),
+                "_meta": {"ui": {"csp": VIEW_CSP, "prefersBorder": False}}}
+    match = ATTACHMENT.match(uri)
+    path = bus.attachment_path(int(match.group(1)), match.group(2)) if match else None
+    if path is None:
+        raise RpcError(INVALID_PARAMS, "Resource not found", {"uri": uri})
+    import mimetypes
+    return {"uri": uri, "mimeType": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            "blob": base64.b64encode(path.read_bytes()).decode("ascii")}
+
+
+# ----- Protocol ----------------------------------------------------------------------
+
+
+def _check(params: dict) -> None:
+    meta = params.get("_meta") if isinstance(params, dict) else None
+    if not isinstance(meta, dict) or "io.modelcontextprotocol/protocolVersion" not in meta \
+            or "io.modelcontextprotocol/clientCapabilities" not in meta:
+        raise RpcError(INVALID_PARAMS, "every request carries _meta io.modelcontextprotocol/protocolVersion and "
+                                       "io.modelcontextprotocol/clientCapabilities")
+    version = meta["io.modelcontextprotocol/protocolVersion"]
+    if version != PROTOCOL:
+        raise RpcError(UNSUPPORTED_VERSION, "Unsupported protocol version", {"supported": [PROTOCOL], "requested": version})
+
+
+def _no_cursor(params: dict) -> None:
+    if params.get("cursor") is not None:
+        raise RpcError(INVALID_PARAMS, "Invalid cursor")       # hq's lists are one page; it never hands out a cursor
+
+
+def result_for(parser: argparse.ArgumentParser, method: str, params: dict) -> dict:
     if method == "initialize":
-        version = (message.get("params") or {}).get("protocolVersion") or PROTOCOL
-        result = {"protocolVersion": version, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "hq", "version": __version__},
-                  "instructions": "hq: messages between agents, orchestrations, questions to the person, status "
-                                  "and progress. Same commands as the `hq` CLI; `hq wait` stays in the shell."}
-    elif method == "tools/list":
-        result = {"tools": tools(parser)}
-    elif method == "tools/call":
-        params = message.get("params") or {}
-        text, error = call(parser, params.get("name", ""), params.get("arguments") or {})
-        result = {"content": [{"type": "text", "text": text}], "isError": error}
-    elif method == "ping":
-        result = {}
-    else:
-        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}}
+        raise RpcError(UNSUPPORTED_VERSION, f"hq speaks MCP {PROTOCOL} only: use server/discover",
+                       {"supported": [PROTOCOL], "requested": params.get("protocolVersion")})
+    _check(params)
+    fresh = {"ttlMs": 0, "cacheScope": "public"}      # cheap to fetch again, and right after an upgrade
+    if method == "server/discover":
+        return {"supportedVersions": [PROTOCOL], "instructions": INSTRUCTIONS, **fresh,
+                "capabilities": {"tools": {}, "resources": {}, "extensions": {UI_EXTENSION: {}}}}
+    if method == "tools/list":
+        _no_cursor(params)
+        return {"tools": tools(parser), **fresh}
+    if method == "tools/call":
+        name, args = params.get("name", ""), params.get("arguments") or {}
+        text, error, value = call(parser, name, args)
+        if not error and name in {tool_name(p) for p in VIEW_TOOLS} and isinstance(value, dict):
+            return message_call(value, text)
+        return {"content": [{"type": "text", "text": text}], "isError": error}
+    if method == "resources/list":
+        _no_cursor(params)
+        return {"resources": [view_resource()], **fresh}
+    if method == "resources/templates/list":
+        _no_cursor(params)
+        return {"resourceTemplates": [{"uriTemplate": "hq://attachments/{seq}/{name}", "name": "attachment",
+                                       "description": "A file sent with message <seq>, as it was when sent; "
+                                                      "hq keeps the files of its latest messages"}], **fresh}
+    if method == "resources/read":
+        uri = params.get("uri")
+        contents = read_resource(uri if isinstance(uri, str) else "")
+        # A message's files never change once sent; the view's HTML changes only with hq itself.
+        hints = fresh if uri == VIEW_URI else {"ttlMs": 86_400_000, "cacheScope": "private"}
+        return {"contents": [contents], **hints}
+    raise RpcError(METHOD_NOT_FOUND, f"no method {method}")
+
+
+def handle(parser: argparse.ArgumentParser, message) -> dict | None:
+    if not isinstance(message, dict) or not isinstance(message.get("method", ""), str):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+    method, mid = message.get("method"), message.get("id")
+    if method is None:
+        return None              # a response: hq sends no requests, so there is nothing it answers
+    if mid is None:
+        return None              # a notification (cancelled): each call here finishes before the next is read
+    try:
+        result = result_for(parser, method, message.get("params") or {})
+    except RpcError as exc:
+        error = {"code": exc.code, "message": str(exc)}
+        if exc.data is not None:
+            error["data"] = exc.data
+        return {"jsonrpc": "2.0", "id": mid, "error": error}
+    result = {"resultType": "complete", **result,
+              "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO}}
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
@@ -172,10 +313,9 @@ def serve() -> None:
         if not line.strip():
             continue
         try:
-            message = json.loads(line)
+            reply = handle(parser, json.loads(line))
         except json.JSONDecodeError:
-            continue
-        reply = handle(parser, message)
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         if reply is not None:
             stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
             stdout.flush()

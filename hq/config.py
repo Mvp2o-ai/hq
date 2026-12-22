@@ -14,7 +14,10 @@
     default = "claude"           # the one hq launches when nobody names one
 
     [desk]
-    port = 4700                  # where the cockpit listens
+    port = 4700                  # where the cockpit listens (and port + 1 its message widgets' sandbox)
+
+    [attachments]
+    keep = 10                    # files sent with messages: kept for this many of the latest such messages
 
     [intake]
     sources = ["linear"]         # which listeners `hq listen` runs; unset runs every listener
@@ -39,6 +42,7 @@ DEFAULTS = {
     "harnesses.enabled": ["claude"],   # whose sessions hq lists (hq/harnesses/*.toml, ~/.hq/harnesses)
     "harnesses.default": "claude",     # what hq launches when nobody names a harness
     "desk.port": 4700,
+    "attachments.keep": 10,    # files sent with messages (~/.hq/attachments): kept for the latest N such messages
     "projects.root": None,     # folders that hold repos (one or a list); repos are also found where agents worked
     "projects.colors": {},
     "intake.sources": None,

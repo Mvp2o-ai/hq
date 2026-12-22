@@ -62,14 +62,22 @@ def cmd_unbind(args):
 # ----- Bus ----------------------------------------------------------------------
 
 
+def _attached(rec: dict) -> str:
+    files = rec.get("attachments") or []
+    return f" (+{len(files)} file{'s' if len(files) > 1 else ''}: {', '.join(a['name'] for a in files)})" if files else ""
+
+
 def cmd_msg_send(args):
-    rec, notes = bus.send(args.to, args.title, body_from(args), reply_to=args.reply_to, task=args.task)
-    print(f"sent {rec['seq']} → {rec['to']}: {rec['title']}{notes_text(notes)}")
+    rec, notes = bus.send(args.to, args.title, body_from(args), reply_to=args.reply_to, task=args.task,
+                          attach=args.attach)
+    print(f"sent {rec['seq']} → {rec['to']}: {rec['title']}{_attached(rec)}{notes_text(notes)}")
+    return rec
 
 
 def cmd_msg_reply(args):
-    rec, notes = bus.reply(args.seq, args.title, body_from(args))
-    print(f"sent {rec['seq']} → {rec['to']} (reply to {args.seq}): {rec['title']}{notes_text(notes)}")
+    rec, notes = bus.reply(args.seq, args.title, body_from(args), attach=args.attach)
+    print(f"sent {rec['seq']} → {rec['to']} (reply to {args.seq}): {rec['title']}{_attached(rec)}{notes_text(notes)}")
+    return rec
 
 
 def _print_messages(records: list[dict]) -> None:
@@ -650,6 +658,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("body_arg", nargs="?", metavar="body")
         sp.add_argument("--body")
         sp.add_argument("--file", help="read the body from a file")
+        sp.add_argument("--attach", action="append", metavar="PATH",
+                        help="a file to show with the message (HTML page or diagram, PDF, image, video, audio); "
+                             "copied when sent; repeat for more")
 
     sp = cmd(msg, "send", cmd_msg_send, "send to project/task, @orch, a bare project (new work), all, or "
              f"{addr.HUMAN}; body as an argument, --body, --file or stdin")
@@ -865,14 +876,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = build_parser()
+def run(argv: list[str] | None = None, parser: argparse.ArgumentParser | None = None):
+    """Run one command; returns what its function returned (a sent message's record, for the MCP)."""
+    parser = parser or build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "fn", None):
         parser.print_help()
-        return
+        return None
     try:
-        args.fn(args)
+        return args.fn(args)
     except HQError as exc:
         print(f"hq: {exc}", file=sys.stderr)
         sys.exit(1)
+
+
+def main(argv: list[str] | None = None) -> None:
+    run(argv)

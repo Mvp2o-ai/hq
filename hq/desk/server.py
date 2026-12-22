@@ -13,6 +13,13 @@ website open in the browser could otherwise talk to this port.
   WS   /ws               state, pushed every 2 seconds; the page sends its command schema on connect
   WS   /ws/term          one window's terminal: output out, keystrokes and resizes in
   WS   /ws/voice         voice: transcripts and the page's view in, dictation and commands out (hq/voice)
+  GET  /api/message      one message as the msg_send call it stands for (the message view's tool input and result)
+  POST /api/resource     a resource the message view reads (its own HTML, a message's attachment), from hq's MCP
+
+The rail shows each message with hq's MCP Apps view (hq/apps/message.html); the page is its host
+(static/apphost.js). The view runs in the spec's sandbox proxy, served by a second listener on port + 1
+that serves nothing else (GET /sandbox): another origin, reached at the other loopback name, so the view
+never gets the key, the page or the API.
 
 The server speaks as the person (HQ_ADDRESS is their handle). The work itself lives in Claude Code and the hq log, so
 closing the page or stopping the server stops nothing; opening it again rebuilds everything.
@@ -34,7 +41,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import actions, core, doorbell, harness, projects, seat, state, terminal
+from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, state, terminal
 from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
@@ -226,7 +233,8 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
             label = kind.upper()
             text = e.get("note") or e.get("question") or e.get("reason") or e.get("summary") or e.get("to", "")
         rows.append({"seq": e["seq"], "ts": e["ts"], "kind": label, "from": e.get("from"),
-                     "to": e.get("to") if kind in ("message", "ask", "wake") else None, "text": text})
+                     "to": e.get("to") if kind in ("message", "ask", "wake") else None, "text": text,
+                     "view": label == "MSG"})      # shown with the message view (hq/apps/message.html)
     return rows[-limit:]
 
 
@@ -276,7 +284,8 @@ def make_app(desk: Desk) -> web.Application:
         page = re.sub(r'((?:src|href)="/static/[^"?]+)"', rf'\1?v={desk.build}"', (STATIC / "index.html").read_text())
         # The person's actions (hq/actions.py) reach the page in the page itself, before app.js reads them.
         listed = json.dumps(actions.schema(), ensure_ascii=False).replace("</", "<\\/")
-        page = page.replace('<script src="/static/app.js', f'<script>window.HQ_ACTIONS={listed}</script>\n'
+        page = page.replace('<script src="/static/app.js', f'<script>window.HQ_ACTIONS={listed};'
+                                                          f'window.HQ_SANDBOX_PORT={desk.port + 1}</script>\n'
                                                           '<script src="/static/app.js', 1)
         return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -372,6 +381,26 @@ def make_app(desk: Desk) -> web.Application:
         from ..voice import socket as voice_socket       # voice's packages load only when a page uses it
         return await voice_socket.handle(desk, request)
 
+    async def api_message(request):
+        try:
+            e = bus.find(int(request.query.get("seq", "")), core.events())
+        except (ValueError, HQError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        if e.get("kind") != "message":
+            return web.json_response({"ok": False, "error": "not a message"}, status=404)
+        return web.json_response({"ok": True, "input": mcp.message_input(e),
+                                  "result": {"resultType": "complete", **mcp.message_call(e)}})
+
+    async def api_resource(request):
+        try:
+            uri = (await request.json())["uri"]
+            contents = await asyncio.to_thread(mcp.read_resource, str(uri))
+        except mcp.RpcError as exc:
+            return web.json_response({"ok": False, "error": {"code": exc.code, "message": str(exc), "data": exc.data}})
+        except (KeyError, ValueError, TypeError) as exc:
+            return web.json_response({"ok": False, "error": {"code": -32602, "message": f"bad request: {exc}"}}, status=400)
+        return web.json_response({"ok": True, "result": {"contents": [contents]}})
+
     app = web.Application(middlewares=[guard])
     app.router.add_get("/", index)
     app.router.add_get("/api/state", api_state)
@@ -381,7 +410,57 @@ def make_app(desk: Desk) -> web.Application:
     app.router.add_get("/ws", ws_state)
     app.router.add_get("/ws/term", ws_term)
     app.router.add_get("/ws/voice", ws_voice)
+    app.router.add_get("/api/message", api_message)
+    app.router.add_post("/api/resource", api_resource)
     app.router.add_static("/static/", STATIC)
+    return app
+
+
+# ----- The message view's sandbox (MCP Apps) ----------------------------------------------
+
+_SOURCE = re.compile(r"^(?:https?://(?:\*\.)?[a-z0-9.-]+(?::\d+)?|blob:|data:)$", re.I)
+
+
+def view_csp(csp: dict | None) -> str:
+    """The Content-Security-Policy for a view, from its resource's _meta.ui.csp, as MCP Apps 2026-01-26
+    builds it: the restrictive default, widened only by the domains the resource declares."""
+    csp = csp if isinstance(csp, dict) else {}
+
+    def listed(key: str) -> str:
+        values = csp.get(key) if isinstance(csp.get(key), list) else []
+        return " ".join(v for v in values if isinstance(v, str) and _SOURCE.match(v))
+    res, conn = listed("resourceDomains"), listed("connectDomains")
+    rules = [
+        "default-src 'none'",
+        f"script-src 'self' 'unsafe-inline' {res}",
+        f"style-src 'self' 'unsafe-inline' {res}",
+        f"connect-src {conn or chr(39) + 'none' + chr(39)}",
+        f"img-src 'self' data: {res}",
+        f"font-src 'self' {res}",
+        f"media-src 'self' data: {res}",
+        f"frame-src {listed('frameDomains') or chr(39) + 'none' + chr(39)}",
+        "object-src 'none'",
+        f"base-uri {listed('baseUriDomains') or chr(39) + 'self' + chr(39)}",
+    ]
+    return "; ".join(" ".join(r.split()) for r in rules)
+
+
+def make_sandbox_app(port: int) -> web.Application:
+    """The second listener: only the sandbox proxy page, framed only by the cockpit's page."""
+    page = (STATIC / "sandbox.html").read_text()
+    ancestors = f"http://127.0.0.1:{port} http://localhost:{port}"
+
+    async def sandbox(request):
+        try:
+            csp = json.loads(request.query.get("csp") or "{}")
+        except ValueError:
+            csp = {}
+        return web.Response(text=page, content_type="text/html", headers={
+            "Content-Security-Policy": f"{view_csp(csp)}; frame-ancestors {ancestors}",
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    app = web.Application()
+    app.router.add_get("/sandbox", sandbox)
     return app
 
 
@@ -448,6 +527,9 @@ def serve(port: int) -> None:
         runner = web.AppRunner(app)
         await runner.setup()
         await web.TCPSite(runner, "127.0.0.1", port).start()
+        sandbox = web.AppRunner(make_sandbox_app(port))
+        await sandbox.setup()
+        await web.TCPSite(sandbox, "127.0.0.1", port + 1).start()
         desk_file().write_text(json.dumps({"url": desk.url, "port": port, "pid": os.getpid(), "token": desk.token}))
         desk_file().chmod(0o600)
         print(f"[{core.iso(core.now())}] CLI Cockpit: {desk.url} (pid {os.getpid()})", flush=True)
@@ -460,6 +542,7 @@ def serve(port: int) -> None:
             task.cancel()
             desk.terms.close_all()
             await runner.cleanup()
+            await sandbox.cleanup()
 
     try:
         asyncio.run(main())

@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s tests
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -17,16 +18,27 @@ from test_hq import ROOT, HQTest  # noqa: E402
 from hq import cli, mcp  # noqa: E402
 
 
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+
+
+def request(method, mid=7, **params):
+    return {"jsonrpc": "2.0", "id": mid, "method": method, "params": {**params, "_meta": META}}
+
+
 class Mcp(HQTest):
     def setUp(self):
         super().setUp()
         self.parser = cli.build_parser()
 
+    def rpc(self, method, **params):
+        return mcp.handle(self.parser, request(method, **params))
+
     def call(self, name, **args):
-        reply = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 7, "method": "tools/call",
-                                         "params": {"name": name, "arguments": args}})
-        result = reply["result"]
+        result = self.call_result(name, **args)
         return result["content"][0]["text"], result["isError"]
+
+    def call_result(self, name, **args):
+        return self.rpc("tools/call", name=name, arguments=args)["result"]
 
     def test_every_cli_command_is_a_tool_unless_it_is_left_out_on_purpose(self):
         names = {t["name"] for t in mcp.tools(self.parser)}
@@ -70,19 +82,117 @@ class Mcp(HQTest):
         self.assertIn("unknown argument", text)
 
     def test_left_out_commands_are_not_callable(self):
-        text, error = self.call("wait")
-        self.assertTrue(error)
+        self.assertEqual(self.rpc("tools/call", name="wait", arguments={})["error"]["code"], -32602)   # no such tool
 
     def test_the_server_speaks_only_protocol_on_stdout(self):
         lines = "\n".join(json.dumps(m) for m in [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "doctor", "arguments": {}}},
-            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "whoami", "arguments": {}}}]) + "\n"
+            request("server/discover", 1),
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}},
+            request("tools/call", 2, name="doctor", arguments={}),
+            request("tools/call", 3, name="whoami", arguments={})]) + "\nnot json\n"
         env = {**os.environ, "PYTHONPATH": str(ROOT), "HQ_PROJECT": "studio"}
         out = subprocess.run([sys.executable, "-m", "hq", "mcp"], input=lines, capture_output=True, text=True,
                              env=env, timeout=120).stdout
         replies = [json.loads(l) for l in out.splitlines()]
-        self.assertEqual([r["id"] for r in replies], [1, 2, 3])
-        self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "hq")
+        self.assertEqual([r["id"] for r in replies], [1, 2, 3, None])
+        self.assertEqual(replies[0]["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "hq")
         self.assertIn("studio", replies[2]["result"]["content"][0]["text"])
+        self.assertEqual(replies[3]["error"]["code"], -32700)
+
+    # ----- Protocol 2026-07-28 -----
+
+    def test_discover_names_the_one_version_and_the_apps_extension(self):
+        r = self.rpc("server/discover")["result"]
+        self.assertEqual(r["resultType"], "complete")
+        self.assertEqual(r["supportedVersions"], ["2026-07-28"])
+        self.assertEqual(r["capabilities"]["extensions"], {"io.modelcontextprotocol/ui": {}})
+        self.assertIn("tools", r["capabilities"])
+        self.assertIn("resources", r["capabilities"])
+        self.assertEqual((r["ttlMs"], r["cacheScope"]), (0, "public"))
+
+    def test_an_older_client_is_told_the_version_hq_speaks(self):
+        r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                     "params": {"protocolVersion": "2025-11-25", "capabilities": {}}})
+        self.assertEqual(r["error"]["code"], -32022)
+        self.assertEqual(r["error"]["data"], {"supported": ["2026-07-28"], "requested": "2025-11-25"})
+        other = request("tools/list")
+        other["params"]["_meta"] = {**META, "io.modelcontextprotocol/protocolVersion": "2025-11-25"}
+        self.assertEqual(mcp.handle(self.parser, other)["error"]["code"], -32022)
+
+    def test_a_request_without_its_meta_is_malformed(self):
+        r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        self.assertEqual(r["error"]["code"], -32602)
+        self.assertEqual(self.rpc("ping")["error"]["code"], -32601)          # removed in 2026-07-28
+        self.assertEqual(self.rpc("tools/call", name="nope", arguments={})["error"]["code"], -32602)
+        self.assertEqual(self.rpc("tools/list", cursor="x")["error"]["code"], -32602)
+
+    def test_every_result_is_complete_and_lists_carry_caching_hints(self):
+        for method in ("tools/list", "resources/list", "resources/templates/list"):
+            r = self.rpc(method)["result"]
+            self.assertEqual(r["resultType"], "complete", method)
+            self.assertIn("ttlMs", r, method)
+            self.assertIn(r["cacheScope"], ("public", "private"), method)
+        self.assertEqual(self.call_result("whoami")["resultType"], "complete")
+
+    # ----- The message view (MCP Apps) -----
+
+    def test_msg_send_and_reply_declare_the_message_view(self):
+        tools = {t["name"]: t for t in mcp.tools(self.parser)}
+        for name in ("msg_send", "msg_reply"):
+            self.assertEqual(tools[name]["_meta"], {"ui": {"resourceUri": "ui://hq/message"}})
+        self.assertNotIn("_meta", tools["whoami"])
+        self.assertEqual(tools["msg_send"]["inputSchema"]["properties"]["attach"]["type"], "array")
+        listed = self.rpc("resources/list")["result"]["resources"]
+        self.assertEqual([(r["uri"], r["mimeType"]) for r in listed], [("ui://hq/message", "text/html;profile=mcp-app")])
+        view = self.rpc("resources/read", uri="ui://hq/message")["result"]["contents"][0]
+        self.assertEqual(view["mimeType"], "text/html;profile=mcp-app")
+        self.assertTrue(view["text"].lstrip().lower().startswith("<!doctype html>"))
+        self.assertIn("blob:", view["_meta"]["ui"]["csp"]["resourceDomains"])
+        self.assertNotIn("connectDomains", view["_meta"]["ui"]["csp"])
+
+    def test_a_sent_file_is_copied_and_read_back_as_a_resource(self):
+        oid = self.start_orch()
+        src = Path(self.tmp.name) / "chart.png"
+        src.write_bytes(b"\x89PNG one")
+        with self.agent("hub", "lead-s"):
+            result = self.call_result("msg_send", to=f"@{oid}", title="The chart", body="here", attach=[str(src)])
+        self.assertFalse(result["isError"], result)
+        sent = result["structuredContent"]
+        self.assertEqual(sent["title"], "The chart")
+        uri = f"hq://attachments/{sent['seq']}/chart.png"
+        self.assertEqual(sent["attachments"], [{"name": "chart.png", "mime": "image/png", "size": 8, "uri": uri}])
+        self.assertIn({"type": "resource_link", "uri": uri, "name": "chart.png", "mimeType": "image/png", "size": 8},
+                      result["content"])
+        src.write_bytes(b"changed after sending")
+        read = self.rpc("resources/read", uri=uri)["result"]
+        self.assertEqual(read["contents"][0]["blob"], base64.b64encode(b"\x89PNG one").decode())
+        self.assertEqual(read["cacheScope"], "private")
+        gone = self.rpc("resources/read", uri=f"hq://attachments/{sent['seq']}/../events.jsonl")
+        self.assertEqual(gone["error"]["code"], -32602)
+        self.assertEqual(self.rpc("resources/read", uri="file:///etc/hosts")["error"]["code"], -32602)
+
+    def test_a_missing_file_sends_nothing(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            text, error = self.call("msg_send", to=f"@{oid}", title="t", body="b", attach=["/no/such/file.pdf"])
+            self.assertTrue(error)
+            self.assertIn("no such file", text)
+            self.assertNotIn("The chart", self.hq("msg", "inbox", "--all"))
+        self.assertEqual([p.name for p in (Path(self.tmp.name) / "attachments").glob("*")], [])
+
+    def test_only_the_latest_messages_keep_their_files(self):
+        oid = self.start_orch()
+        (Path(self.tmp.name) / "config.toml").write_text("[attachments]\nkeep = 2\n")
+        src = Path(self.tmp.name) / "a.txt"
+        src.write_text("x")
+        seqs = []
+        with self.agent("hub", "lead-s"):
+            for n in range(3):
+                seqs.append(self.call_result("msg_send", to=f"@{oid}", title=f"m{n}", body="b",
+                                             attach=[str(src)])["structuredContent"]["seq"])
+            self.assertIn("(no longer kept)", self.hq("msg", "peek", str(seqs[0])))
+            self.assertIn(str(Path(self.tmp.name) / "attachments" / str(seqs[2]) / "a.txt"),
+                          self.hq("msg", "peek", str(seqs[2])))
+        kept = sorted(int(p.name) for p in (Path(self.tmp.name) / "attachments").iterdir())
+        self.assertEqual(kept, seqs[1:])
+        self.assertEqual(self.rpc("resources/read", uri=f"hq://attachments/{seqs[0]}/a.txt")["error"]["code"], -32602)

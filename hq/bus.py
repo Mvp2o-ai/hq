@@ -10,10 +10,14 @@ Read state belongs to the address, never to the project.
 from __future__ import annotations
 
 import json
+import mimetypes
+import shutil
 import time
+import uuid
+from pathlib import Path
 
 from . import address as addr
-from . import core, doorbell
+from . import config, core, doorbell
 from . import orch as orch_mod
 from .core import HQError
 
@@ -90,6 +94,60 @@ def find(seq: int, events: list[dict]) -> dict:
     raise HQError(f"no event {seq}.")
 
 
+# ----- Attachments --------------------------------------------------------------
+# Files sent with a message are copied when it is sent, so what the person sees is what was sent, and
+# nothing ever serves a file from elsewhere on the Mac: ~/.hq/attachments/<seq>/<name>.
+
+
+def attachments_dir() -> Path:
+    return core.home() / "attachments"
+
+
+def attachment_path(seq: int, name: str) -> Path | None:
+    """The kept copy of one attachment, or None (never sent, or no longer kept)."""
+    if not name or "/" in name or name.startswith("."):
+        return None
+    path = attachments_dir() / str(int(seq)) / name
+    return path if path.is_file() else None
+
+
+def _stage(paths: list[str]) -> tuple[Path | None, list[dict]]:
+    """Copy the files into a staging folder; returns it and each file's {name, mime, size}."""
+    if not paths:
+        return None, []
+    files, names = [], set()
+    for raw in paths:
+        src = Path(raw).expanduser()
+        if not src.is_file():
+            raise HQError(f"--attach {raw}: no such file.")
+        if src.name in names or src.name.startswith("."):
+            raise HQError(f"--attach {raw}: two files named {src.name}, or a hidden file; rename it.")
+        names.add(src.name)
+        files.append(src)
+    stage = attachments_dir() / f".sending-{uuid.uuid4().hex}"
+    stage.mkdir(parents=True)
+    listed = []
+    try:
+        for src in files:
+            shutil.copyfile(src, stage / src.name)
+            mime = mimetypes.guess_type(src.name)[0] or "application/octet-stream"
+            listed.append({"name": src.name, "mime": mime, "size": (stage / src.name).stat().st_size})
+    except OSError as exc:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise HQError(f"cannot copy an attachment: {exc}") from exc
+    return stage, listed
+
+
+def _keep_latest() -> None:
+    """Keep the files of the latest `attachments.keep` messages that have them."""
+    keep = config.get("attachments.keep")
+    if not isinstance(keep, int) or keep < 1:
+        raise HQError("attachments.keep in config.toml must be a whole number, 1 or more.")
+    kept = sorted((p for p in attachments_dir().iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
+    for old in kept[:-keep]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
 # ----- Sending ----------------------------------------------------------------
 
 
@@ -98,8 +156,9 @@ def _is_bare_project(to: str) -> bool:
 
 
 def send(to: str, title: str, body: str, reply_to: int | None = None, task: str | None = None,
-         **extra) -> tuple[dict, list[str]]:
-    """Append a message. Returns it plus notes (a binding made, agents woken)."""
+         attach: list[str] | None = None, **extra) -> tuple[dict, list[str]]:
+    """Append a message, with copies of any attached files. Returns it plus notes (a binding made, agents
+    woken)."""
     addr.validate(to)
     if not title.strip():
         raise HQError("a message needs a title.")
@@ -134,12 +193,23 @@ def send(to: str, title: str, body: str, reply_to: int | None = None, task: str 
     elif o is not None:
         record["orch"] = o.id
     record.update({k: v for k, v in extra.items() if v is not None})
-    written = core.append(record)
+    stage, listed = _stage(attach or [])
+    if listed:
+        record["attachments"] = listed
+    try:
+        written = core.append(record)
+    except BaseException:
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+        raise
+    if stage:
+        stage.rename(attachments_dir() / str(written["seq"]))
+        _keep_latest()
     notes.extend(doorbell.ring(to, me.address, written["seq"]))
     return written, notes
 
 
-def reply(seq: int, title: str, body: str) -> tuple[dict, list[str]]:
+def reply(seq: int, title: str, body: str, attach: list[str] | None = None) -> tuple[dict, list[str]]:
     events = core.events()
     original = find(seq, events)
     if original.get("kind") != "message":
@@ -157,7 +227,7 @@ def reply(seq: int, title: str, body: str) -> tuple[dict, list[str]]:
     project, task = addr.split(to)
     if task is not None and project == me.project and to != me.address:
         raise HQError(f"{seq} was for {to}, and you are {me.address}. Leave it to that agent.")
-    return send(original["from"], title, body, reply_to=seq)
+    return send(original["from"], title, body, reply_to=seq, attach=attach)
 
 
 def claim(seq: int) -> tuple[dict, addr.Identity]:
@@ -213,6 +283,9 @@ def fmt_full(e: dict) -> str:
     for key in ("orch", "task", "in_reply_to", "answers", "dismisses"):
         if e.get(key) is not None:
             lines.append(f"{key + ':':<6} {e[key]}")
+    for a in e.get("attachments") or []:
+        path = attachment_path(e["seq"], a["name"])
+        lines.append(f"attach: {a['name']} ({a['mime']}, {a['size']} bytes) {path or '(no longer kept)'}")
     lines += [f"title: {e.get('title', '')}", "---", e.get("body", "")]
     return "\n".join(lines)
 

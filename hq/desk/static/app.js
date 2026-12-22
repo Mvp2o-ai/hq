@@ -264,7 +264,7 @@ function orchView(){
     <div class="tabs" data-part="tabs"></div>
     <div class="stage" data-max="${S.max}">
      <div class="win" style="${pc(m.project)}"><div data-part="winbar"></div><div data-part="winbody"></div></div>
-     <div class="side" data-part="side"></div></div></div>`,
+     <div class="side"><div class="side" data-part="side"></div><div><h3 class="sec">Timeline</h3><div class="tl" data-part="tl"></div></div></div></div></div>`,
    parts:{
     hero:`<div><button class="home" data-cmd="dashboard.show">← Cockpit</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
       <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health==="received"?` · <button class="back" style="margin:0" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
@@ -274,8 +274,34 @@ function orchView(){
       m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"]),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
-     <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>
-     <div><h3 class="sec">Timeline</h3><div class="tl">${o.timeline.slice().reverse().map(r=>`<div class="row"><span class="t">${clock(r.ts)}</span><span class="k" data-k="${r.kind}">${esc(r.kind)}</span><span>${esc(r.text)}<br><span class="route">${esc(r.from||"")}${r.to?" → "+esc(r.to):""}</span></span></div>`).join("")||`<p class="desc">Nothing yet.</p>`}</div></div>`}};
+     <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>`,
+    tl:el=>timeline(el,o.timeline)}};
+}
+
+// The rail's timeline, row by row: a message row holds its MCP Apps view (apphost.js), so rows already shown are
+// never rebuilt, only new ones added and gone ones removed.
+function timeline(el,rows){
+  if(!rows.length){if(!el._empty){el.innerHTML=`<p class="desc">Nothing yet.</p>`;el._empty=true}return}
+  if(el._empty){el.innerHTML="";el._empty=false}
+  const want=rows.slice().reverse(),keep=new Set(want.map(r=>String(r.seq)));
+  for(const row of [...el.children]){
+    if(keep.has(row.dataset.seq))continue;
+    if(row.dataset.view)HOST.unmount(+row.dataset.seq);
+    row.remove();
+  }
+  const have=new Map([...el.children].map(r=>[r.dataset.seq,r]));
+  let prev=null;
+  for(const r of want){
+    let row=have.get(String(r.seq));
+    if(!row){
+      row=document.createElement("div");row.className="row";row.dataset.seq=r.seq;
+      row.innerHTML=`<span class="t">${clock(r.ts)}</span><span class="k" data-k="${r.kind}">${esc(r.kind)}</span>`
+        +(r.view?"":`<span>${esc(r.text)}<br><span class="route">${esc(r.from||"")}${r.to?" → "+esc(r.to):""}</span></span>`);   // the view shows its own route
+      if(r.view){row.dataset.view="1";const box=document.createElement("div");box.className="mview";box.textContent=r.text;row.appendChild(box);HOST.watch(box,r.seq)}
+      prev?prev.after(row):el.prepend(row);
+    }
+    prev=row;
+  }
 }
 
 function singleView(){
@@ -303,6 +329,7 @@ function render(){
   const active=document.activeElement;
   for(const [k,html] of Object.entries(v.parts)){
     const el=app.querySelector(`[data-part="${k}"]`);
+    if(el&&typeof html==="function"){html(el);continue}       // a part that keeps its own elements (the timeline)
     if(!el||el._html===html)continue;
     if(active&&el.contains(active)&&active.matches("input,textarea,select")&&active.value)continue;   // never wipe what the person is typing
     el.innerHTML=html;el._html=html;
