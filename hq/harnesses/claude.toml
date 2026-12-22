@@ -7,7 +7,7 @@ style = "managed"                      # the CLI runs and lists its own backgrou
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
 transcript = "~/.claude/projects/*/{session}.jsonl"   # its conversation: a card shows the first prompt
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
-can = ["list", "launch", "resume", "stop", "remove", "ring", "attach", "logs", "headless", "worktree",
+can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "attach", "logs", "headless", "worktree",
        "permission_mode", "connectors", "mcp", "plugins"]
 
 [commands]
@@ -56,9 +56,14 @@ enabled = "enabled"
 connected = '^(?P<name>.+?): \S+.* - ✔'   # one line per server; this marks a connected one
 
 [ring]
-# Claude Code has no command that types into a running session, but a background session stopped
-# and resumed keeps its conversation and saved options, so that is the ring. A session at work is
-# left alone (it reads its mail at its next `hq wait`), and so is an interactive one, where a person
-# is at the keyboard.
-how   = "restart"
+# Which sessions hq hands mail to. An interactive one is left alone: a person is at its keyboard.
 kinds = ["background"]
+
+[deliver]
+# `claude --resume <id> "<text>"` against a session whose process runs puts the text in that session's
+# own queue: taken at its next turn when it is working, a new turn when it is idle. Nothing restarts, so
+# a window attached to it stays open. It refuses a pipe, so hq runs it in a pseudo-terminal and detaches
+# once the session's transcript has a line with these fields: the queue took the text.
+running = ["--resume", "{session}", "{text}"]
+pty     = true
+taken   = { type = "queue-operation", operation = "enqueue", content = "{text}" }

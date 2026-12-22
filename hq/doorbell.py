@@ -1,14 +1,17 @@
 """Waking an agent whose session has stopped or paused when something arrives at its address.
 
 Whichever process posts the message rings the recipient, through its harness adapter, so this
-works with the cockpit closed. A session at work is never interrupted: its `hq wait` picks the
-mail up. An idle session is rung when its harness can (`ring` in its profile). Only members of active
-orchestrations are rung, so old sessions are never resurrected by a stray message.
+works with the cockpit closed. What a session is handed is a short notice; the mail stays on the bus.
+A harness with its own queue (`[deliver]` in its profile) takes the notice into a running session,
+working or idle, with nothing restarted. A session with no process running is resumed with it.
+Otherwise an idle session is rung when its harness can (`ring`), and a working one reads its mail at its
+next `hq wait`. Only members of active orchestrations are rung, so old sessions are never resurrected by
+a stray message.
 
-Ringing a background Claude session restarts it, which would pull the window out from under someone typing in
-it. So a session the person is typing in, in a cockpit window, counts as a person at the keyboard: the desk marks
-it (`typed`), its rings are held, and the desk delivers them once the person has stopped typing for IN_USE_FOR or
-closed the window (`deliver_held`).
+A harness that rings by restarting would pull a cockpit window out from under someone typing in it. So a
+session the person is typing in there counts as a person at the keyboard: the desk marks it (`typed`), its
+rings are held, and the desk delivers them once the person has stopped typing for IN_USE_FOR or closed the
+window (`deliver_held`).
 """
 from __future__ import annotations
 
@@ -36,11 +39,18 @@ def _targets(snap: state.Snapshot, to: str, sender: str):
 
 def _deliver(adapter_name: str | None, session: str, cwd: str | None, prompt: str,
              live: harness.Session | None) -> str | None:
-    """Resume a session that is gone, ring an idle one. Returns how, or None when left alone."""
+    """Resume a session that is gone, hand it to a running one. Returns how, or None when left alone."""
     if live is None:
         seat.resume(session, prompt, cwd, adapter_name, listed=True)
         return "resumed"
-    return "rang" if harness.adapter(adapter_name).ring(live, prompt) else None
+    return harness.adapter(adapter_name).ring(live, prompt)
+
+
+def _delivers(adapter_name: str | None, live: harness.Session) -> bool:
+    try:
+        return harness.adapter(adapter_name).delivers(live)
+    except HQError:
+        return False
 
 
 def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) -> str | None:
@@ -136,18 +146,20 @@ def deliver_held() -> list[str]:
 
 
 def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
-    """Resume members whose session is gone, and ring ones between turns; leave working ones alone.
-    Blocked counts: a member that asked the person still reads mail that arrives meanwhile."""
+    """Resume members whose session is gone, queue the notice for ones whose harness has a queue, and
+    ring ones between turns; leave other working ones to their `hq wait`. Blocked counts: a member that
+    asked the person still reads mail that arrives meanwhile."""
     notes = []
     for o, m in pairs:
         member_state = state.member_state(snap, m)
-        if member_state not in ("paused", "stopped", "idle", "blocked"):
+        live = snap.session(m.session) if m.session else None
+        queues = live is not None and _delivers(m.harness, live)
+        if member_state not in ("paused", "stopped", "idle", "blocked") and not (queues and member_state == "working"):
             continue
         if not m.session:
             notes.append(f"{m.address} has no session to resume")
             continue
-        live = snap.session(m.session)
-        if live is not None and in_use(m.session):
+        if live is not None and not queues and in_use(m.session):
             _hold(m.address, m.session, sender, prompt)
             notes.append(f"{m.address} is open in the cockpit and {addr.NAME} is typing in it; it gets the mail "
                          "when they stop")
@@ -162,8 +174,9 @@ def wake(snap: state.Snapshot, pairs, sender: str, prompt: str) -> list[str]:
                 notes.append(f"{m.address} is paused in an open {live.kind} session; "
                              "it reads the mail on its next turn")
             continue
-        core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session})
-        notes.append(f"woke {m.address} ({how} session {m.session[:8]})")
+        core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session, "how": how})
+        notes.append(f"queued the notice for {m.address} (session {m.session[:8]})" if how == "queued"
+                     else f"woke {m.address} ({how} session {m.session[:8]})")
     return notes
 
 
