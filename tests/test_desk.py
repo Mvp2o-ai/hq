@@ -97,6 +97,7 @@ class DeskTest(HQTest):
         o = data["orchestrations"][0]
         cf = next(m for m in o["members"] if m["project"] == "studio")
         self.assertEqual(cf["live"]["attachable"], True)
+        self.assertIn("process", cf["live"], "a window reattaches once its session's process runs again")
         joins = [r for r in o["timeline"] if r["kind"] == "JOINED"]
         self.assertEqual(len(joins), 2)
         self.assertEqual(data["human"], "sam")
