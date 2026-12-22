@@ -312,6 +312,7 @@ def update(ref: str | None = None) -> None:
         raise HQError(f"the installer exited {run.returncode}")
     for line in update_plugins() + restart_desk():
         print(line)
+    print("sessions already open keep the hq tools they started with until they are restarted")
 
 
 # The hq plugin in each agent CLI that has one, brought up to the release: (CLI, command). Codex refreshes

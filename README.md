@@ -53,7 +53,23 @@ plugins, the CLI, voice, `hq doctor` and the cockpit.
     hq setup --remove    # stops hq's jobs and takes back every file and registration it placed
     uv tool uninstall hq
 
-Or ask your agent to "update hq". Agent sessions started after the update get the new plugin.
+Or ask your agent to "update hq". Sessions started after the update get the new plugin and hq tools; a
+session already open keeps the tools it started with until it is restarted.
+
+## Using hq
+
+You talk to your agents; they run hq. Things to say to any agent session:
+
+| You say | What happens |
+|---|---|
+| "start an orchestration to <goal>, the lead is <project>, with <project>" | a new lead session starts in <project>, shows in the cockpit, writes the plan and brings in the others. The agent you asked need not take part. The cockpit's Start does the same. |
+| "orchestrate this with <project>" / "you lead" | the agent you are talking to leads it |
+| "check your messages" | it reads its hq mail and tells you who wants what |
+| "what am I blocking?" | the questions agents are waiting on you for |
+| "add this session to <orchestration>" / "bring it here" | a session joins an orchestration / moves to the cockpit |
+
+By hand, the same: `hq orch start --title … --description … --lead <project> [--member <project>]`
+(`hq --help` lists every command).
 
 ## MCP and CLI
 
