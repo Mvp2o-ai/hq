@@ -99,6 +99,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
                     setattr(m, key, e[key])
             m.last_ts = max(m.last_ts, ts)
             o.members[m.address] = m
+        elif kind == "orch.remove":
+            o.members.pop(e["address"], None)
         elif kind == "orch.end":
             o.ended = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
         elif kind == "orch.reopen":
@@ -125,7 +127,7 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             if target is not None:
                 target.done = {"summary": e.get("summary", ""), "ts": ts, "by": e.get("from")}
                 target.paused = None
-        if kind in ("orch.member", "orch.end", "orch.reopen", "progress", "done"):
+        if kind in ("orch.member", "orch.remove", "orch.end", "orch.reopen", "progress", "done"):
             pct = o.gauge()
             if pct != o.progress:
                 o.progress = pct

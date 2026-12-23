@@ -196,6 +196,11 @@ def _member_stop(a):
     return {"notes": verbs.stop_member(a["member"], a.get("orch"), by=addr.HUMAN)}
 
 
+def _member_remove(a):
+    from . import address as addr, verbs
+    return {"notes": verbs.remove_member(a["member"], a.get("orch"), by=addr.HUMAN)}
+
+
 def _session_stop(a):
     from . import human
     ids = a.get("sessions") or ([a["session"]] if a.get("session") else [])
@@ -293,6 +298,11 @@ ACTIONS: list[Action] = [
            _member_stop, ("orch", "stop"), [Arg("orch", kind="orch"), Arg("member", cli="address", kind="member")],
            voice=Voice("stop_agent", "Stop an agent in an orchestration and keep it stopped: nothing wakes it again "
                                      "until it is resumed"), ask_first=True),
+    Action("member.remove", "Remove an agent from an orchestration (its session is stopped and it leaves the "
+           "member list; the timeline keeps its work)", _member_remove, ("orch", "remove"),
+           [Arg("orch", kind="orch"), Arg("member", cli="address", kind="member")],
+           voice=Voice("remove_agent", "Remove an agent from an orchestration: it is stopped and taken off the "
+                                       "orchestration's list of agents"), ask_first=True),
     Action("member.continue", "Continue an agent in a new session (it catches up from the old one's transcript; the "
            "old session is stopped)", _member_continue, None, [_own("orch", "orch", "string"),
                                                               _own("member", "member", "string")], spoken=False),

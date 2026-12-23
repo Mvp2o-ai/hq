@@ -163,6 +163,12 @@ def bind_session(session: str, address: str) -> None:
     _session_file(session).write_text(json.dumps({"address": address}))
 
 
+def unbind_session(session: str, address: str) -> None:
+    """Take the address back from a session, if it still holds that one."""
+    if _read_binding(_session_file(session)) == address:
+        _session_file(session).unlink(missing_ok=True)
+
+
 def bind(task: str, cwd: str | None = None, log: bool = True) -> Identity:
     """Bind the calling agent to project/task, by session id when it has one, else by worktree."""
     if not _SEGMENT.match(task):

@@ -102,11 +102,8 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
     return orch_mod.get(o.id), ending
 
 
-def stop_member(address: str, oid: str | None = None, by: str | None = None, summary: str = "") -> list[str]:
-    """Halt a member and keep it halted: its session is stopped through its harness (a killed process is
-    brought back by Claude Code's own daemon; a stop is not) and it is recorded as stood down, so no
-    message, `hq wake` or timed wake resumes it (`hq resume <session>` reopens it by hand). The lead does
-    this from the CLI, the person from the cockpit (by=human)."""
+def _member(address: str, oid: str | None, by: str | None, verb: str):
+    """The member a lead or the person acts on, checked: (snapshot, orchestration, member, by)."""
     snap = state.snapshot()
     if oid:
         o = snap.orchs.get(oid)
@@ -123,17 +120,31 @@ def stop_member(address: str, oid: str | None = None, by: str | None = None, sum
         raise HQError(f"{address} is not in {o.id}.")
     by = by or addr.whoami().address
     if by not in (addr.HUMAN, o.lead):
-        raise HQError(f"only the lead ({o.lead}) or {addr.NAME} stops a member; you are {by}.")
+        raise HQError(f"only the lead ({o.lead}) or {addr.NAME} {verb} a member; you are {by}.")
     if address == o.lead:
         raise HQError(f"{address} leads {o.id}: end the orchestration instead (`hq orch end`).")
-    notes = []
+    return snap, o, m, by
+
+
+def _halt(snap, m) -> list[str]:
+    """Stop a member's session through its harness; one open in a Terminal tab is left to the person."""
     live = snap.session(m.session)
     if live is not None and live.kind != "background":
-        notes.append(f"{address} is open in a {live.kind} session ({live.handle}); it is stood down, "
-                     "but its window stays open until someone types /exit there")
-    elif live is not None:
+        return [f"{m.address} is open in a {live.kind} session ({live.handle}); its window stays open until "
+                "someone types /exit there"]
+    if live is not None:
         harness.adapter(live.harness).stop(live)
-        notes.append(f"stopped {address}'s session {live.session[:8]}")
+        return [f"stopped {m.address}'s session {live.session[:8]}"]
+    return []
+
+
+def stop_member(address: str, oid: str | None = None, by: str | None = None, summary: str = "") -> list[str]:
+    """Halt a member and keep it halted: its session is stopped through its harness (a killed process is
+    brought back by Claude Code's own daemon; a stop is not) and it is recorded as stood down, so no
+    message, `hq wake` or timed wake resumes it (`hq resume <session>` reopens it by hand). The lead does
+    this from the CLI, the person from the cockpit (by=human)."""
+    snap, o, m, by = _member(address, oid, by, "stops")
+    notes = _halt(snap, m)
     if not m.done:
         core.append({"kind": "done", "orch": o.id, "from": by, "for": address,
                      "summary": summary.strip() or f"stopped by {addr.NAME if by == addr.HUMAN else by}"})
@@ -141,6 +152,20 @@ def stop_member(address: str, oid: str | None = None, by: str | None = None, sum
     notes.append(f"{address} is stood down: no message or wake resumes it"
                  + (f" (`hq resume {m.session[:8]}` reopens its session by hand)" if m.session else ""))
     return notes
+
+
+def remove_member(address: str, oid: str | None = None, by: str | None = None, summary: str = "") -> list[str]:
+    """Take a member out of an orchestration: its session is stopped as `stop_member` stops it, and it leaves
+    the member list, so it no longer counts on the gauge, gets @orch mail or shows a card, and its session no
+    longer holds the address (it may be added again). The timeline keeps what it did. The lead or the person."""
+    snap, o, m, by = _member(address, oid, by, "removes")
+    notes = _halt(snap, m)
+    core.append({"kind": "orch.remove", "orch": o.id, "from": by, "address": address,
+                 "summary": summary.strip() or f"removed by {addr.NAME if by == addr.HUMAN else by}"})
+    awake.release(address, "removed")
+    if m.session:
+        addr.unbind_session(m.session, address)
+    return notes + [f"removed {address} from {o.id}"]
 
 
 def message_leads(body: str, by: str, title: str = "") -> tuple[list[str], list[str]]:

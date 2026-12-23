@@ -179,6 +179,18 @@ class DeskTest(HQTest):
         cf = next(m for m in self.get_json("/api/state")["orchestrations"][0]["members"] if m["project"] == "studio")
         self.assertEqual((cf["state"], cf["done"]["by"]), ("done", "sam"))
 
+    def test_the_person_removes_a_member_from_its_card(self):
+        oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live["cf-s"] = "busy"
+        self.keyed()
+        self.assertTrue(self.act("member.remove", {"orch": oid, "member": f"studio/{oid}"})[1]["ok"])
+        self.assertEqual(self.fake.stopped, ["cf-s"])
+        o = self.get_json("/api/state")["orchestrations"][0]
+        self.assertEqual([m["project"] for m in o["members"]], ["hub"])
+        self.assertIn("REMOVED", [r["kind"] for r in o["timeline"]])
+
     def test_the_person_marks_an_orchestration_and_a_member_done_and_reopens(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):

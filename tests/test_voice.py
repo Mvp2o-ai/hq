@@ -396,6 +396,16 @@ class FallbackTest(unittest.TestCase):
         got = Resolver({**S, "fallback": "fake"}).fallback(self.needle_unsure("stop nobody"))
         self.assertEqual(got["commands"], [], "a name not on screen runs nothing")
 
+    def test_the_reasoner_removes_an_agent_by_its_name_and_always_asks(self):
+        from hq.voice.resolver import Resolver
+        screen = Screen(DATA, VIEW)
+        self.assertIn("remove_agent", {t["name"] for t in screen.tools(learned=True)})
+        r = {**self.needle_unsure("take the API Server agent off"), "_tools": screen.tools(learned=True)}
+        self.fake.answer = [{"name": "remove_agent", "arguments": {"agent": "API Server"}}]
+        got = Resolver({**S, "fallback": "fake"}).fallback(r)
+        self.assertEqual(got["commands"], [["member.remove", {"member": "API Server/nbt", "orch": "nbt"}]])
+        self.assertFalse(got["act"], "removing an agent by voice is offered, never run outright")
+
     def test_the_reasoner_can_record_that_the_last_command_was_wrong(self):
         from hq.voice.resolver import Resolver, needed
         screen = Screen(DATA, VIEW)

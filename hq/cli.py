@@ -308,6 +308,10 @@ def cmd_orch_stop(args):
     print("\n".join(verbs.stop_member(args.address, args.orch, summary=args.summary or "")))
 
 
+def cmd_orch_remove(args):
+    print("\n".join(verbs.remove_member(args.address, args.orch, summary=args.summary or "")))
+
+
 def cmd_orch_end(args):
     o = orch_mod.end(args.summary, args.orch)
     print(f"ended {o.id}: {o.title}")
@@ -741,6 +745,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("address", help="the member's address (`hq orch show`)")
     sp.add_argument("--orch", help="default: the active orchestration it is in")
     sp.add_argument("--summary", help="why, for its card (default: stopped by <you>)")
+    sp = cmd(orch, "remove", cmd_orch_remove, "the lead takes a member out of the orchestration: it is stopped "
+             "(as `orch stop` does) and leaves the member list, the gauge and @orch mail; the timeline keeps its work")
+    sp.add_argument("address", help="the member's address (`hq orch show`)")
+    sp.add_argument("--orch", help="default: the active orchestration it is in")
+    sp.add_argument("--summary", help="why, for the timeline (default: removed by <you>)")
     sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
     sp.add_argument("orch", nargs="?")
     sp = cmd(orch, "receive", cmd_orch_receive, "intake items only (tickets, PRs, posts): set up a received "

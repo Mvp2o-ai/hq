@@ -70,6 +70,7 @@ class OneSource(unittest.TestCase):
         from hq.voice import resolver
         self.assertEqual(resolver.ALWAYS_ASK, actions.ALWAYS_ASK)
         self.assertIn("member.stop", actions.ALWAYS_ASK)
+        self.assertIn("member.remove", actions.ALWAYS_ASK)
 
 
 if __name__ == "__main__":

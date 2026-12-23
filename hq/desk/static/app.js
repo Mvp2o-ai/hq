@@ -286,7 +286,8 @@ function orchView(){
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
     winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
       m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"],false,
-      w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):""),
+      (o.health==="finished"||m.address===o.lead?"":`<button data-cmd="member.remove" data-args="${A({orch:o.id,member:m.address})}" title="Take this agent out of the orchestration: its session is stopped and it leaves the list; the timeline keeps its work">Remove</button>`)+
+      (w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):"")),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>`,
@@ -416,6 +417,7 @@ const COMMANDS={
  "member.done":server("member.done"),
  "member.continue":server("member.continue",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "member.stop":server("member.stop",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
+ "member.remove":server("member.remove",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "session.stop":server("session.stop",{after(r){if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}}),
  "session.done":server("session.done",{after(r){if(r)toast(`Closed ${r.stopped.length}. Resume is under Closed.`)}}),
  "session.reopen":server("session.reopen",{after(r){if(r)toast("Resuming… it shows on the wall in a few seconds.")}}),

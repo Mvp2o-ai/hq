@@ -548,6 +548,58 @@ class StoppingAMember(HQTest):
         self.assertEqual((self.fake.stopped, self.fake.rung), ([], []))
 
 
+class RemovingAMember(HQTest):
+    """Sam: an agent that should not be in the orchestration comes off it, not only stood down: its session is
+    stopped, its card and its share of the gauge go, @orch mail no longer reaches it, and its address is free to
+    add again. The lead or I do it; the timeline keeps what it did."""
+
+    def setUp(self):
+        super().setUp()
+        self.oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "dup-s", "--name", "r2")
+        self.dup = f"studio/{self.oid}.r2"
+
+    def members(self):
+        return [m["address"] for m in self.as_json("orch", "show", self.oid)["members"]]
+
+    def test_the_lead_removes_a_member_and_it_leaves_the_list_the_gauge_and_orch_mail(self):
+        self.fake.live["dup-s"] = "busy"
+        with self.agent("hub", "lead-s"):
+            self.hq("progress", "60", "halfway")
+            out = self.hq("orch", "remove", self.dup, "--summary", "a duplicate")
+            self.assertIn(f"removed {self.dup}", out)
+            self.assertEqual(self.fake.stopped, ["dup-s"], "stopped through the harness, not killed")
+            self.hq("msg", "send", f"@{self.oid}", "everyone", "standup")
+            shown = self.as_json("orch", "show", self.oid)
+            self.assertIn("orch.remove: " + self.dup, self.hq("orch", "show", self.oid))
+        self.assertEqual(self.members(), [f"hub/{self.oid}"])
+        self.assertEqual(shown["progress"], 60, "the gauge is the members left")
+        self.assertEqual(self.fake.resumed, [], "@orch mail no longer reaches it")
+        with self.agent("studio", "dup-s"):
+            self.assertNotEqual(self.hq("whoami").split()[0], self.dup, "its session gave the address back")
+
+    def test_a_stood_down_member_can_be_removed_and_added_again(self):
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "stop", self.dup)
+            self.hq("orch", "remove", self.dup)
+            self.assertNotIn(self.dup, self.members())
+            self.hq("orch", "add", "studio", "--session", "dup-s", "--name", "r2")
+        added = next(m for m in self.as_json("orch", "show", self.oid)["members"] if m["address"] == self.dup)
+        self.assertIsNone(added["done"], "added again, it starts fresh")
+
+    def test_only_the_lead_removes_a_member_and_not_itself(self):
+        with self.agent("studio", "dup-s"):
+            self.assertIn("only the lead", self.hq("orch", "remove", f"hub/{self.oid}", code=1))
+        with self.agent("hub", "lead-s"):
+            self.assertIn("end the orchestration", self.hq("orch", "remove", f"hub/{self.oid}", code=1))
+        self.assertEqual(len(self.members()), 2)
+
+    def test_it_is_an_mcp_tool(self):
+        from hq import cli, mcp
+        self.assertIn("orch_remove", {t["name"] for t in mcp.tools(cli.build_parser())})
+
+
 class MessageEveryLead(HQTest):
     """Sam, by voice or the palette: one message to the lead of every orchestration still going, delivered the way
     any message is (inbox, then a ring or a resume). A lead that has stood down, or an ended orchestration, gets

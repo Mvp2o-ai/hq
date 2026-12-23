@@ -49,8 +49,8 @@ from .terms import Terms
 STATIC = Path(__file__).parent / "static"
 COOKIE = "hq_desk"
 PUSH_EVERY = 2.0
-TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.end",
-                  "orch.go"}
+TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.remove",
+                  "orch.end", "orch.go"}
 
 
 def desk_file() -> Path:
@@ -221,12 +221,16 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
             if e["address"] in joined:
                 continue                     # a later record of the same member (its session), not a join
             joined.add(e["address"])
+        elif kind == "orch.remove":
+            joined.discard(e["address"])     # added again later is a join
         if kind == "message":
             label, text = ("ANSWER" if e.get("answers") else "DISMISSED" if e.get("dismisses") else "MSG"), e.get("title", "")
         elif kind == "progress":
             label, text = "PROGRESS", f"{e['pct']}% · {e.get('note') or ''}"
         elif kind == "orch.member":
             label, text = "JOINED", f"{e['address']} ({e.get('role')})"
+        elif kind == "orch.remove":
+            label, text = "REMOVED", f"{e['address']}: {e.get('summary', '')}"
         elif kind == "orch.end":
             label, text = "FINISHED", e.get("summary", "")
         elif kind == "orch.go":
