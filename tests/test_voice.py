@@ -162,6 +162,22 @@ TRAINED_FACTS = ("view: orchestration Add New button; focused window: Hub; orche
                  "builder (blue), voice spike (grey); open question: Mobile asks Ship the build to TestFlight now?")
 
 
+LONG = ("Found while writing the pages: the site still promises a feature the server does not have yet, in the "
+        "description search engines read first, on the about page and on the home page. The server's own "
+        "instructions say it is outside its data. Shall I bring those three places in line, touching only those "
+        "sentences?")
+
+
+def many_asks():
+    """Ten long open questions: a prompt as long as the cockpit's when "scroll down" came out as maximize."""
+    data = json.loads(json.dumps(DATA))
+    for i in range(10):
+        o = data["orchestrations"][i % 2]
+        o["asks"].append({"id": 8 + i, "from": o["members"][0]["address"], "to": "sam", "orch": o["id"],
+                          "question": f"{LONG} ({i})", "choices": [f"yes {8 + i}", f"no {8 + i}"]})
+    return data
+
+
 class ScreenTest(unittest.TestCase):
     def setUp(self):
         self.sc = Screen(DATA, VIEW)
@@ -200,6 +216,18 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual(self.run_(("scroll", {"direction": "down", "count": 3}))[0],
                          [["view.scroll", {"direction": "down", "amount": "pages", "count": 3}]])
         self.assertEqual(self.run_(("answer", {"answer": "yes"}))[0], [["ask.answer", {"ask": 7, "text": "yes"}]])
+
+    def test_needle_sees_one_open_question_the_newest_on_screen(self):
+        data = many_asks()
+        sc = Screen(data, VIEW)
+        self.assertEqual([a["id"] for a in sc.asks], [16])                   # the open orchestration's newest
+        self.assertTrue(sc.facts().endswith("open question: Hub asks Found while writing the pages: the site still "
+                                            "promises a feature the server does not have yet, in the description "
+                                            "search engines read first, on the about page and on the home page."))
+        self.assertEqual(sc.tools()[-1]["parameters"]["properties"]["answer"]["enum"], ["yes 16", "no 16"])
+        self.assertEqual([a["id"] for a in Screen(data, {"view": "wall"}).asks], [17])   # the newest anywhere
+        self.assertEqual(Screen(data, VIEW).commands([{"name": "answer", "arguments": {"answer": "yes 16"}}])[0],
+                         [["ask.answer", {"ask": 16, "text": "yes 16"}]])
 
     def test_a_name_not_on_screen_runs_nothing(self):
         cmds, notes = self.run_(("go_to", {"place": "Deploy pipeline"}))
@@ -654,6 +682,9 @@ class ResolverTest(unittest.TestCase):
                 got = r.resolve(said, DATA, VIEW)
                 self.assertEqual(got["commands"], want, said)
             self.assertLess(got["ms"], 2000)
+            for said, way in (("scroll down.", "down"), ("scroll up.", "up"), ("scroll down a little bit.", "down")):
+                got = r.resolve(said, many_asks(), VIEW)               # six long questions open: still a scroll
+                self.assertEqual([(n, a.get("direction")) for n, a in got["commands"]], [("view.scroll", way)], said)
         finally:
             import shutil
             shutil.rmtree(os.environ.pop("HQ_HOME"), ignore_errors=True)

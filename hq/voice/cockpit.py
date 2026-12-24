@@ -16,6 +16,7 @@ WALL, NEEDS = "the wall", "next thing that needs me"
 WINDOW = {"maximize": "window.maximize", "restore": "window.restore", "clear the prompt": "prompt.clear",
           "submit the prompt": "prompt.submit"}
 MAX_SESSIONS = 6        # training screens had up to 5 loose sessions; more names means more look-alikes
+MAX_QUESTION = 200      # training questions were one short line; past ~9k characters of prompt Needle stops hearing scrolls
 RANK = {"blocked": 0, "working": 1, "idle": 2}
 CONTROL = {"mic off": ("mic.off", {}), "lid mode off": ("lid.set", {"on": False}), "let the Mac sleep": ("awake.sleep", {})}
 
@@ -40,6 +41,12 @@ def color_name(hex_bg: str) -> str:
 def spoken(name: str) -> str:
     """A repo or task name as it is said: "mobile-app-ai" -> "mobile app ai"."""
     return " ".join(re.split(r"[-_./]+", name)).strip()
+
+
+def brief(question: str) -> str:
+    """A question's first sentence, at most MAX_QUESTION characters: what Needle needs to tell it apart."""
+    first = re.split(r"(?<=[.?!])\s", question.strip(), maxsplit=1)[0]
+    return first if len(first) <= MAX_QUESTION else first[:MAX_QUESTION].rsplit(" ", 1)[0] + "…"
 
 
 def nameable(s: dict) -> bool:
@@ -142,11 +149,15 @@ class Screen:
         for s in data.get("sessions", []):
             name = (s.get("name") or s["session"][:8]).strip()
             self.every_session[name if name not in self.every_session else f"{name} {s['session'][:4]}"] = s
-        self.asks = [a for o in data.get("orchestrations", []) for a in o.get("asks", [])
-                     if a.get("to") == data.get("human") and a.get("choices")]
         self.current = None
         if view.get("view") == "orch":
             self.current = next((o for o in data.get("orchestrations", []) if o["id"] == view.get("orch")), None)
+        # One open question, as in training: with several long ones in its prompt Needle hears "scroll down" as
+        # maximize. The newest in the open orchestration, else the newest anywhere.
+        asks = sorted((a for o in data.get("orchestrations", []) for a in o.get("asks", [])
+                       if a.get("to") == data.get("human") and a.get("choices")), key=lambda a: a["id"])
+        here = [a for a in asks if self.current and a.get("orch") == self.current["id"]]
+        self.asks = (here or asks)[-1:]
         self.title_of = {o["id"]: t for t, o in self.orchs.items()}
 
     # ----- what Needle sees ----------------------------------------------------------------------
@@ -220,7 +231,7 @@ class Screen:
         who = a["from"]
         for oid, names in self.agents.items():
             who = next((n for n, addr in names.items() if addr == a["from"]), who)
-        return f"{who} asks {a['question']}"
+        return f"{who} asks {brief(a['question'])}"
 
     # ----- what the desk runs --------------------------------------------------------------------
 

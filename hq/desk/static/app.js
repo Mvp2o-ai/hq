@@ -449,6 +449,7 @@ async function run(name,a={},via){
   if(name==="palette.open")$("#pal-input")?.focus();
   if(name==="orch.new")$("#new-title")?.focus();
   if(name==="window.focus"||name==="session.open"||name==="shell.show")T.term?.focus();
+  return res;
 }
 
 function entries(){

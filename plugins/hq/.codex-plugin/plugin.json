@@ -1,6 +1,6 @@
 {
   "name": "hq",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "Agents across your repos message each other, run orchestrations and ask you questions: hq's skills (the hq CLI comes from its installer).",
   "keywords": [
     "agents",

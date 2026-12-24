@@ -4,7 +4,8 @@ for now); this side segments them and sends back what to do.
   in:  binary frames: 16 kHz PCM16 mic audio, streamed to Deepgram when it is the provider
        {"type": "view", view, orch, focus, session, window, max}
        {"type": "transcript", "text", "final": bool}
-       {"type": "ran", "name"}                    a command ran (a scroll opens the follow-up window)
+       {"type": "ran", "id", "name", "args", "result"}  a voice command ran (a scroll opens the follow-up window);
+                                                  what the page says it did is logged under the command's id
        {"type": "outcome", "id", "what", "command", "meant", "after"}  what the person did after voice command `id`
                                                   (ran, picked, dismissed, wrong with what they `meant`, followed by
                                                   `command`): the loop's labels
@@ -203,6 +204,8 @@ async def handle(desk, request: web.Request) -> web.WebSocketResponse:
             elif kind == "outcome" and isinstance(d.get("id"), str):
                 resolver.outcome(d["id"], {k: d.get(k) for k in ("what", "command", "meant", "after")})
             elif kind == "ran":
+                if isinstance(d.get("id"), str):         # what the page did, next to what was resolved
+                    resolver.log({"id": d["id"], "ran": {k: d.get(k) for k in ("name", "args", "result")}})
                 if d.get("name") == "view.scroll":
                     seg.scrolled(clock())
                     if d.get("args"):

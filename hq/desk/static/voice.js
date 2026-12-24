@@ -91,8 +91,8 @@ async function runVoice(cmds,said,conf,ms,id,by,what){
   const wid=liveTerm()&&!isShell()?T.wid:null,from=wid&&where(),box=wid&&promptBox();
   for(const [name,args] of cmds){
     if(COMMANDS[name]&&COMMANDS[name].voice===false){V.status=`Not by voice: ${name}. Use a click or the palette.`;strip();return}
-    await run(name,args,"voice");
-    voiceSend({type:"ran",name,args});
+    const res=await run(name,args,"voice");
+    voiceSend({type:"ran",id,name,args,result:res==null?null:String(res)});
   }
   outcome(id,what);watch(id);
   V.status=`Ran: ${cmds.map(([n,a])=>n+(Object.keys(a).length?" "+Object.values(a).join(" "):"")).join(" · ")}`+
@@ -296,21 +296,32 @@ function saveSettings(d){
 
 // ----- Commands voice adds (they also work from clicks, keys and the palette) --------------------------
 
+// Each says what moved (the command log and voice.jsonl keep it): a scroll that runs but moves nothing is visible.
 function scrollTerm(a){
-  const n=a.count||1,t=T.term;
-  if(t.buffer.active.type==="alternate"){            // a full-screen program has no scrollback: send its keys
-    const key=a.direction==="up"||a.direction==="top"?"\x1b[5~":"\x1b[6~";
-    send({t:"in",d:key.repeat(a.direction==="top"||a.direction==="bottom"?20:n)});return;
+  const n=a.count||1,t=T.term,b=t.buffer.active;
+  if(b.type==="alternate"){            // a full-screen program (Claude's window) has no scrollback: send its keys
+    const up=a.direction==="up";
+    if(a.amount==="lines"&&t.modes.mouseTrackingMode!=="none"&&(up||a.direction==="down")){   // a wheel tick, not a page
+      const el=t.element.querySelector(".xterm-screen")||t.element,r=el.getBoundingClientRect();
+      for(let i=0;i<n;i++)el.dispatchEvent(new WheelEvent("wheel",{deltaY:up?-100:100,clientX:r.left+r.width/2,
+        clientY:r.top+r.height/2,bubbles:true,cancelable:true}));   // xterm encodes it the way the program asked
+      return`full-screen program: ${n} wheel ${up?"up":"down"}`;
+    }
+    const key=a.direction==="up"||a.direction==="top"?"\x1b[5~":"\x1b[6~",k=a.direction==="top"||a.direction==="bottom"?20:n;
+    send({t:"in",d:key.repeat(k)});return`full-screen program: sent ${k} ${key==="\x1b[5~"?"PageUp":"PageDown"}`;
   }
+  const y=b.viewportY;
   if(a.direction==="top")t.scrollToTop();
   else if(a.direction==="bottom")t.scrollToBottom();
   else{const k=a.direction==="up"?-n:n;a.amount==="lines"?t.scrollLines(k):t.scrollPages(k)}
+  return`terminal line ${y} → ${t.buffer.active.viewportY} of ${b.baseY}`;
 }
 function scrollPage(a){
-  const n=a.count||1,step=a.amount==="lines"?40:Math.round(innerHeight*.85);
-  if(a.direction==="top")scrollTo({top:0,behavior:"smooth"});
-  else if(a.direction==="bottom")scrollTo({top:document.body.scrollHeight,behavior:"smooth"});
-  else scrollBy({top:(a.direction==="up"?-1:1)*n*step,behavior:"smooth"});
+  const n=a.count||1,step=a.amount==="lines"?40:Math.round(innerHeight*.85),y=Math.round(scrollY),
+    max=document.documentElement.scrollHeight-innerHeight,to=a.direction==="top"?0:a.direction==="bottom"?max
+      :Math.max(0,Math.min(max,y+(a.direction==="up"?-1:1)*n*step));
+  scrollTo({top:to,behavior:"smooth"});
+  return`page ${y} → ${to} of ${max}`;
 }
 
 Object.assign(COMMANDS,{
@@ -320,7 +331,7 @@ Object.assign(COMMANDS,{
  "view.scroll":{title:"Scroll the focused terminal, or the page",args:[arg("direction","string","Which way",{enum:["up","down","top","bottom"]}),
    arg("amount","string","Pages or lines",{enum:["pages","lines"],optional:true}),arg("count","integer","How many; 1 if left out",{optional:true})],run(a){
    if(!["up","down","top","bottom"].includes(a.direction))return"no direction";
-   liveTerm()?scrollTerm(a):scrollPage(a)}},
+   return liveTerm()?scrollTerm(a):scrollPage(a)}},
  "prompt.submit":{title:"Submit the focused window's prompt (Enter)",run(){
    if(!liveTerm()){V.status="No window to submit to.";strip();return"no window"}
    if(isShell()){V.status="Speech never runs a shell command: press Enter yourself.";strip();return"not in a shell"}
