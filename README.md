@@ -70,6 +70,10 @@ You talk to your agents; they run hq. Things to say to any agent session:
 By hand, the same: `hq orch start --title … --description … --lead <project> [--member <project>]`
 (`hq --help` lists every command).
 
+Each agent hq launches in a repo works in its own git worktree (`.claude/worktrees/hq-<task>`). After
+its orchestration ends, hq removes it the next time it launches an agent, once no session runs there and
+everything in it is committed and on another branch; anything else stays for you or an agent to decide.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq

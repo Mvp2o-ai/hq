@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 
 from . import address as addr
@@ -85,6 +86,10 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
         env["HQ_HOME"] = str(core.home())          # members share the lead's hq home
     task = addr.split(m.address)[1]
     name = f"{o.title} · {m.project}" + (f" · {task.removeprefix(o.id + '.')}" if task != o.id else "")
+    try:
+        sweep_worktrees()                  # before making another: the ended orchestrations' copies go
+    except HQError:
+        pass
     # Agents never work in a repo's main checkout: each launched member gets its own worktree.
     tree = addr.slug(f"hq-{task}", 60) if worktree and addr.in_git(cwd) else None
     harness_name = harness_name or harness.default()
@@ -95,6 +100,53 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
         live = _in_worktree(adapter, live, tree)
     orch_mod.set_session(o, m.address, live.session, harness_name, live.cwd or cwd)
     return live
+
+
+def sweep_worktrees(events: list[dict] | None = None) -> list[str]:
+    """Remove the worktrees hq made for members of ended orchestrations (hq-<task> under .claude/worktrees),
+    when nothing would be lost: no session runs in it, nothing in it is uncommitted, and its commit is on
+    another branch (pushed or merged). Anything else is kept for a person or agent to decide. Returns the
+    folders removed. hq makes one per member, so without this every orchestration leaves a repo copy behind."""
+    sessions, errors = harness.all_sessions()
+    if errors:
+        return []                          # a harness that can't answer may have a session running in one
+    busy = [s.cwd.rstrip("/") for s in sessions if s.process != ""]     # unknown (None) counts as running
+    removed = []
+    for o in orch_mod.fold(events if events is not None else core.events()).values():
+        if not o.ended:
+            continue
+        for m in o.members.values():
+            tree = (m.cwd or "").rstrip("/")
+            if "/.claude/worktrees/hq-" not in tree or not os.path.isdir(tree):
+                continue
+            if any(c == tree or c.startswith(tree + "/") for c in busy) or not _saved(tree):
+                continue
+            main = tree.split("/.claude/worktrees/")[0]
+            branch = _git(tree, "symbolic-ref", "--quiet", "--short", "HEAD")
+            if _git(main, "worktree", "remove", tree) is None:
+                continue
+            if branch:
+                _git(main, "branch", "-d", branch)       # -d: only when merged; a pushed-only branch stays
+            removed.append(tree)
+    return removed
+
+
+def _saved(tree: str) -> bool:
+    """Every change in the worktree is committed, and its commit is on a branch besides its own."""
+    if _git(tree, "status", "--porcelain") != "":
+        return False
+    own = _git(tree, "symbolic-ref", "--quiet", "HEAD") or ""
+    refs = (_git(tree, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes")
+            or "").split()
+    return any(r != own and not r.endswith("/HEAD") for r in refs)
+
+
+def _git(cwd: str, *args: str) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
 
 
 def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) -> harness.Session:

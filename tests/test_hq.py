@@ -395,6 +395,37 @@ class Orchestrations(HQTest):
         member = self.as_json("orch", "show", oid)["members"][1]
         self.assertIn("/.claude/worktrees/hq-", member["cwd"], "resume needs the worktree, not the main checkout")
 
+    def test_an_ended_orchestrations_worktrees_go_only_when_nothing_would_be_lost(self):
+        from unittest import mock
+        from hq import launch
+        from hq import orch as orch_mod
+        repo = Path(os.path.realpath(self.tmp.name)) / "repo"
+        git = lambda *a, cwd=repo: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+        trees = {}
+        for name in ("clean", "dirty", "unmerged", "busy"):
+            trees[name] = repo / ".claude/worktrees" / f"hq-{name}"
+            git("worktree", "add", "-q", "-b", f"worktree-hq-{name}", str(trees[name]))
+        (trees["dirty"] / "notes.txt").write_text("unsaved")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "work", cwd=trees["unmerged"])
+        oid = self.start_orch()
+        for name, tree in trees.items():
+            core.append(orch_mod._member_event(oid, "hub/" + oid, f"studio{name}/{oid}", "member", "claude",
+                                               f"s-{name}", str(tree)))
+        live = [harness.Session("claude", "s-busy", "s-busy", str(trees["busy"]), "", "background", "idle",
+                                process="idle")]
+        with mock.patch.object(harness, "all_sessions", return_value=(live, {})):
+            self.assertEqual(launch.sweep_worktrees(), [], "nothing goes while the orchestration runs")
+            with self.agent("hub", "lead-s"):
+                self.hq("orch", "end", "shipped")
+            self.assertEqual(launch.sweep_worktrees(), [str(trees["clean"])])
+        self.assertFalse(trees["clean"].exists())
+        self.assertTrue(all(trees[n].exists() for n in ("dirty", "unmerged", "busy")), "kept: work or a session in it")
+        with mock.patch.object(harness, "all_sessions", return_value=([], {"claude": "no answer"})):
+            self.assertEqual(launch.sweep_worktrees(), [], "a harness that can't answer may have one running")
+
     def test_second_agent_from_the_same_project_gets_a_name_and_hq_makes_its_address(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
