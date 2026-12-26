@@ -91,7 +91,7 @@ MCP spec's OAuth: a web app such as Kazi or claude.ai connects to it like any re
 sign in. Put it on the internet with a tunnel (`ngrok http 4710 --url <your domain>`) and set, in
 `~/.hq/config.toml`, `[mcp] url` (that https address) and `signin` (an OpenID Connect issuer you sign in
 with, which takes client registration). Only the addresses in `ALLOWED` in `hq/remote.py` can sign in; a
-connection lasts an hour, then asks again. `hq service start mcp` keeps it running.
+connection lasts 12 hours, then asks again. `hq service start mcp` keeps it running.
 
 ## Project colors
 

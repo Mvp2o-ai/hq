@@ -11,8 +11,9 @@ Authorization is the MCP spec's (modelcontextprotocol.io/specification/2026-07-2
   clients by Client ID Metadata Document (an https client_id) or by registration (RFC 7591), public only;
 - tokens are bound to this resource (RFC 8707), opaque, kept hashed in ~/.hq/oauth.json. Access tokens last
   15 minutes; refresh tokens turn over on every use, and a used one presented again ends its whole session
-  (OAuth 2.1 §4.3.1, for public clients). A session ends an hour after its sign-in, however often it was
-  refreshed: then the client runs the flow again (the consent page, then the sign-in).
+  (OAuth 2.1 §4.3.1, for public clients). A session ends 12 hours after its sign-in, however often it was
+  refreshed (NIST SP 800-63B's limit for re-authentication at AAL2): then the client runs the flow again
+  (the consent page, then the sign-in). Long enough for an agent working while its person is away.
 Who signs in: OpenID Connect at `mcp.signin` (an issuer with registration, e.g. the person's own app). hq
 lets in only a verified email in ALLOWED. Because hq holds one client at that issuer for every client of its
 own, it asks the person's consent for each authorization before sending them on (the spec's rule for
@@ -44,7 +45,7 @@ ALLOWED = {"ken@mvp2o.com"}
 SCOPE = "hq"
 STORE = "oauth.json"
 # A session ends this long after its sign-in, never later: this server runs agents on the person's Mac
-SESSION_TTL, ACCESS_TTL, CODE_TTL = 3600, 900, 600
+SESSION_TTL, ACCESS_TTL, CODE_TTL = 12 * 3600, 900, 600
 CONSENT_COOKIE = "hq_consent"
 MAX_BODY = 4 * 1024 * 1024
 LOOPBACK = ("localhost", "127.0.0.1", "[::1]")
@@ -315,7 +316,7 @@ class Remote:
 <p>It will be able to run hq's commands on this Mac as you: message agents, start and stop orchestrations,
 answer their questions.</p>
 <p class="muted">After you allow it, you sign in, and you are sent back to <code>{where}</code>. The
-connection lasts one hour; then it asks again.
+connection lasts 12 hours; then it asks again.
 Only {html.escape(", ".join(sorted(ALLOWED)))} can sign in.</p>
 <form method="post" action="{self.base}/authorize"><input type="hidden" name="ask" value="{ask}">
 <button class="go" name="decision" value="allow">Allow</button>

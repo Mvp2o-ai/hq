@@ -179,7 +179,7 @@ class Remote(HQTest):
         self.assertEqual(self.mcp(new["access_token"])[0], 401)
         self.assertEqual(refresh(new["refresh_token"])[0], 400)
 
-    def test_a_session_ends_an_hour_after_sign_in_however_often_it_refreshes(self):
+    def test_a_session_ends_at_its_cap_however_often_it_refreshes(self):
         client_id = self.register()
         tok = self.tokens(client_id)
         key = "r:" + remote._hash(tok["refresh_token"])
