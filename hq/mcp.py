@@ -168,6 +168,9 @@ def call(parser: argparse.ArgumentParser, name: str, args: dict) -> tuple[str, b
                 value = cli.run(argv, parser)
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+            except Exception as exc:        # a bug in one command is that call's error, never the server's
+                print(f"hq: {type(exc).__name__}: {exc}", file=sys.stderr)
+                code = 1
     finally:
         sys.stdin = saved_stdin
     return out.getvalue().strip() or ("ok" if code == 0 else f"exited {code}"), code != 0, value

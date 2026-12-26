@@ -279,8 +279,11 @@ def wait(max_seconds: float, interval: float = 5.0) -> list[dict]:
 
 
 def fmt_full(e: dict) -> str:
-    lines = [f"seq:   {e['seq']}", f"ts:    {e['ts']}", f"from:  {e['from']}", f"to:    {e['to']}"]
-    for key in ("orch", "task", "in_reply_to", "answers", "dismisses"):
+    # Any record can be peeked by seq, and only messages have every field: show what this one has
+    lines = [f"seq:   {e['seq']}", f"ts:    {e['ts']}"]
+    for key in ("kind", "from", "to", "orch", "task", "in_reply_to", "answers", "dismisses"):
+        if key == "kind" and e.get(key) == "message":
+            continue
         if e.get(key) is not None:
             lines.append(f"{key + ':':<6} {e[key]}")
     for a in e.get("attachments") or []:

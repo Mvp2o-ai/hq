@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -80,6 +81,19 @@ class Mcp(HQTest):
         text, error = self.call("msg_send", to="x", title="t", nope=1)
         self.assertTrue(error)
         self.assertIn("unknown argument", text)
+
+    def test_any_record_can_be_peeked_and_a_failing_command_is_only_that_calls_error(self):
+        self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("status", "building")
+        seq = max(e["seq"] for e in cli.core.events())
+        text, error = self.call("msg_peek", seqs=[seq])
+        self.assertFalse(error, text)
+        self.assertIn("kind:  status", text)
+        with mock.patch.object(cli.bus, "fmt_full", side_effect=KeyError("to")):
+            text, error = self.call("msg_peek", seqs=[seq])
+        self.assertTrue(error)
+        self.assertIn("KeyError", text)
 
     def test_left_out_commands_are_not_callable(self):
         self.assertEqual(self.rpc("tools/call", name="wait", arguments={})["error"]["code"], -32602)   # no such tool
