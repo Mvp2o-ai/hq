@@ -16,6 +16,11 @@
     [desk]
     port = 4700                  # where the cockpit listens (and port + 1 its message widgets' sandbox)
 
+    [mcp]                        # `hq mcp --http`: hq's MCP over HTTP, for its owner only (hq/remote.py)
+    url = "https://you.ngrok.app"  # the public https address a tunnel gives it
+    signin = "https://example.com" # the OpenID Connect issuer its owner signs in with
+    port = 4710                  # where it listens on this Mac
+
     [attachments]
     keep = 10                    # files sent with messages: kept for this many of the latest such messages
 
@@ -46,6 +51,9 @@ DEFAULTS = {
     "harnesses.enabled": ["claude"],   # whose sessions hq lists (hq/harnesses/*.toml, ~/.hq/harnesses)
     "harnesses.default": "claude",     # what hq launches when nobody names a harness
     "desk.port": 4700,
+    "mcp.url": None,           # hq mcp --http: its public https address (the tunnel's)
+    "mcp.signin": None,        # hq mcp --http: the OpenID Connect issuer its owner signs in with
+    "mcp.port": 4710,
     "attachments.keep": 10,    # files sent with messages (~/.hq/attachments): kept for the latest N such messages
     "wake.quiet": "5m",        # quiet this long before mail may restart a session (doorbell.py)
     "projects.root": None,     # folders that hold repos (one or a list); repos are also found where agents worked

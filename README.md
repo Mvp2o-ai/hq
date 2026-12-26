@@ -84,6 +84,15 @@ Cursor: add `"hq": {"command": "<full path to hq>", "args": ["mcp"]}` under `mcp
 same address as `hq` in that session's shell. The `hq` CLI has the same commands, and keeps `hq wait`,
 which blocks for up to an hour.
 
+### Over HTTP, from a web app
+
+`hq mcp --http` serves the same tools over Streamable HTTP on 127.0.0.1 (`mcp.port`, 4710), behind the
+MCP spec's OAuth: a web app such as Kazi or claude.ai connects to it like any remote MCP server, and you
+sign in. Put it on the internet with a tunnel (`ngrok http 4710 --url <your domain>`) and set, in
+`~/.hq/config.toml`, `[mcp] url` (that https address) and `signin` (an OpenID Connect issuer you sign in
+with, which takes client registration). Only the addresses in `ALLOWED` in `hq/remote.py` can sign in; a
+connection lasts an hour, then asks again. `hq service start mcp` keeps it running.
+
 ## Project colors
 
 Each repo you work in takes the next of 20 high-contrast colors and keeps it. Ask your agent to change
@@ -146,6 +155,7 @@ The cockpit and intake run as jobs the OS keeps, not inside a terminal (`hq serv
   login, and stays down after `hq service stop desk`.
 - `hq service start listen` turns intake on: `hq listen --once` every `intake.every` (15m), for the
   sources in `~/.hq/config.toml`, across logins until `hq service stop listen`.
+- `hq service start mcp` keeps `hq mcp --http` running, until `hq service stop mcp`; never at login.
 - Logs: `~/.hq/logs/<job>.log`.
 
 ## Working on hq

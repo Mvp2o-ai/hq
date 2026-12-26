@@ -627,6 +627,10 @@ def cmd_doctor(args):
 
 
 def cmd_mcp(args):
+    if args.http:
+        from . import remote
+        remote.serve(args.port)
+        return
     from . import mcp
     mcp.serve()
 
@@ -877,8 +881,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--ref", help="a tag or branch instead of the latest release")
     cmd(sub, "doctor", cmd_doctor, "check hq's health: config, harnesses, skills, jobs, cockpit, intake; each "
         "failure says what fixes it (exit 1 on a failure)", True)
-    cmd(sub, "mcp", cmd_mcp, "serve hq's commands as MCP tools over stdio (an agent CLI starts it per session; "
-        "`hq setup` registers it)")
+    sp = cmd(sub, "mcp", cmd_mcp, "serve hq's commands as MCP tools over stdio (an agent CLI starts it per session; "
+             "`hq setup` registers it), or with --http over Streamable HTTP behind OAuth, for this Mac's owner only")
+    sp.add_argument("--http", action="store_true", help="serve over HTTP on 127.0.0.1 (mcp.port); a tunnel puts it at "
+                    "mcp.url, and its owner signs in at mcp.signin")
+    sp.add_argument("--port", type=int, help="listen here instead of mcp.port")
     parts.add_commands(sub, cmd)
     holder = sub.add_parser("awake-holder")
     holder.set_defaults(fn=cmd_awake_holder)
