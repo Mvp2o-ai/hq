@@ -114,6 +114,8 @@ class Remote(HQTest):
         status, headers, page = self.authorize(client_id)
         self.assertEqual(status, 200)
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        # form-action would also bind the redirect after Allow, and browsers would block the hop to the issuer
+        self.assertNotIn("form-action", headers["Content-Security-Policy"])
         cookie = headers["Set-Cookie"].split(";")[0]
         ask = page.decode().split('name="ask" value="')[1].split('"')[0]
         status, headers, _ = self.http("POST", "/authorize", form={"ask": ask, "decision": "allow"},

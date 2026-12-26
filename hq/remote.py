@@ -479,8 +479,9 @@ def handler(remote: Remote):
         def _html(self, status: int, page: str, headers: dict | None = None):
             self._send(status, page.encode(), "text/html; charset=utf-8", {
                 **(headers or {}), "Cache-Control": "no-store", "X-Frame-Options": "DENY",
-                "Content-Security-Policy": "frame-ancestors 'none'; default-src 'none'; style-src 'unsafe-inline'; "
-                                           f"form-action 'self' {remote.base}"})
+                # No form-action: browsers apply it to the redirect after the post too, and Allow redirects
+                # to the sign-in issuer (Deny to the client's own redirect_uri, any scheme)
+                "Content-Security-Policy": "frame-ancestors 'none'; default-src 'none'; style-src 'unsafe-inline'"})
 
         def _redirect(self, url: str):
             self._send(302, headers={"Location": url, "Cache-Control": "no-store"})
