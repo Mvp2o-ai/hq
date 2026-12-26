@@ -11,13 +11,16 @@
 """
 from __future__ import annotations
 
+import fcntl
 import glob
 import json
 import os
 import plistlib
 import re
 import subprocess
+import threading
 import time
+from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -299,24 +302,39 @@ def _store() -> dict:
 
 def _save(store: dict) -> None:
     path = _store_path()
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(store, indent=1, sort_keys=True))
     os.replace(tmp, path)
+
+
+@contextmanager
+def _changing():
+    """The store, read and saved under a lock: the cockpit builds its state on several threads, and hq
+    runs in several processes, each of which may give a repo its color."""
+    with (core.home() / "colors.lock").open("a") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            store = _store()
+            yield store
+            _save(store)
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def palette_color(repo: str, give: bool = True) -> dict | None:
     """The repo's palette color: the one it was given, else (give) the next one no repo has, round again
     after all 20, kept so it never changes. Repos are given one when an agent works in them, so the
     palette goes to repos in use, not to every folder found."""
-    store = _store()
-    given = store.setdefault("given", {})
+    given = _store().get("given", {})
     if repo not in given:
         if not give:
             return None
-        used = list(given.values())
-        free = [i for i in range(len(PALETTE)) if i not in used]
-        given[repo] = free[0] if free else len(given) % len(PALETTE)
-        _save(store)
+        with _changing() as store:
+            given = store.setdefault("given", {})
+            if repo not in given:
+                used = list(given.values())
+                free = [i for i in range(len(PALETTE)) if i not in used]
+                given[repo] = free[0] if free else len(given) % len(PALETTE)
     return {"bg": PALETTE[given[repo] % len(PALETTE)], "fg": FG, "cursor": FG, "profile": None}
 
 
@@ -344,11 +362,9 @@ _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 def set_color(repo: str, bg: str | None, fg: str | None = None) -> dict:
     """`hq color`: choose a repo's colors (text defaults to whichever of near-white or near-black reads
     better), or with no bg go back to its palette color. Refuses a pair too close to read (under 4.5:1)."""
-    store = _store()
-    chosen = store.setdefault("set", {})
     if bg is None:
-        chosen.pop(repo, None)
-        _save(store)
+        with _changing() as store:
+            store.setdefault("set", {}).pop(repo, None)
         return color(repo)
     def norm(c: str) -> str:
         m = _HEX.match(c.strip())
@@ -361,8 +377,8 @@ def set_color(repo: str, bg: str | None, fg: str | None = None) -> dict:
     if ratio < 4.5:
         raise HQError(f"{fg} on {bg} is {ratio:.1f}:1; text needs at least 4.5:1 to read. Pick a darker or "
                       f"lighter background, or another text color.")
-    chosen[repo] = {"bg": bg, "fg": fg}
-    _save(store)
+    with _changing() as store:
+        store.setdefault("set", {})[repo] = {"bg": bg, "fg": fg}
     return color(repo)
 
 

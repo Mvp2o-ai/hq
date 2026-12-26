@@ -1621,6 +1621,15 @@ class Colors(HQTest):
             projects.color(f"r{i}")
         self.assertEqual(projects.color("web")["bg"], projects.PALETTE[0], "still kept after the palette wraps")
 
+    def test_repos_given_colors_at_once_each_keep_one(self):
+        from concurrent.futures import ThreadPoolExecutor
+        repos = [f"r{i}" for i in range(16)]
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(projects.color, repos * 3))
+        given = projects._store()["given"]
+        self.assertEqual(set(given), set(repos), "none lost to another thread's save")
+        self.assertEqual(len(set(given.values())), len(repos), "each its own color")
+
     def test_every_palette_color_reads_easily(self):
         self.assertEqual(len(set(projects.PALETTE)), 20)
         for bg in projects.PALETTE:
