@@ -192,12 +192,19 @@ class Managed:
     def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None:
         """Continue a stopped session in the background, with a new prompt or none. Returns the id it runs
         as, when the CLI says. Claude resumes a session that is still running as a copy with a new id: two
-        agents on one conversation and one folder. hq never wants that, so a copy is stopped and refused."""
+        agents on one conversation and one folder. hq never wants that, so a copy is stopped and refused.
+        A session that ran outside the background (a Terminal tab, now closed) also comes back under a new
+        id, with its whole conversation: nothing runs the old one, so that is the session, and its id is
+        returned."""
         out = self._run("resume", cwd=cwd, session=session, prompt=prompt or "")
         match = re.search(self.p.get("launch", {}).get("handle_regex", r"$^"), out)
         if not match or session.startswith(match.group(1)):
             return session if match else None
-        copy = next((s for s in self.sessions() if s.handle == match.group(1)), None)
+        listed = self.sessions()
+        copy = next((s for s in listed if s.handle == match.group(1)), None)
+        still_running = "already running" in out or any(s.session == session and s.process != "" for s in listed)
+        if copy is not None and not still_running:
+            return copy.session
         if copy is not None:
             self.stop(copy)
         raise HQError(f"{session[:8]} was still running, so {self.name} started a copy ({match.group(1)}); "

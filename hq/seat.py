@@ -47,7 +47,8 @@ def resume(session: str, prompt: str | None = None, cwd: str | None = None, harn
            live: harness.Session | None = None, listed: bool | None = None) -> str:
     """Continue a stopped session, after checking what a hand-made `claude --bg --resume` never does: an id,
     a folder that exists, a conversation that exists, and no process already running it (Claude would
-    start a copy). Returns the session id."""
+    start a copy). Returns the session id: a new one when the session continues under one (it ran in a
+    Terminal tab), which then keeps the old one's address and seats."""
     session = (session or "").strip()
     if not session:
         raise HQError("resume needs a session id.")
@@ -62,8 +63,26 @@ def resume(session: str, prompt: str | None = None, cwd: str | None = None, harn
     if live is None and hasattr(adapter, "transcript") and adapter.p.get("transcript") \
             and adapter.transcript(session) is None:
         raise HQError(f"{adapter.name} has no conversation {session}.")
-    adapter.resume(session, prompt, cwd or (live.cwd if live else None) or None)
+    where = cwd or (live.cwd if live else None) or None
+    now = adapter.resume(session, prompt, where)
+    if now and now != session:
+        _moved(session, now, adapter.name, where)
+        return now
     return session
+
+
+def _moved(old: str, new: str, harness_name: str, cwd: str | None) -> None:
+    """A session continues under a new id: it keeps its address, and its seats in active orchestrations."""
+    bound = addr.bound_session(old)
+    if bound:
+        addr.bind_session(new, bound)
+    for o in orch_mod.fold(core.events()).values():
+        if not o.active:
+            continue
+        for m in o.members.values():
+            if m.session == old:
+                core.append({"kind": "orch.member", "orch": o.id, "from": m.address, "address": m.address,
+                             "role": m.role, "harness": harness_name, "session": new, "cwd": cwd or m.cwd})
 
 
 # ----- Seat -------------------------------------------------------------------

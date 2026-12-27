@@ -159,6 +159,11 @@ def whoami(cwd: str | None = None) -> Identity:
     return Identity(project, project, None, "unbound", session, harness, cwd)
 
 
+def bound_session(session: str) -> str | None:
+    """The address a session is bound to, if any."""
+    return _read_binding(_session_file(session))
+
+
 def bind_session(session: str, address: str) -> None:
     _session_file(session).write_text(json.dumps({"address": address}))
 

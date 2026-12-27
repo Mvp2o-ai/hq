@@ -24,7 +24,9 @@ REAL_HOME = Path(os.environ.get("HQ_HOME") or Path.home() / ".hq")     # read-on
 os.environ["HQ_HUMAN"] = "sam"
 os.environ["HQ_HOME"] = tempfile.mkdtemp(prefix="hq-tests-")
 
-from hq import awake, cli, core, harness, intake, mac, projects  # noqa: E402
+from hq import address as addr, awake, cli, core, harness, intake, mac, projects, seat  # noqa: E402
+from hq import orch as orch_mod  # noqa: E402
+from unittest import mock  # noqa: E402
 from hq.core import HQError  # noqa: E402
 from hq.harness import Session  # noqa: E402
 
@@ -1883,7 +1885,9 @@ class Seats(HQTest):
                             "copy as 9bf6f222.\nbackgrounded · 9bf6f222\n")
                 if verb == "list":
                     return json.dumps([{"sessionId": "9bf6f222-x", "id": "9bf6f222", "kind": "background",
-                                        "status": "idle"}])
+                                        "status": "idle"},
+                                       {"sessionId": "fcbd2edb-ed48", "id": "fcbd2edb", "kind": "background",
+                                        "status": "busy"}])
                 return ""
 
         claude = Copying(harness.profiles()["claude"])
@@ -1891,6 +1895,36 @@ class Seats(HQTest):
             claude.resume("fcbd2edb-ed48", "hi", None)
         self.assertIn("started a copy (9bf6f222); hq stopped the copy", str(caught.exception))
         self.assertEqual(calls, ["resume", "list", "stop"])
+
+    def test_a_session_from_a_closed_terminal_tab_resumes_under_its_new_id_and_keeps_its_seat(self):
+        """Claude brings a session that ran in a Terminal tab back as a new background session with the whole
+        conversation. Nothing runs the old one, so that is the session: hq keeps it and moves the seat."""
+        calls = []
+
+        class Moving(harness.Managed):
+            def _run(self, verb, cwd=None, timeout=30, env=None, **values):
+                calls.append(verb)
+                if verb == "resume":
+                    return "backgrounded · 0c49ef66\n  claude attach 0c49ef66    open in this terminal\n"
+                if verb == "list":
+                    return json.dumps([{"sessionId": "0c49ef66-541f", "id": "0c49ef66", "kind": "background",
+                                        "status": "busy"}])
+                return ""
+
+            def transcript(self, session):
+                return Path(f"/conversations/{session}.jsonl")
+
+        claude = Moving(harness.profiles()["claude"])
+        self.assertEqual(claude.resume("94538472-fc86", "go on", None), "0c49ef66-541f")
+        self.assertEqual(calls, ["resume", "list"])
+
+        oid = self.start_orch(session="tab-s", title="R&B mix")
+        lead = f"hub/{oid}"
+        addr.bind_session("tab-s", lead)
+        with mock.patch.object(harness, "adapter", return_value=claude):
+            self.assertEqual(seat.resume("tab-s", None, None, listed=True), "0c49ef66-541f")
+        self.assertEqual(orch_mod.get(oid).members[lead].session, "0c49ef66-541f")
+        self.assertEqual(addr.bound_session("0c49ef66-541f"), lead)
 
     def test_a_card_shows_the_first_prompt_from_the_transcript(self):
         folder = Path(self.tmp.name, "projects", "-dev-hub")

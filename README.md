@@ -83,6 +83,10 @@ An ask that replaces an earlier one (a follow-up, a rewording, the one hq filed)
 `hq ask "<question>" --supersedes <id>`, or `hq withdraw <id> --by <new id>` afterwards. Every filed ask's
 reply lists the agent's other open asks and tells it to do this, so your list holds only live questions.
 
+Resume works on a session that ran in a Terminal tab you closed: Claude brings it back as a new background
+session with the whole conversation, and that session keeps the old one's address and seat. Resume refuses
+only when something is still running the old session.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq
