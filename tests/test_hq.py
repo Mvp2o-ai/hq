@@ -772,6 +772,75 @@ class StateAndQuestions(HQTest):
         self.assertEqual([(s["session"], s["state"]) for s in loose], [("loose", "blocked")])
 
 
+class LeftHanging(HQTest):
+    """A member whose turn ended waiting on the person, with no ask, gets one filed from its last message."""
+
+    def setUp(self):
+        super().setUp()
+        self.oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live["lead-s"] = "busy"
+
+    def said(self, session: str, *texts: str):
+        path = Path(os.environ["HQ_HOME"]) / f"{session}.jsonl"
+        rows = [{"type": "user", "message": {"role": "user", "content": "go"}}]
+        rows += [{"type": "assistant", "uuid": f"u{n}", "message": {"role": "assistant",
+                  "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": t}]}}
+                 for n, t in enumerate(texts)]
+        rows.append({"type": "assistant", "uuid": "tool", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}})
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.fake.transcripts[session] = path
+
+    def asks(self):
+        return self.as_json("asks")
+
+    def test_a_blocked_member_with_no_ask_gets_one_from_its_last_message(self):
+        self.said("cf-s", "Working on it.", "Should I deploy to prod or wait for review?")
+        self.fake.live["cf-s"] = "blocked"
+        [a] = self.asks()
+        self.assertEqual((a["from"], a["question"], a["blocking"], a["auto"], a["orch"]),
+                         (f"studio/{self.oid}", "Should I deploy to prod or wait for review?", True, True, self.oid))
+        self.assertIn("filed by hq from its last message", self.hq("asks"))
+        self.assertEqual(len(self.asks()), 1, "filed once")
+        self.assertEqual(self.fake.rung + self.fake.resumed, [], "nobody is rung by the sweep")
+        # The answer reaches the member and wakes it, like any answer.
+        self.fake.live["cf-s"] = "done"
+        self.assertIn(f"→ studio/{self.oid}", self.hq("answer", str(a["id"]), "wait for review"))
+        self.assertEqual([s for s, _ in self.fake.rung], ["cf-s"])
+        # Still blocked on the same message (say the ring did not start a turn): never filed again.
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual(self.asks(), [])
+        # Its next turn ends hanging on a new message: that one is filed.
+        self.said("cf-s", "Review is in. Merge now?")
+        self.assertEqual([a["question"] for a in self.asks()], ["Review is in. Merge now?"])
+
+    def test_members_that_asked_paused_stood_down_or_are_working_are_left_alone(self):
+        self.said("cf-s", "Which bucket?")
+        self.fake.live["cf-s"] = "busy"
+        self.assertEqual(self.asks(), [], "working")
+        self.fake.live["cf-s"] = "done"
+        self.assertEqual(self.asks(), [], "idle, not waiting on the person")
+        self.fake.live["cf-s"] = "blocked"
+        with self.agent("studio", "cf-s"):
+            self.hq("ask", "Which bucket, shared or new?")
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual([a["question"] for a in self.asks()], ["Which bucket, shared or new?"], "it asked itself")
+        self.hq("answer", str(self.asks()[0]["id"]), "shared")
+        with self.agent("studio", "cf-s"):
+            self.hq("pause", "waiting on the lead", "--on", f"hub/{self.oid}")
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual(self.asks(), [], "paused")
+        with self.agent("studio", "cf-s"):
+            self.hq("done", "shipped")
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual(self.asks(), [], "stood down")
+
+    def test_no_transcript_files_nothing(self):
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual(self.asks(), [])
+
+
 class Doorbell(HQTest):
     def setup_member(self):
         oid = self.start_orch()

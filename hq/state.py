@@ -116,7 +116,7 @@ def closed_sessions(events: list[dict]) -> dict[str, dict]:
 def ask_json(a: dict) -> dict:
     return {"id": a["seq"], "from": a["from"], "to": a.get("to", HUMAN), "orch": a.get("orch"),
             "question": a["question"], "choices": a.get("choices") or [],
-            "blocking": bool(a.get("blocking")), "ts": a["ts"]}
+            "blocking": bool(a.get("blocking")), "ts": a["ts"], "auto": bool(a.get("auto"))}
 
 
 def new_for_human(events: list[dict], since: int, blocking_only: bool = False) -> list[dict]:

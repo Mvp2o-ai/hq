@@ -55,6 +55,9 @@ reply to you is new work for that project.
 - Report: `status` (one line) and `progress` (0-100, note). Progress is your own part's,
   not the orchestration's: its gauge is the average of every member's (the lead's included).
 - Ask: `ask` (question, blocking, choice […]). It goes to the person unless you give to (an address).
+  If you end a turn with an open question for the person, file it with `ask` first (blocking when you
+  cannot go on); never just go quiet. A turn that ends waiting on the person with no ask gets one filed
+  from its last message.
 - Wait for mail with `hq wait` in the background. It exits 0 with the mail, or 2 at the orchestration's
   max wait, or at once if you were stood down. When your only wait is the person's answer, pause at once:
   `pause` (reason, on human), then end your turn; the answer wakes you. When another agent has not

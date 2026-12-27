@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from . import address as addr
-from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, seat, service, state, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, seat, service, state, sweep, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -427,7 +427,8 @@ def cmd_ask(args):
 
 def fmt_ask(a: dict) -> str:
     return (f"[{a['id']}] {a['from']} → {a['to']}{' BLOCKING' if a['blocking'] else ''}"
-            f"{' in ' + a['orch'] if a['orch'] else ''} ({a['ts']})\n    {a['question']}"
+            f"{' in ' + a['orch'] if a['orch'] else ''} ({a['ts']})"
+            + (" · filed by hq from its last message" if a.get("auto") else "") + f"\n    {a['question']}"
             + (f"\n    choices: {' / '.join(a['choices'])}" if a["choices"] else ""))
 
 
@@ -468,6 +469,7 @@ def cmd_asks(args):
         return
     if args.since is not None:
         raise HQError("--since goes with --wait.")
+    sweep.hanging()                       # a member left hanging with no ask gets one, so this list is accurate
     asks = [a for a in state.state()["asks"] if not args.blocking or a["blocking"]]
     if args.json:
         print(json.dumps(asks, indent=1, ensure_ascii=False))

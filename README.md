@@ -74,6 +74,11 @@ Each agent hq launches in a repo works in its own git worktree (`.claude/worktre
 its orchestration ends, hq removes it the next time it launches an agent, once no session runs there and
 everything in it is committed and on another branch; anything else stays for you or an agent to decide.
 
+An agent that ends its turn waiting on you should file the question with `ask`. When one doesn't (Claude
+Code marks its session blocked, and hq has no open ask from it), hq files the ask for it: its last message,
+marked as filed by hq. That way `hq asks` and the cockpit list everything waiting on you. Your answer
+reaches the agent and wakes it like any answer.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq

@@ -41,7 +41,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, state, terminal
+from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, state, sweep, terminal
 from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
@@ -49,6 +49,7 @@ from .terms import Terms
 STATIC = Path(__file__).parent / "static"
 COOKIE = "hq_desk"
 PUSH_EVERY = 2.0
+SWEEP_EVERY = 30.0          # how often members left hanging get their ask filed (hq/sweep.py)
 TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.remove",
                   "orch.end", "orch.go"}
 
@@ -499,8 +500,12 @@ async def push(desk: Desk) -> None:
 
 
 async def pusher(desk: Desk) -> None:
+    swept = 0.0
     while True:
         try:
+            if time.monotonic() - swept >= SWEEP_EVERY:
+                swept = time.monotonic()
+                await asyncio.to_thread(sweep.hanging)
             if desk.watchers or seat.pending():
                 if not desk.watchers:
                     await asyncio.to_thread(lambda: (desk.build_state(), desk.check_bringing()))

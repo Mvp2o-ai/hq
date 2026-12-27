@@ -427,6 +427,31 @@ def _prompt_text(line: str) -> str:
     return "" if text.startswith("<") else text
 
 
+def last_reply(path: Path, tail: int = 512 * 1024) -> tuple[str, str] | None:
+    """The session's last words to the person in a transcript (Claude Code's JSONL): the newest assistant line
+    with text, as (its uuid, the text). None when there is none in the file's tail."""
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, path.stat().st_size - tail))
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        content = (row.get("message") or {}).get("content") if row.get("type") == "assistant" else None
+        if not isinstance(content, list):
+            continue
+        text = "\n".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text").strip()
+        if text:
+            return str(row.get("uuid") or ""), text
+    return None
+
+
 _PROMPTS: dict[str, str] = {}
 
 

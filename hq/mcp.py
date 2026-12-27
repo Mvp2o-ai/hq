@@ -45,7 +45,8 @@ ATTACHMENT = re.compile(r"^hq://attachments/(\d+)/([^/]+)$")
 SERVER_INFO = {"name": "hq", "version": __version__}
 INSTRUCTIONS = ("hq: messages between agents, orchestrations, questions to the person, status and progress. "
                 "Same commands as the `hq` CLI; `hq wait` stays in the shell. To show the person something "
-                "(an HTML page, a diagram, a PDF, an image, a video), attach the file to msg_send.")
+                "(an HTML page, a diagram, a PDF, an image, a video), attach the file to msg_send. "
+                "If you end a turn with an open question for the person, file it with `ask` first; never just go quiet.")
 EXCLUDED = {
     "wait": "blocks for up to an hour; run it in the background from the shell",
     "desk": "starts the cockpit's server",
