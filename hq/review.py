@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 from . import address as addr
-from . import core
+from . import core, harness
 from . import orch as orch_mod
 from .core import HQError
 
@@ -86,7 +86,9 @@ def fire(oid: str, address: str) -> None:
 def _spawn(argv: list[str]) -> None:
     log = core.home() / "logs" / "review.log"
     log.parent.mkdir(parents=True, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("HQ_ADDRESS", "CLAUDE_CODE_SESSION_ID")}
+    # The reviewer is launched by hq, not as the author: drop the author's address and every harness's session id.
+    drop = {"HQ_ADDRESS", "HQ_SESSION_ID", *harness.session_envs().values()}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     with open(log, "a") as out:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
 
