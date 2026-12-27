@@ -1058,6 +1058,33 @@ class Housekeeping(HQTest):
         self.run_it()
         self.assertEqual(sorted(m["to"] for m in self.messages()), sorted([f"hub/{self.a}", f"web/{b}"]))
 
+    def test_a_concern_names_one_pair_and_a_pair_is_raised_once(self):
+        b = self.start_orch("web", "lead-w", "Redo the New button")
+        c = self.start_orch("ops", "lead-o", "Button analytics")
+        self.answer = (f'[{{"orchs": ["{self.a}", "{b}", "{c}"], "concern": "All three touch the button."}}, '
+                       f'{{"orchs": ["{self.a}", "{b}"], "concern": "Both change the New button."}}, '
+                       f'{{"orchs": ["{b}", "{self.a}"], "concern": "The same pair again."}}]')
+        self.run_it()
+        self.assertEqual(sorted(m["to"] for m in self.messages()), sorted([f"hub/{self.a}", f"web/{b}"]),
+                         "three at once and the repeated pair are dropped")
+        self.assertEqual({m["title"] for m in self.messages()}, {f"Possible overlap with {b}",
+                                                                 f"Possible overlap with {self.a}"})
+
+    def test_the_cockpit_runs_it_once_an_hour(self):
+        from hq import housekeep
+        housekeep._tried = 0.0
+        self.start_orch("web", "lead-w", "Redo the New button")
+        housekeep.tick()
+        self.assertEqual(len(self.turns), 1)
+        with self.agent("web", "lead-w"):
+            self.hq("status", "something changed")
+        housekeep.tick()
+        self.assertEqual(len(self.turns), 1, "within the hour")
+        os.environ["HQ_NOW"] = str(time.time() + 3700)
+        housekeep._tried = 0.0                  # a restarted cockpit: the hour is read from the log
+        housekeep.tick()
+        self.assertEqual(len(self.turns), 2)
+
     def test_a_dry_run_sends_and_records_nothing(self):
         b = self.start_orch("web", "lead-w", "Redo the New button")
         self.answer = f'[{{"orchs": ["{self.a}", "{b}"], "concern": "Both change the New button."}}]'

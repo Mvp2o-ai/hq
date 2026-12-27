@@ -7,10 +7,11 @@ leads of the orchestrations it names, from hq/housekeeping. It fixes nothing, de
 to a member.
 
 Cheap: no turn when fewer than two orchestrations are active, or when none of what it reads has changed since
-its last run. Never twice: a pair of orchestrations is flagged once (`housekeep` events in the log remember
-it), and the turn is told which pairs were flagged already.
+its last run. Never twice: each concern names one pair of orchestrations, a pair is flagged once
+(`housekeep` events in the log remember it), and the turn is told which pairs were flagged already.
 
-Run by the `housekeep` job (`hq service start housekeep`), every `housekeep.every`.
+The cockpit runs it every `housekeep.every` (1h), with the stall ping: starting the cockpit starts both.
+`hq housekeep` runs it once by hand; --dry-run prints what it would send.
 """
 from __future__ import annotations
 
@@ -20,14 +21,12 @@ import json
 import re
 
 from . import address as addr
-from . import config, core, doorbell, harness, service, state
+from . import config, core, doorbell, harness, state
 from .core import HQError
 
 SENDER = "hq/housekeeping"
 MAX_CONCERN = 600
-JOBS = [service.Job("housekeep", "housekeeping: `hq housekeep` every housekeep.every; flags overlap between "
-                    "orchestrations to their leads; on across logins until stopped",
-                    lambda options: ["housekeep"], every="housekeep.every", at_login=True)]
+_tried = 0.0                     # when this process last tried, so a skipped run waits its hour too
 
 PROMPT = """You look after a set of software-agent orchestrations running at the same time on one person's
 machine. Each one is a group of agents working on a goal in one or more repositories (projects). Below is
@@ -44,8 +43,9 @@ Already raised (never raise these pairs again):
 Orchestrations (JSON):
 {orchs}
 
-Answer with ONLY a JSON array, no prose. Each item: {{"orchs": ["<id>", "<id>"], "concern": "<one or two
-sentences to the leads: what overlaps and why it matters>"}}. An empty array [] when nothing conflicts."""
+Answer with ONLY a JSON array, no prose. Each item names exactly two orchestrations: {{"orchs": ["<id>",
+"<id>"], "concern": "<one or two sentences to the leads: what overlaps and why it matters>"}}. Each pair at
+most once. An empty array [] when nothing conflicts."""
 
 
 def summary(data: dict) -> list[dict]:
@@ -65,20 +65,21 @@ def _pairs(ids) -> set[tuple[str, str]]:
     return {tuple(sorted(p)) for p in itertools.combinations(sorted(set(ids)), 2)}
 
 
-def history(events: list[dict]) -> tuple[str | None, set[tuple[str, str]]]:
-    """The last run's digest and every pair of orchestrations flagged so far."""
+def history(events: list[dict]) -> tuple[dict | None, set[tuple[str, str]]]:
+    """The last run and every pair of orchestrations flagged so far (a flag of three, from v0.1.32, counts
+    as each of its pairs)."""
     last, flagged = None, set()
     for e in events:
         if e.get("kind") == "housekeep":
-            last = e.get("digest")
+            last = e
             for f in e.get("flags", []):
                 flagged |= _pairs(f["orchs"])
     return last, flagged
 
 
 def parse(text: str, known: set[str], flagged: set[tuple[str, str]]) -> list[dict]:
-    """The turn's JSON answer, kept to concerns that name two or more known orchestrations, at least one
-    pair of them not flagged before."""
+    """The turn's JSON answer, kept to concerns that name exactly two known orchestrations, a pair not flagged
+    before nor already in this answer."""
     match = re.search(r"\[.*\]", text, re.S)
     if not match:
         raise HQError(f"housekeeping's turn did not answer in JSON: {text.strip()[:300]}")
@@ -92,18 +93,18 @@ def parse(text: str, known: set[str], flagged: set[tuple[str, str]]) -> list[dic
             continue
         ids = sorted({str(i) for i in item.get("orchs") or [] if str(i) in known})
         concern = " ".join(str(item.get("concern") or "").split())[:MAX_CONCERN]
-        if len(ids) < 2 or not concern or not (_pairs(ids) - seen):
+        if len(ids) != 2 or not concern or tuple(ids) in seen:
             continue
-        seen |= _pairs(ids)
+        seen.add(tuple(ids))
         out.append({"orchs": ids, "concern": concern})
     return out
 
 
 def message(flag: dict, oid: str, orchs: dict[str, dict]) -> tuple[str, str]:
-    others = [orchs[i] for i in flag["orchs"] if i != oid]
-    names = ", ".join(f"{o['id']} ({o['title']}, lead {o['lead']})" for o in others)
-    return (f"Possible overlap with {', '.join(o['id'] for o in others)}",
-            f"{flag['concern']}\n\nThe other orchestration: {names}. hq's hourly housekeeping noticed this from "
+    other = orchs[next(i for i in flag["orchs"] if i != oid)]
+    return (f"Possible overlap with {other['id']}",
+            f"{flag['concern']}\n\nThe other orchestration: {other['id']} ({other['title']}, lead "
+            f"{other['lead']}). hq's hourly housekeeping noticed this from "
             "titles, descriptions and statuses only; it may be wrong. Check with that lead if it matters "
             f"(`msg_send`); nothing has been changed or decided, and {addr.NAME} decides anything that is "
             "theirs. No reply to hq is needed.")
@@ -117,7 +118,7 @@ def run(dry_run: bool = False, model: str | None = None) -> list[str]:
         return [f"skipped: {len(orchs)} active orchestration{'' if len(orchs) == 1 else 's'}"]
     last, flagged = history(events)
     now = digest(orchs)
-    if now == last:
+    if last is not None and now == last.get("digest"):
         return ["skipped: nothing changed since the last run"]
     prompt = PROMPT.format(flagged="\n".join(f"- {a} and {b}" for a, b in sorted(flagged)) or "(none)",
                            orchs=json.dumps(orchs, indent=1, ensure_ascii=False))
@@ -144,6 +145,19 @@ def run(dry_run: bool = False, model: str | None = None) -> list[str]:
     return notes or [f"nothing to flag across {len(orchs)} orchestrations"]
 
 
+def tick() -> list[str]:
+    """The cockpit, once a minute: a run once `housekeep.every` has passed since the last one (in the log, so a
+    restarted cockpit keeps the hour) and since this process last tried (a skipped run records nothing)."""
+    global _tried
+    every = core.parse_duration(str(config.get("housekeep.every")))
+    at = core.now()
+    last, _ = history(core.events())
+    if at - _tried < every or (last is not None and at - core.parse_iso(last["ts"]) < every):
+        return []
+    _tried = at
+    return run()
+
+
 def cmd_housekeep(args) -> None:
     for line in run(args.dry_run, args.model):
         print(f"[{core.iso(core.now())}] {line}", flush=True)
@@ -152,6 +166,6 @@ def cmd_housekeep(args) -> None:
 def commands(sub, cmd) -> None:
     sp = cmd(sub, "housekeep", cmd_housekeep, "look across active orchestrations for conflicts, overlap or "
              "duplicated work and tell the affected leads (one headless turn; skipped when fewer than two are "
-             "active or nothing changed). In the background, hourly: `hq service start housekeep`")
+             "active or nothing changed). The cockpit runs it every housekeep.every")
     sp.add_argument("--dry-run", action="store_true", help="print what it would send; send and record nothing")
     sp.add_argument("--model", help="default: housekeep.model in ~/.hq/config.toml, else the harness profile's")

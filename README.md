@@ -181,12 +181,12 @@ steps; `{{key}}` in it is filled from `[listeners.<name>]` in your config. Then:
   question, nobody paused on you). Its lead alone is woken with a fixed reminder: make sure every member
   ended its turn properly, with a current status and an `ask` if it needs you, and stand down the finished
   ones. Once per stall: nothing again until it moves and goes quiet again. The timeline shows each ping.
-- **Housekeeping** (optional, one model turn an hour). `hq service start housekeep` runs `hq housekeep`
-  every `housekeep.every` (1h): one headless turn of your default agent CLI, with no tools, reads every
-  active orchestration's title, description, members and statuses (never transcripts or code) and names
-  possible conflicts, overlap or duplicated work. hq tells the leads concerned, once per pair. It is skipped
-  when fewer than two orchestrations are active or nothing changed. `hq housekeep --dry-run` prints what it
-  would send. The model is `housekeep.model`, else your harness profile's `[headless] model`.
+- **Housekeeping** (on with the cockpit, at most one model turn an hour). Every `housekeep.every` (1h) one
+  headless turn of your default agent CLI, with no tools, reads every active orchestration's title,
+  description, members and statuses (never transcripts or code) and names possible conflicts, overlap or
+  duplicated work between two of them. hq tells both leads, once per pair. It is skipped, with no turn, when
+  fewer than two orchestrations are active or nothing changed. `hq housekeep --dry-run` prints what it would
+  send. The model is `housekeep.model`, else your harness profile's `[headless] model`.
 
 ## Background jobs
 
@@ -196,8 +196,6 @@ The cockpit and intake run as jobs the OS keeps, not inside a terminal (`hq serv
   login, and stays down after `hq service stop desk`.
 - `hq service start listen` turns intake on: `hq listen --once` every `intake.every` (15m), for the
   sources in `~/.hq/config.toml`, across logins until `hq service stop listen`.
-- `hq service start housekeep` turns housekeeping on: `hq housekeep` every `housekeep.every` (1h), across
-  logins until `hq service stop housekeep`.
 - `hq service start mcp` keeps `hq mcp --http` running, until `hq service stop mcp`; never at login.
 - Logs: `~/.hq/logs/<job>.log`.
 

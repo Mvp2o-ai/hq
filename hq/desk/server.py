@@ -41,7 +41,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, stall, state, sweep, terminal
+from .. import actions, bus, core, doorbell, harness, housekeep, mcp, projects, seat, stall, state, sweep, terminal
 from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
@@ -523,6 +523,18 @@ async def pusher(desk: Desk) -> None:
         await asyncio.sleep(PUSH_EVERY)
 
 
+async def housekeeper(desk: Desk) -> None:
+    """Housekeeping (hq/housekeep.py) every housekeep.every, beside the refresh: its model turn takes seconds
+    and must not hold up the page."""
+    while True:
+        try:
+            for text in await asyncio.to_thread(housekeep.tick):
+                desk.notes.append({"ts": core.iso(core.now()), "text": f"housekeeping: {text}"})
+        except Exception as exc:
+            print(f"[desk] housekeeping failed: {exc!r}", flush=True)
+        await asyncio.sleep(STALL_EVERY)
+
+
 def open_in_browser(url: str) -> None:
     """A Chrome app window (no tab bar, Cmd shortcuts reach the page), else the default browser."""
     if Path("/Applications/Google Chrome.app").exists():
@@ -548,12 +560,14 @@ def serve(port: int) -> None:
         desk_file().chmod(0o600)
         print(f"[{core.iso(core.now())}] CLI Cockpit: {desk.url} (pid {os.getpid()})", flush=True)
         task = asyncio.create_task(pusher(desk))
+        keeper = asyncio.create_task(housekeeper(desk))
         stopped = asyncio.Event()                  # `hq service stop|restart desk` sends SIGTERM
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stopped.set)
         try:
             await stopped.wait()
         finally:
             task.cancel()
+            keeper.cancel()
             desk.terms.close_all()
             await runner.cleanup()
             await sandbox.cleanup()

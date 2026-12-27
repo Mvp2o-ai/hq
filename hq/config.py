@@ -33,7 +33,7 @@
                                  # its lead is reminded once to have its members end properly (hq/stall.py)
 
     [housekeep]                  # a look across orchestrations for overlap (hq/housekeep.py)
-    every = "1h"                 # how often the housekeep job runs
+    every = "1h"                 # how often the cockpit runs it
     model = "haiku"              # unset: the harness profile's [headless] model
     harness = "claude"           # which agent CLI runs it; unset: harnesses.default
 
