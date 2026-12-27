@@ -306,7 +306,8 @@ def fmt_line(e: dict, mark: str = " ") -> str:
               "orch.start": lambda: e["title"], "orch.member": lambda: f"{e['address']} ({e['role']})",
               "orch.remove": lambda: f"{e['address']}: {e.get('summary', '')}",
               "orch.end": lambda: e.get("summary", ""), "bind": lambda: "bound",
-              "ask.closed": lambda: f"closed ask {e['ref']}",
+              "ask.closed": lambda: f"closed ask {e['ref']}"
+                                    + (f", superseded by {e['superseded_by']}" if e.get("superseded_by") else ""),
               "awake": lambda: f"{e.get('minutes')}m: {e.get('reason')}",
               "awake.released": lambda: e.get("why", "")}.get(kind, lambda: "")()
     return f"{head}  {kind}: {detail}"

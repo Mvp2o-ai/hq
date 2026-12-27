@@ -420,9 +420,26 @@ def cmd_status(args):
 
 
 def cmd_ask(args):
-    rec, notes = verbs.ask(args.question, args.blocking, args.choice or [], args.to)
-    print(f"asked {rec['seq']} → {rec['to']}{' (blocking)' if args.blocking else ''}. "
+    rec, notes, others = verbs.ask(args.question, args.blocking, args.choice or [], args.to, args.supersedes or [])
+    seq = rec["seq"]
+    print(f"asked {seq} → {rec['to']}{' (blocking)' if args.blocking else ''}. "
           f"The answer arrives as a message: wait with `hq wait`.{notes_text(notes)}")
+    if args.supersedes:
+        print(f"withdrew {', '.join(map(str, args.supersedes))}: superseded by {seq}.")
+    print(f"\nCheck that ask {seq} does not collide with an ask already open. If it supersedes a previous ask "
+          f"(a follow-up, a rewording, the same question again, or the one hq filed from your last message), "
+          f"close and delete that one now: `hq withdraw <id> --by {seq}` (the `withdraw` tool). An answer reaches "
+          f"only the ask it answers, so a superseded ask left open stays on the list forever.")
+    print("Your other open asks:" if others else "Your other open asks: none.")
+    for a in others:
+        print(f"  [{a['seq']}] → {a.get('to', addr.HUMAN)}"
+              + (" · filed by hq from your last message" if a.get("auto") else "") + f": {a['question'][:140]}")
+
+
+def cmd_withdraw(args):
+    closed = verbs.withdraw(args.ask, args.by)
+    print(f"withdrew {', '.join(map(str, closed))}" + (f": superseded by {args.by}" if args.by else "")
+          + ". Closed and off every open list; nobody was messaged or woken.")
 
 
 def fmt_ask(a: dict) -> str:
@@ -821,11 +838,22 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("note")
     sp = cmd(sub, "status", cmd_status, "the one line on your card")
     sp.add_argument("note")
-    sp = cmd(sub, "ask", cmd_ask, f"ask a question (of {addr.HUMAN} unless --to); --blocking when you cannot go on")
+    sp = cmd(sub, "ask", cmd_ask, f"ask a question (of {addr.HUMAN} unless --to); --blocking when you cannot go on. "
+             "If you end your turn with an open question for the person, file it with ask first (blocking if you "
+             "cannot go on); never just go quiet. Before asking, check your own open asks (`hq asks`): if this one "
+             "supersedes a previous one (a follow-up, a rewording, the same question again, or the one hq filed "
+             "from your last message), pass --supersedes <its id> so the old ask is closed and deleted; never "
+             "leave a superseded ask open")
     sp.add_argument("question")
     sp.add_argument("--blocking", action="store_true")
     sp.add_argument("--choice", action="append", help="a suggested answer; repeat for more")
     sp.add_argument("--to")
+    sp.add_argument("--supersedes", type=int, action="append", help="a previous ask of yours this one replaces: "
+                    "it is closed and deleted once this one is filed; repeat for more")
+    sp = cmd(sub, "withdraw", cmd_withdraw, "close and delete your own open asks, as when a newer ask supersedes "
+             "them (--by <its id>); nobody is messaged or woken")
+    sp.add_argument("ask", type=int, nargs="+")
+    sp.add_argument("--by", type=int, help="the newer ask that supersedes them")
     sp = cmd(sub, "asks", cmd_asks, "open questions; --blocking for what is waiting on you. --wait blocks until "
              "something new waits on you (exit 0) or max wait passes (exit 2); run it in the background", True)
     sp.add_argument("--blocking", action="store_true")

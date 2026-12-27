@@ -79,6 +79,10 @@ Code marks its session blocked, and hq has no open ask from it), hq files the as
 marked as filed by hq. That way `hq asks` and the cockpit list everything waiting on you. Your answer
 reaches the agent and wakes it like any answer.
 
+An ask that replaces an earlier one (a follow-up, a rewording, the one hq filed) closes the earlier one:
+`hq ask "<question>" --supersedes <id>`, or `hq withdraw <id> --by <new id>` afterwards. Every filed ask's
+reply lists the agent's other open asks and tells it to do this, so your list holds only live questions.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq

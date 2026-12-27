@@ -22,16 +22,57 @@ def status(note: str) -> None:
     core.append({"kind": "status", "orch": o.id, "from": me.address, "note": note})
 
 
-def ask(question: str, blocking: bool, choices: list[str], to: str | None) -> tuple[dict, list[str]]:
+def ask(question: str, blocking: bool, choices: list[str], to: str | None,
+        supersedes: list[int] = ()) -> tuple[dict, list[str], list[dict]]:
+    """File a question; the asks it supersedes are withdrawn once it is filed. Returns it, the doorbell's
+    notes, and the asker's other questions still open, to check that none of them is this one again."""
     if not question.strip():
         raise HQError("ask what? hq ask \"<question>\"")
     me = addr.whoami()
     to = addr.validate(to or addr.HUMAN)
     o = orch_mod.of(me)
+    old = [_own_question(i, me.address) for i in supersedes]
     written = core.append({"kind": "ask", "from": me.address, "to": to, "orch": o.id if o else None,
                            "question": question.strip(), "choices": choices, "blocking": blocking})
+    for q in old:
+        _withdraw(q, me.address, written["seq"])
     notes = [] if to == addr.HUMAN else doorbell.ring(to, me.address, written["seq"])
-    return written, notes
+    others = [a for a in state.open_asks(core.events()) if a["from"] == me.address and a["seq"] != written["seq"]]
+    return written, notes, others
+
+
+def _own_question(ask_id: int, me: str) -> dict:
+    """One of your own open questions (one hq filed for you from your last message counts)."""
+    events = core.events()
+    question = bus.find(ask_id, events)
+    if question.get("kind") != "ask":
+        raise HQError(f"{ask_id} is not a question. `hq asks` lists the open ones.")
+    if question["from"] != me:
+        raise HQError(f"question {ask_id} is {question['from']}'s, and you are {me}: you withdraw only your own.")
+    if ask_id not in {a["seq"] for a in state.open_asks(events)}:
+        raise HQError(f"question {ask_id} is already closed.")
+    return question
+
+
+def _withdraw(question: dict, me: str, by: int | None) -> None:
+    """Closed with no message and no doorbell: the asker closes it, and nobody else is waiting on the answer."""
+    core.append({"kind": "ask.closed", "from": me, "ref": question["seq"], "withdraws": question["seq"],
+                 **({"superseded_by": by} if by else {})})
+
+
+def withdraw(ask_ids: list[int], by: int | None = None) -> list[int]:
+    """Withdraw your own open questions, as when a newer ask supersedes them: they leave every open list."""
+    me = addr.whoami().address
+    questions = [_own_question(i, me) for i in ask_ids]
+    if by is not None:
+        newer = bus.find(by, core.events())
+        if newer.get("kind") != "ask" or newer["from"] != me:
+            raise HQError(f"--by {by} is not a question of yours.")
+        if by in ask_ids:
+            raise HQError(f"question {by} cannot supersede itself.")
+    for q in questions:
+        _withdraw(q, me, by)
+    return [q["seq"] for q in questions]
 
 
 def _open_question(ask_id: int) -> tuple[dict, str]:

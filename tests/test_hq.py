@@ -718,6 +718,33 @@ class StateAndQuestions(HQTest):
         self.assertIn("I'll free space myself", mail)
         self.assertIn("already answered", self.hq("dismiss", ask, code=1))
 
+    def test_a_superseded_ask_is_withdrawn_without_waking_anyone(self):
+        self.start_orch()
+        with self.agent("hub", "lead-s"):
+            first = self.hq("ask", "Prune Docker?", "--blocking")
+            self.assertIn("Check that ask", first, "every filed ask carries the check")
+            self.assertIn("Your other open asks: none.", first)
+            old = first.split()[1]
+            second = self.hq("ask", "Prune Docker images only?", "--blocking")
+            new = second.split()[1]
+            self.assertIn(f"[{old}] → sam: Prune Docker?", second, "the confirmation lists the open ask to check")
+            self.assertIn(f"withdraw <id> --by {new}", second)
+            rung = len(self.fake.rung)
+            self.assertIn(f"withdrew {old}: superseded by {new}", self.hq("withdraw", old, "--by", new))
+            self.assertEqual(len(self.fake.rung), rung, "nobody is rung")
+            self.assertEqual([a["id"] for a in self.as_json("asks")], [int(new)])
+            self.assertIn("already closed", self.hq("withdraw", old, code=1))
+            third = self.hq("ask", "Prune all Docker images?", "--supersedes", new)
+            self.assertIn(f"withdrew {new}: superseded by", third)
+            self.assertIn("Your other open asks: none.", third)
+            self.assertEqual(self.hq("msg", "read").count("Prune"), 0, "the asker gets no message")
+        self.assertEqual([a["question"] for a in self.as_json("asks")], ["Prune all Docker images?"])
+        with self.agent("mobile", "other-s"):
+            mine = str(self.as_json("asks")[0]["id"])
+            self.assertIn("you withdraw only your own", self.hq("withdraw", mine, code=1))
+            self.assertIn("you withdraw only your own", self.hq("ask", "Mine?", "--supersedes", mine, code=1))
+        self.assertEqual(len(self.as_json("asks")), 1, "a refused supersede files nothing")
+
     def test_question_to_an_agent_is_answered_by_that_agent_only(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):
