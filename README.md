@@ -87,6 +87,10 @@ Resume works on a session that ran in a Terminal tab you closed: Claude brings i
 session with the whole conversation, and that session keeps the old one's address and seat. Resume refuses
 only when something is still running the old session.
 
+An ended orchestration's worktrees are removed only when nothing would be lost, and that counts git-ignored
+files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,
+`.venv` and the like) and files the same as the main checkout's (copied env files) don't count.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq

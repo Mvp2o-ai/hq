@@ -405,12 +405,20 @@ class Orchestrations(HQTest):
         git = lambda *a, cwd=repo: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
         repo.mkdir()
         git("init", "-q", "-b", "main")
-        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+        (repo / ".gitignore").write_text("plans/\nnode_modules/\n.env.local\n.claude/\n")
+        (repo / ".env.local").write_text("KEY=1")
+        git("add", ".gitignore")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base")
         trees = {}
-        for name in ("clean", "dirty", "unmerged", "busy"):
+        for name in ("clean", "dirty", "unmerged", "busy", "notes"):
             trees[name] = repo / ".claude/worktrees" / f"hq-{name}"
             git("worktree", "add", "-q", "-b", f"worktree-hq-{name}", str(trees[name]))
         (trees["dirty"] / "notes.txt").write_text("unsaved")
+        (trees["clean"] / "node_modules/pkg").mkdir(parents=True)          # rebuilt by an install
+        (trees["clean"] / "node_modules/pkg/index.js").write_text("x")
+        (trees["clean"] / ".env.local").write_text("KEY=1")                  # the same as the main checkout's
+        (trees["notes"] / "plans").mkdir()                                    # ignored, but someone's work
+        (trees["notes"] / "plans/ledger.md").write_text("what we made")
         git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "work", cwd=trees["unmerged"])
         oid = self.start_orch()
         for name, tree in trees.items():
@@ -424,7 +432,8 @@ class Orchestrations(HQTest):
                 self.hq("orch", "end", "shipped")
             self.assertEqual(launch.sweep_worktrees(), [str(trees["clean"])])
         self.assertFalse(trees["clean"].exists())
-        self.assertTrue(all(trees[n].exists() for n in ("dirty", "unmerged", "busy")), "kept: work or a session in it")
+        self.assertTrue(all(trees[n].exists() for n in ("dirty", "unmerged", "busy", "notes")),
+                        "kept: work (ignored notes too) or a session in it")
         with mock.patch.object(harness, "all_sessions", return_value=([], {"claude": "no answer"})):
             self.assertEqual(launch.sweep_worktrees(), [], "a harness that can't answer may have one running")
 

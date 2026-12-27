@@ -1,6 +1,7 @@
 """Launching an orchestration's agents, shared by the CLI and the cockpit."""
 from __future__ import annotations
 
+import filecmp
 import os
 import subprocess
 import time
@@ -131,14 +132,40 @@ def sweep_worktrees(events: list[dict] | None = None) -> list[str]:
     return removed
 
 
+# Ignored folders an install or a build makes again: removing a worktree loses nothing in them.
+REBUILT = {"node_modules", "dist", "build", "out-tsc", ".venv", "venv", "__pycache__", ".pytest_cache", ".next",
+           ".turbo", ".cache", ".parcel-cache", "coverage", "target", ".gradle", "Pods", "DerivedData"}
+
+
 def _saved(tree: str) -> bool:
-    """Every change in the worktree is committed, and its commit is on a branch besides its own."""
-    if _git(tree, "status", "--porcelain") != "":
+    """Every change in the worktree is committed, and its commit is on a branch besides its own. Ignored files
+    count too (git status leaves them out): notes in a git-ignored plans/ folder are someone's work, so any
+    ignored file is kept unless it is rebuilt (REBUILT) or the same as the main checkout's copy (an env file)."""
+    if _git(tree, "status", "--porcelain") != "" or _ignored_work(tree):
         return False
     own = _git(tree, "symbolic-ref", "--quiet", "HEAD") or ""
     refs = (_git(tree, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes")
             or "").split()
     return any(r != own and not r.endswith("/HEAD") for r in refs)
+
+
+def _ignored_work(tree: str) -> list[str]:
+    """The ignored paths in a worktree that removing it would lose."""
+    out = _git(tree, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
+    if out is None:
+        return ["(git could not list ignored files)"]
+    main = tree.split("/.claude/worktrees/")[0]
+    kept = []
+    for path in filter(None, out.splitlines()):
+        parts = path.rstrip("/").split("/")
+        if any(p in REBUILT for p in parts) or path.endswith(".tsbuildinfo") or path.rstrip("/").endswith(".egg-info") \
+                or path.startswith(".claude/"):
+            continue
+        mine, theirs = os.path.join(tree, path), os.path.join(main, path)
+        if not path.endswith("/") and os.path.isfile(theirs) and filecmp.cmp(mine, theirs, shallow=False):
+            continue
+        kept.append(path)
+    return kept
 
 
 def _git(cwd: str, *args: str) -> str | None:
