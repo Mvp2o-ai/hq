@@ -41,7 +41,7 @@ import pyte
 from aiohttp import WSMsgType, web
 
 from .. import address as addr
-from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, state, sweep, terminal
+from .. import actions, bus, core, doorbell, harness, mcp, projects, seat, stall, state, sweep, terminal
 from ..core import HQError
 from . import commands as commands_mod
 from .terms import Terms
@@ -50,8 +50,9 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "hq_desk"
 PUSH_EVERY = 2.0
 SWEEP_EVERY = 30.0          # how often members left hanging get their ask filed (hq/sweep.py)
+STALL_EVERY = 60.0          # how often stalled orchestrations' leads may be reminded (hq/stall.py)
 TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.remove",
-                  "orch.end", "orch.go"}
+                  "orch.end", "orch.go", "stall"}
 
 
 def desk_file() -> Path:
@@ -500,12 +501,16 @@ async def push(desk: Desk) -> None:
 
 
 async def pusher(desk: Desk) -> None:
-    swept = 0.0
+    swept = pinged = 0.0
     while True:
         try:
             if time.monotonic() - swept >= SWEEP_EVERY:
                 swept = time.monotonic()
                 await asyncio.to_thread(sweep.hanging)
+            if time.monotonic() - pinged >= STALL_EVERY:
+                pinged = time.monotonic()
+                for text in await asyncio.to_thread(stall.ping):
+                    desk.notes.append({"ts": core.iso(core.now()), "text": text})
             if desk.watchers or seat.pending():
                 if not desk.watchers:
                     await asyncio.to_thread(lambda: (desk.build_state(), desk.check_bringing()))

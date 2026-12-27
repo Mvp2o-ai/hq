@@ -11,6 +11,7 @@ in ~/.hq/installed.json) or lasts until it is stopped or the person logs out (it
 
   desk     the CLI Cockpit's server (hq/desk). Keep alive; started by `hq desk`, never at login.
   listen   intake (hq/intake.py): `hq listen --once` every `intake.every`; on across logins until stopped.
+  housekeep  hq/housekeep.py: `hq housekeep` every `housekeep.every`; on across logins until stopped.
 
 Logs: ~/.hq/logs/<job>.log. The backend is launchd on a Mac (hq/launchd.py).
 """

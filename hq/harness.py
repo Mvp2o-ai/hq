@@ -75,7 +75,7 @@ class Adapter(Protocol):
     def restarts(self, session: Session) -> bool: ...
     def restart(self, session: Session, prompt: str) -> None: ...
     def transcript(self, session: str) -> Path | None: ...
-    def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str: ...
+    def run_turn(self, prompt: str, cwd: str, model: str | None, tools: list[str], env: dict[str, str]) -> str: ...
     def command(self, verb: str, **values) -> list[str]: ...
 
 
@@ -339,9 +339,19 @@ class Managed:
         if out is not None:
             raise HQError(f"{self.name} did not take the message into {session.session[:8]}: {out[-300:]}")
 
-    def run_turn(self, prompt: str, cwd: str, model: str, tools: list[str], env: dict[str, str]) -> str:
-        """One headless turn (a listener): only the named tools, nothing saved as a session to resume."""
-        return self._run("headless", cwd=cwd, timeout=600, env=env, prompt=prompt, model=model, tools=tools)
+    def run_turn(self, prompt: str, cwd: str, model: str | None, tools: list[str], env: dict[str, str]) -> str:
+        """One headless turn, nothing saved as a session to resume: only the named tools (a listener), or none
+        at all (housekeeping reads its prompt and answers). With no tools named the profile must say how to
+        turn them off (`options.no_tools`): a CLI's default set is never handed over. model None: the
+        profile's [headless] model."""
+        option = self.p.get("options", {}).get("tools" if tools else "no_tools")
+        if option is None and not tools:
+            raise HQError(f"{self.name} cannot run a turn without tools: its profile has no options.no_tools.")
+        model = model or self.p.get("headless", {}).get("model")
+        if not model:
+            raise HQError(f"no model for {self.name}'s headless turn: set [headless] model in its profile.")
+        return self._run("headless", cwd=cwd, timeout=600, env=env, prompt=prompt, model=model, tools=tools,
+                         options=fill(option or [], {"tools": tools}))
 
     def connectors(self) -> set[str]:
         """The connected MCP servers its turns can use, as tool-prefix names (`server_name`)."""

@@ -52,6 +52,7 @@ EXCLUDED = {
     "desk": "starts the cockpit's server",
     "service": "installs and starts background jobs",
     "listen": "runs the listeners (spends model turns)",
+    "housekeep": "its job runs it hourly (spends a model turn)",
     "setup": "places files and registers hq in agent CLIs",
     "learn": "voice's training loop (a run spends a platform run)",
     "voice": "downloads the voice model and takes a key",

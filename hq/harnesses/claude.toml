@@ -20,7 +20,7 @@ stop     = ["stop", "{handle}"]
 remove   = ["rm", "{handle}"]          # and its worktree when that is safe (Claude Code decides)
 attach   = ["attach", "{handle}"]      # what a cockpit window runs
 logs     = ["logs", "{handle}"]        # a background session's screen, for the cockpit's cards
-headless = ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "{tools...}", "--no-session-persistence"]
+headless = ["-p", "{prompt}", "--model", "{model}", "{options...}", "--no-session-persistence"]
 connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`hq doctor` checks listeners')
 mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]   # takes back a registration an older hq setup made
 mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when connected (`hq doctor` says whether hq's is)
@@ -29,6 +29,11 @@ plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves th
 [options]
 worktree        = ["-w", "{worktree}"]
 permission_mode = ["--permission-mode", "{permission_mode}"]
+tools           = ["--allowedTools", "{tools...}"]          # a headless turn with these tools (a listener)
+no_tools        = ["--tools", "", "--strict-mcp-config"]   # one with none, no MCP servers either (housekeeping)
+
+[headless]
+model = "haiku"                        # a headless turn's model when hq names none (housekeeping)
 
 [launch]
 handle_regex = "backgrounded · ([0-9a-f]{6,})"   # the new session's handle in launch's output

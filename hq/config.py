@@ -28,8 +28,17 @@
     quiet = "5m"                 # how long a session must be quiet (transcript unchanged, nobody typing in
                                  # its cockpit window) before mail may restart it, for a harness that rings so
 
+    [stall]
+    quiet = "15m"                # an orchestration this quiet, nothing in it working or waiting on the person:
+                                 # its lead is reminded once to have its members end properly (hq/stall.py)
+
+    [housekeep]                  # a look across orchestrations for overlap (hq/housekeep.py)
+    every = "1h"                 # how often the housekeep job runs
+    model = "haiku"              # unset: the harness profile's [headless] model
+    harness = "claude"           # which agent CLI runs it; unset: harnesses.default
+
     [intake]
-    sources = ["linear"]         # which listeners `hq listen` runs; unset runs every listener
+    sources = ["linear"]        # which listeners `hq listen` runs; unset runs every listener
     every = "15m"                # how often the listen job runs
     receiver = "api"             # the repo whose agent sets up each new item
     harness = "claude"           # which agent CLI runs the listeners
@@ -58,6 +67,10 @@ DEFAULTS = {
     "wake.quiet": "5m",        # quiet this long before mail may restart a session (doorbell.py)
     "projects.root": None,     # folders that hold repos (one or a list); repos are also found where agents worked
     "projects.colors": {},
+    "stall.quiet": "15m",      # quiet this long before a stalled orchestration's lead is reminded (stall.py)
+    "housekeep.every": "1h",
+    "housekeep.model": None,   # else the harness profile's [headless] model
+    "housekeep.harness": None, # else harnesses.default
     "intake.sources": None,
     "intake.every": "15m",
     "intake.receiver": None,   # the repo whose agent sets up each new item; required for intake

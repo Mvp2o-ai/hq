@@ -14,7 +14,7 @@ from __future__ import annotations
 import importlib
 from types import ModuleType
 
-PARTS = ("hq.intake", "hq.desk.part", "hq.voice.part", "hq.remote")
+PARTS = ("hq.intake", "hq.housekeep","hq.desk.part", "hq.voice.part", "hq.remote")
 
 
 def modules() -> list[ModuleType]:

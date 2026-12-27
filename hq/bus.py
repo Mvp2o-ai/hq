@@ -310,6 +310,8 @@ def fmt_line(e: dict, mark: str = " ") -> str:
                                     + (f", superseded by {e['superseded_by']}" if e.get("superseded_by") else ""),
               "awake": lambda: f"{e.get('minutes')}m: {e.get('reason')}",
               "awake.released": lambda: e.get("why", ""),
+              "stall": lambda: f"{e['to']}: {e.get('note', '')}",
+              "housekeep": lambda: e.get("note", ""),
               "review": lambda: f"{e.get('verdict')} for {e.get('member')} at {str(e.get('head', ''))[:8]}"
                                 + (f": {e['note']}" if e.get("note") else "")
                                 + (f" ({e['fix']})" if e.get("fix") else f" ({e['review']})" if e.get("review") else "")

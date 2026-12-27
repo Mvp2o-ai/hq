@@ -63,7 +63,7 @@ class Shape(unittest.TestCase):
 
 class Registry(unittest.TestCase):
     def test_parts_bring_their_commands_and_jobs(self):
-        self.assertEqual(set(service.jobs()), {"desk", "listen", "mcp"})
+        self.assertEqual(set(service.jobs()), {"desk", "listen", "housekeep", "mcp"})
         commands = build_parser()._subparsers._group_actions[0].choices
         self.assertIn("desk", commands)
         self.assertIn("learn", commands)

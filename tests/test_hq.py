@@ -879,6 +879,212 @@ class LeftHanging(HQTest):
         self.assertEqual(self.asks(), [])
 
 
+class Stalled(HQTest):
+    """An orchestration gone quiet with nothing working or waiting on the person: its lead alone is reminded,
+    once per stall."""
+
+    def setUp(self):
+        super().setUp()
+        self.t0 = time.time()
+        self.oid = self.start_orch()
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        self.fake.live.update({"lead-s": "idle", "cf-s": "idle"})
+
+    def later(self, minutes: float) -> None:
+        os.environ["HQ_NOW"] = str(self.t0 + minutes * 60)
+
+    def ping(self, minutes: float) -> list[str]:
+        from hq import stall
+        self.later(minutes)
+        return stall.ping()
+
+    def pings(self) -> list[dict]:
+        return [e for e in core.events() if e.get("kind") == "stall"]
+
+    def test_the_lead_alone_is_reminded_once_per_stall(self):
+        self.assertEqual(self.ping(10), [], "not quiet for 15 minutes yet")
+        notes = self.ping(16)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertEqual([s for s, _ in self.fake.rung], ["lead-s"], "the lead only, never a member")
+        self.assertIn(f"hub/{self.oid}", self.fake.rung[0][1])
+        self.assertIn("ended its turn properly", self.fake.rung[0][1])
+        [p] = self.pings()
+        self.assertEqual((p["orch"], p["to"]), (self.oid, f"hub/{self.oid}"))
+        self.fake.live["lead-s"] = "idle"            # its turn ended without a word
+        self.assertEqual(self.ping(40), [], "once per stall")
+        self.assertEqual(self.ping(120), [], "still the same stall")
+        # New activity, then quiet again: a new stall.
+        with self.agent("studio", "cf-s"):
+            self.hq("status", "waiting for review")
+        self.fake.live["cf-s"] = "idle"
+        self.assertEqual(self.ping(125), [], "active again")
+        self.assertEqual(len(self.ping(140)), 1)
+        self.assertEqual(len(self.pings()), 2)
+        self.assertIn(f"hq/stall  stall: hub/{self.oid}: quiet", self.hq("orch", "show", self.oid))
+
+    def test_the_once_per_stall_rule_is_in_the_log(self):
+        """A restarted cockpit reads the same log: the ping it already sent stays sent."""
+        self.ping(16)
+        self.fake.live["lead-s"] = "idle"
+        from importlib import reload
+        from hq import stall
+        reload(stall)
+        self.later(60)
+        self.assertEqual(stall.ping(), [])
+
+    def test_nothing_is_pinged_while_something_works_or_waits_on_the_person(self):
+        self.fake.live["cf-s"] = "busy"
+        self.assertEqual(self.ping(16), [], "a member at work")
+        self.fake.live["cf-s"] = "blocked"
+        self.assertEqual(self.ping(16), [], "a member's turn ended needing the person")
+        self.fake.live["cf-s"] = "idle"
+        self.fake.live["lead-s"] = "busy"
+        self.assertEqual(self.ping(16), [], "the lead at work")
+        self.fake.live["lead-s"] = "idle"
+        with self.agent("studio", "cf-s"):
+            self.hq("ask", "Ship to prod?")
+        self.fake.live["cf-s"] = "idle"
+        self.assertEqual(self.ping(40), [], "an open question to the person")
+        self.hq("answer", str(self.as_json("asks")[0]["id"]), "yes")
+        with self.agent("studio", "cf-s"):
+            self.hq("pause", "waiting for Sam's sign-off", "--on", "sam")
+        self.fake.live.update({"lead-s": "idle", "cf-s": "idle"})
+        self.assertEqual(self.ping(80), [], "a member paused on the person")
+        self.assertEqual(self.pings(), [])
+
+    def test_a_harness_that_cannot_be_listed_counts_as_working(self):
+        def broken():
+            raise core.HQError("claude not found")
+        self.fake.sessions = broken
+        self.assertEqual(self.ping(16), [])
+        self.assertEqual(self.pings(), [])
+
+    def test_ended_queued_and_leads_that_stood_down_are_never_pinged(self):
+        # A lead's done ends the orchestration; a done record alone (an older log) is skipped too.
+        core.append({"kind": "done", "orch": self.oid, "from": f"hub/{self.oid}", "summary": "shipped"})
+        self.assertEqual(self.ping(16), [], "the lead stood down")
+        core.append({"kind": "orch.start", "orch": "queued-1", "title": "From Linear", "description": "",
+                     "accent": "#5cc8ff", "lead": "api/queued-1", "received": True})
+        core.append({"kind": "orch.member", "orch": "queued-1", "address": "api/queued-1", "role": "lead",
+                     "harness": "claude", "session": "api-s"})
+        self.fake.live["api-s"] = "idle"
+        self.assertEqual(self.ping(40), [], "waiting for the person's Start")
+        self.hq("orch", "end", "--orch", self.oid, "done")
+        self.assertEqual(self.ping(80), [])
+        self.assertEqual(self.pings(), [])
+
+    def test_a_harness_with_its_own_words_is_read_through_hq_state_only(self):
+        """Not Claude: a profile whose list says running / waiting / idle (and words hq does not know)."""
+        fake = self.fake
+
+        class Other(FakeHarness):
+            name = "codex"
+
+            def sessions(self):
+                return [Session("codex", s, s[:8], "/tmp", s, "background", st, process=proc)
+                        for s, (st, proc) in self.rows.items()]
+
+            def ring(self, session, prompt):
+                if session.state != "idle":
+                    return None
+                self.rung.append((session.session, prompt))
+                return "rang"
+
+        other = Other()
+        harness.ADAPTERS["codex"] = other
+        core.append({"kind": "orch.member", "orch": self.oid, "from": f"hub/{self.oid}",
+                     "address": f"engine/{self.oid}", "role": "engine", "harness": "codex", "session": "cx-s"})
+        with mock.patch.object(harness, "enabled", return_value=["claude", "codex"]):
+            for words, expect in (((("running", "running")), 0), (("waiting", "idle"), 0),
+                                  (("thinking", None), 0), (("idle", "running"), 0), (("idle", None), 1)):
+                other.rows = {"cx-s": words}
+                fake.live.update({"lead-s": "idle", "cf-s": "idle"})
+                self.assertEqual(len(self.ping(16)), expect, words)
+        self.assertEqual([s for s, _ in fake.rung], ["lead-s"], "the lead, through its own adapter")
+        self.assertEqual(other.rung, [], "a member on the other harness is never pinged")
+
+
+class Housekeeping(HQTest):
+    """Hourly: one tool-less headless turn reads every active orchestration and its concerns reach the leads."""
+
+    def setUp(self):
+        super().setUp()
+        self.turns: list[dict] = []
+        self.answer = "[]"
+
+        def run_turn(prompt, cwd, model, tools, env):
+            self.turns.append({"prompt": prompt, "model": model, "tools": tools})
+            return self.answer
+        self.fake.run_turn = run_turn
+        self.a = self.start_orch("hub", "lead-s", "Add New button")
+
+    def run_it(self, *flags: str) -> str:
+        return self.hq("housekeep", *flags)
+
+    def messages(self):
+        return [e for e in core.events() if e.get("kind") == "message" and e["from"] == "hq/housekeeping"]
+
+    def test_fewer_than_two_orchestrations_spend_nothing(self):
+        self.assertIn("skipped: 1 active orchestration", self.run_it())
+        self.assertEqual(self.turns, [])
+
+    def test_a_concern_reaches_both_leads_once(self):
+        b = self.start_orch("web", "lead-w", "Redo the New button")
+        self.answer = f'Here: [{{"orchs": ["{self.a}", "{b}"], "concern": "Both change the New button."}}]'
+        out = self.run_it()
+        [turn] = self.turns
+        self.assertEqual((turn["tools"], turn["model"]), ([], None), "no tools; the profile's model")
+        self.assertIn("Redo the New button", turn["prompt"])
+        self.assertEqual(sorted(m["to"] for m in self.messages()), sorted([f"hub/{self.a}", f"web/{b}"]))
+        self.assertIn(f"Possible overlap with {b}", out)
+        self.assertNotIn("studio", out)
+        self.assertEqual(self.run_it().count("skipped: nothing changed"), 1)
+        self.assertEqual(len(self.turns), 1, "nothing changed: no turn")
+        # Something changed and the turn says the same again: it is not sent twice.
+        with self.agent("web", "lead-w"):
+            self.hq("status", "restyling the button")
+        self.run_it()
+        self.assertEqual(len(self.turns), 2)
+        self.assertIn(f"- {min(self.a, b)} and {max(self.a, b)}", self.turns[1]["prompt"], "told what it raised")
+        self.assertEqual(len(self.messages()), 2, "never re-flagged")
+
+    def test_members_are_never_written_to(self):
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "add", "studio", "--session", "cf-s")
+        b = self.start_orch("web", "lead-w", "Redo the New button")
+        self.answer = f'[{{"orchs": ["{self.a}", "{b}", "nope"], "concern": "Same button."}}, ' \
+                      f'{{"orchs": ["{b}"], "concern": "alone"}}]'
+        self.run_it()
+        self.assertEqual(sorted(m["to"] for m in self.messages()), sorted([f"hub/{self.a}", f"web/{b}"]))
+
+    def test_a_dry_run_sends_and_records_nothing(self):
+        b = self.start_orch("web", "lead-w", "Redo the New button")
+        self.answer = f'[{{"orchs": ["{self.a}", "{b}"], "concern": "Both change the New button."}}]'
+        out = self.run_it("--dry-run")
+        self.assertIn(f"would send to hub/{self.a}", out)
+        self.assertEqual(self.messages(), [])
+        self.assertFalse(any(e.get("kind") == "housekeep" for e in core.events()))
+        self.run_it("--dry-run")
+        self.assertEqual(len(self.turns), 2, "a dry run never counts as the last run")
+
+    def test_the_turn_runs_through_the_profile_with_no_tools(self):
+        """Any harness: the profile's headless command, its no-tools option and its model; never a hardcoded CLI."""
+        profile = harness.profiles()["claude"]
+        managed = harness.Managed(profile)
+        seen = []
+        managed._run_argv = lambda verb, argv, cwd, timeout, env=None: seen.append(argv) or "[]"
+        managed.run_turn("look", "/tmp", None, [], {})
+        managed.run_turn("listen", "/tmp", "sonnet", ["mcp__linear__list"], {})
+        self.assertEqual(seen[0], ["claude", "-p", "look", "--model", "haiku", "--tools", "", "--strict-mcp-config",
+                                   "--no-session-persistence"])
+        self.assertEqual(seen[1], ["claude", "-p", "listen", "--model", "sonnet", "--allowedTools",
+                                   "mcp__linear__list", "--no-session-persistence"])
+        bare = harness.Managed({**profile, "name": "other", "binary": "other", "options": {}, "headless": {}})
+        with self.assertRaises(HQError):
+            bare.run_turn("look", "/tmp", None, [], {})
+
+
 class Doorbell(HQTest):
     def setup_member(self):
         oid = self.start_orch()

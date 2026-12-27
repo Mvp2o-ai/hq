@@ -174,6 +174,20 @@ steps; `{{key}}` in it is filled from `[listeners.<name>]` in your config. Then:
 
 `hq listen --dry-run` shows what it would do; `hq service start listen` turns it on.
 
+## Keeping orchestrations moving
+
+- **Stall ping** (on with the cockpit, no model). Once a minute the cockpit looks for an orchestration
+  that has been quiet for `stall.quiet` (15m) with nothing working and nothing waiting on you (no open
+  question, nobody paused on you). Its lead alone is woken with a fixed reminder: make sure every member
+  ended its turn properly, with a current status and an `ask` if it needs you, and stand down the finished
+  ones. Once per stall: nothing again until it moves and goes quiet again. The timeline shows each ping.
+- **Housekeeping** (optional, one model turn an hour). `hq service start housekeep` runs `hq housekeep`
+  every `housekeep.every` (1h): one headless turn of your default agent CLI, with no tools, reads every
+  active orchestration's title, description, members and statuses (never transcripts or code) and names
+  possible conflicts, overlap or duplicated work. hq tells the leads concerned, once per pair. It is skipped
+  when fewer than two orchestrations are active or nothing changed. `hq housekeep --dry-run` prints what it
+  would send. The model is `housekeep.model`, else your harness profile's `[headless] model`.
+
 ## Background jobs
 
 The cockpit and intake run as jobs the OS keeps, not inside a terminal (`hq service status`):
@@ -182,6 +196,8 @@ The cockpit and intake run as jobs the OS keeps, not inside a terminal (`hq serv
   login, and stays down after `hq service stop desk`.
 - `hq service start listen` turns intake on: `hq listen --once` every `intake.every` (15m), for the
   sources in `~/.hq/config.toml`, across logins until `hq service stop listen`.
+- `hq service start housekeep` turns housekeeping on: `hq housekeep` every `housekeep.every` (1h), across
+  logins until `hq service stop housekeep`.
 - `hq service start mcp` keeps `hq mcp --http` running, until `hq service stop mcp`; never at login.
 - Logs: `~/.hq/logs/<job>.log`.
 
