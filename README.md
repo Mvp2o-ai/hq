@@ -91,6 +91,12 @@ An ended orchestration's worktrees are removed only when nothing would be lost, 
 files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,
 `.venv` and the like) and files the same as the main checkout's (copied env files) don't count.
 
+Whatever an agent ships gets reviewed, and no agent has to remember to ask. When a member that changed code calls
+`done`, the done stands (the orchestration ends, CI/CD is untouched) and hq fires off a reviewer: a fresh session
+from the same project, in its own "Review: ..." orchestration, reading the commits that shipped. It ends with
+`review pass` (recorded on the reviewed orchestration's timeline) or `review fix`, which starts a "Fix: ..."
+orchestration that lines the fix up in its worktree and asks you "Go?". Nothing it finds ships without your go.
+
 ## MCP and CLI
 
 Agents use hq through its MCP server, `hq mcp`: every command as a tool (`msg send` is `msg_send`). hq

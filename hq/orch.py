@@ -31,6 +31,7 @@ class Member:
     progress_note: str | None = None
     paused: dict | None = None         # {"reason", "on", "ts", "seq"} while paused
     done: dict | None = None           # {"summary", "ts"} once stood down
+    base: str | None = None            # the commit it joined on: what it shipped is base..its head (hq/review.py)
     last_ts: float = 0.0
 
     @property
@@ -97,6 +98,7 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             for key in ("role", "harness", "session", "cwd"):
                 if e.get(key):
                     setattr(m, key, e[key])
+            m.base = m.base or e.get("base")   # the first one: a later session of the same member keeps it
             m.last_ts = max(m.last_ts, ts)
             o.members[m.address] = m
         elif kind == "orch.remove":
@@ -196,9 +198,9 @@ def check_free(addresses: list[str], sessions: list[str | None], oid: str | None
 
 
 def _member_event(oid: str, sender: str, address: str, role: str, harness: str | None,
-                  session: str | None, cwd: str | None) -> dict:
+                  session: str | None, cwd: str | None, base: str | None = None) -> dict:
     return {"kind": "orch.member", "orch": oid, "from": sender, "address": address, "role": role,
-            "harness": harness, "session": session, "cwd": cwd}
+            "harness": harness, "session": session, "cwd": cwd, **({"base": base} if base else {})}
 
 
 def _new_id(title: str, existing: dict[str, Orch]) -> str:
@@ -230,7 +232,7 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
     check_free([], [me.session])
     oid = _open(title, description, max_wait, "", me.project)
     lead = member_address(me.project, oid)
-    core.append(_member_event(oid, lead, lead, "lead", me.harness, me.session, me.cwd))
+    core.append(_member_event(oid, lead, lead, "lead", me.harness, me.session, me.cwd, _head(me.cwd)))
     addr.bind(oid)
     return get(oid)
 
@@ -257,10 +259,12 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
     return o, o.members[address]
 
 
-def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | None = None) -> None:
-    """Record the session a member runs in, and the folder it really runs in (its worktree)."""
+def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | None = None,
+                base: str | None = None) -> None:
+    """Record the session a member runs in, the folder it really runs in (its worktree), and the commit it
+    started from."""
     m = o.members[address]
-    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd))
+    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd, base))
     addr.bind_session(session, address)
 
 
@@ -315,3 +319,8 @@ def end(summary: str, oid: str | None = None, by: str | None = None) -> Orch:
         raise HQError(f"{o.id} has already ended.")
     core.append({"kind": "orch.end", "orch": o.id, "from": by or me.address, "summary": summary})
     return get(o.id)
+
+
+def _head(cwd: str | None) -> str | None:
+    from . import review
+    return review.head(cwd)

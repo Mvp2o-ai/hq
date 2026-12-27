@@ -24,7 +24,7 @@ REAL_HOME = Path(os.environ.get("HQ_HOME") or Path.home() / ".hq")     # read-on
 os.environ["HQ_HUMAN"] = "sam"
 os.environ["HQ_HOME"] = tempfile.mkdtemp(prefix="hq-tests-")
 
-from hq import address as addr, awake, cli, core, harness, intake, mac, projects, seat  # noqa: E402
+from hq import address as addr, awake, cli, core, harness, intake, mac, projects, review, seat  # noqa: E402
 from hq import orch as orch_mod  # noqa: E402
 from unittest import mock  # noqa: E402
 from hq.core import HQError  # noqa: E402
@@ -1947,6 +1947,99 @@ class Seats(HQTest):
         claude = harness.Managed(profile)
         self.assertEqual(claude.first_prompt("abc-123"), "Fix the upload page")
         self.assertEqual(claude.first_prompt("nope"), "")
+
+
+class Reviews(HQTest):
+    """Sam: whatever an agent ships gets reviewed, without the agent remembering to ask, and nothing a review
+    finds ships without my go."""
+
+    def _shipped_member(self):
+        """An orchestration whose studio member joined on one commit and shipped one more."""
+        repo = Path(os.path.realpath(self.tmp.name)) / "studio"
+        repo.mkdir()
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "before")
+        base = git("rev-parse", "HEAD")
+        oid = self.start_orch(title="Upload page")
+        member = f"studio/{oid}"
+        core.append(orch_mod._member_event(oid, f"hub/{oid}", member, "member", "claude", "cf-s", str(repo), base))
+        addr.bind_session("cf-s", member)
+        (repo / "upload.py").write_text("print('upload')\n")
+        git("add", "upload.py")
+        git("commit", "-q", "-m", "Upload page")
+        return oid, member, repo, git("rev-parse", "HEAD")
+
+    def _done_and_launch(self, oid, member):
+        spawned = []
+        with mock.patch.object(review, "_spawn", spawned.append):
+            with self.agent("studio", "cf-s"):
+                self.hq("done", "shipped the upload page")
+        self.assertEqual(spawned[0][-3:], ["review-launch", oid, member], "done fires the review off")
+        self.hq("review-launch", oid, member)
+        return next(o for o in orch_mod.fold(core.events()).values() if review.review_of(o.id))
+
+    def test_a_member_that_shipped_code_is_reviewed_after_done_and_the_done_stands(self):
+        oid, member, repo, head = self._shipped_member()
+        r = self._done_and_launch(oid, member)
+        self.assertIsNotNone(orch_mod.get(oid).members[member].done, "the done stood; nothing waited on review")
+        subject = review.review_of(r.id)
+        self.assertEqual((subject["member"], subject["head"], subject["repo"]), (member, head, str(repo)))
+        kickoff = self.fake.launched[-1]["prompt"]
+        self.assertIn("Upload page", kickoff)
+        self.assertIn(f"diff {subject['base']} {head}", kickoff, "the reviewer reads the shipped diff")
+        self.assertIn("review_pass", kickoff)
+        self.assertIn("review_fix", kickoff)
+
+    def test_no_code_shipped_means_no_review(self):
+        oid = self.start_orch()
+        spawned = []
+        with mock.patch.object(review, "_spawn", spawned.append):
+            with self.agent("hub", "lead-s"):
+                self.hq("done", "researched it")
+        self.assertEqual(spawned, [])
+
+    def test_a_pass_goes_on_the_reviewed_timeline_and_ends_the_review(self):
+        oid, member, _, head = self._shipped_member()
+        r = self._done_and_launch(oid, member)
+        reviewer = orch_mod.get(r.id).members[r.lead].session
+        with self.agent("studio", "cf-s"):
+            self.assertIn("only a reviewer", self.hq("review", "pass", "looks fine", code=1))
+        with self.agent("studio", reviewer):
+            self.hq("review", "pass", "checked the upload path and its errors")
+        verdicts = [e for e in core.events() if e.get("kind") == "review" and e.get("orch") == oid]
+        self.assertEqual([e["verdict"] for e in verdicts], ["started", "pass"])
+        self.assertEqual(verdicts[-1]["head"], head)
+        self.assertFalse(orch_mod.get(r.id).active, "the review ended")
+
+    def test_a_fix_starts_an_orchestration_that_lines_it_up_and_waits_for_go(self):
+        oid, member, repo, _ = self._shipped_member()
+        r = self._done_and_launch(oid, member)
+        reviewer = orch_mod.get(r.id).members[r.lead].session
+        launched = len(self.fake.launched)
+        with self.agent("studio", reviewer):
+            self.hq("review", "fix", "high: upload.py:1 never checks the file size; reject over 2 GB")
+        fix = next(o for o in orch_mod.fold(core.events()).values() if o.title.startswith("Fix: "))
+        self.assertTrue(fix.active)
+        self.assertFalse(orch_mod.get(r.id).active, "the review ended")
+        kickoff = self.fake.launched[launched]["prompt"]
+        self.assertEqual(self.fake.launched[launched]["cwd"], str(repo))
+        for rule in ("Go?", "Not needed", "No commits to shared branches, pushes, deploys or releases yet", "worktree"):
+            self.assertIn(rule, kickoff)
+        with self.agent("studio", self.fake_session(fix)):
+            self.assertIn("never checks the file size", self.hq("msg", "read"))
+        self.assertEqual([e["verdict"] for e in core.events() if e.get("kind") == "review" and e.get("orch") == oid],
+                         ["started", "fix"])
+
+    def fake_session(self, o):
+        return orch_mod.get(o.id).members[o.lead].session
+
+    def test_reviewers_tools_reach_agents_but_hq_launches_reviewers_itself(self):
+        from hq import mcp
+        names = {t["name"] for t in mcp.tools(cli.build_parser())}
+        self.assertTrue({"review_pass", "review_fix"} <= names)
+        self.assertNotIn("review_launch", names)
 
 
 class AgentSeat(HQTest):

@@ -25,6 +25,7 @@ from .core import HQError
 
 HUMAN = os.environ.get("HQ_HUMAN") or config.get("human.handle") or getpass.getuser().lower()
 NAME = config.get("human.name") or HUMAN.capitalize()      # what prompts and the page call the person
+HQ = "hq"                                                  # hq itself, as a sender (it fires reviews)
 BROADCAST = "all"
 
 

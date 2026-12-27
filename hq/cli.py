@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import __version__
 from . import address as addr
-from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, seat, service, state, sweep, verbs
+from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, review, seat, service, state, sweep, verbs
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -519,6 +519,23 @@ def cmd_done(args):
     print(f"{o.id} finished at 100%." if ended else f"stood down from {o.id}.")
 
 
+def cmd_review_pass(args):
+    review.approve(args.note)
+    print("review passed and recorded; this review is finished.")
+
+
+def cmd_review_fix(args):
+    findings = Path(args.file).read_text(encoding="utf-8") if args.file else args.findings
+    fix = review.request_fix(findings or "")
+    print(f"started {fix.id} ({fix.title}): it lines the fix up and waits for {addr.NAME}'s go. "
+          "This review is finished.")
+
+
+def cmd_review_launch(args):
+    rid = review.launch_review(args.orch, args.address)
+    print(f"started {rid} to review {args.address}" if rid else f"{args.address} shipped no code: no review")
+
+
 def cmd_wake(args):
     print("\n".join(verbs.wake(args.target)))
 
@@ -875,6 +892,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp = cmd(sub, "done", cmd_done, "stand down; the lead's done ends the orchestration")
     sp.add_argument("summary")
     sp.add_argument("--force", action="store_true", help="lead only: end although members are still working")
+    rv = sub.add_parser("review", help="a reviewer's verdict on shipped code (hq starts reviewers at done)") \
+        .add_subparsers(dest="review", metavar="<review command>")
+    sp = cmd(rv, "pass", cmd_review_pass, "reviewer only: nothing to fix; records the pass and ends the review")
+    sp.add_argument("note", help="one line on what you checked (nits and style go here)")
+    sp = cmd(rv, "fix", cmd_review_fix, "reviewer only: something breaks or risks security or data; starts a fix "
+             "orchestration that lines the fix up and waits for the person's go, and ends the review")
+    sp.add_argument("findings", nargs="?", help="each finding: severity, file:line, what goes wrong, the fix")
+    sp.add_argument("--file", help="read the findings from a file")
+    sp = cmd(sub, "review-launch", cmd_review_launch, "hq runs this itself at done: start the reviewer for what a "
+             "member shipped")
+    sp.add_argument("orch")
+    sp.add_argument("address")
     sp = cmd(sub, "wake", cmd_wake, "resume stopped or paused members of an orchestration, or one address")
     sp.add_argument("target")
     sp = cmd(sub, "wait", cmd_wait, "block until mail arrives (exit 0) or max wait passes (exit 2); "

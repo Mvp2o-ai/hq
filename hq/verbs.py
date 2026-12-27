@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import address as addr
-from . import awake, bus, core, doorbell, harness, state
+from . import awake, bus, core, doorbell, harness, review, state
 from . import orch as orch_mod
 from .core import HQError
 
@@ -140,6 +140,10 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
     if ending:
         core.append({"kind": "progress", "orch": o.id, "from": me.address, "pct": 100, "note": summary})
         core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
+    try:
+        review.fire(o.id, me.address)      # what it shipped gets reviewed; the done stands either way
+    except (HQError, OSError):
+        pass
     return orch_mod.get(o.id), ending
 
 

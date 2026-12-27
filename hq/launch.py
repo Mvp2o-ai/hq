@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from . import address as addr
-from . import bus, core, harness, projects
+from . import bus, core, harness, projects, review
 from . import orch as orch_mod
 from .core import HQError
 
@@ -99,7 +99,8 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
                           permission_mode=permission_mode)
     if tree:
         live = _in_worktree(adapter, live, tree)
-    orch_mod.set_session(o, m.address, live.session, harness_name, live.cwd or cwd)
+    orch_mod.set_session(o, m.address, live.session, harness_name, live.cwd or cwd,
+                         base=review.head(live.cwd or cwd))
     return live
 
 
@@ -191,21 +192,22 @@ def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) 
 
 def start_with_lead(title: str, description: str, lead: dict, members: list[dict], by: str,
                     max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str | None = None,
-                    permission_mode: str | None = None, brief: str | None = None
-                    ) -> tuple[orch_mod.Orch, harness.Session]:
+                    permission_mode: str | None = None, brief: str | None = None,
+                    kickoff=None, **extra) -> tuple[orch_mod.Orch, harness.Session]:
     """An orchestration whose lead is a new session in the lead project, started by the person from the
     cockpit or by any agent (`hq orch start --lead`), which need not be in it.
 
     lead and members are projects ({"repo", "path"}); the lead launches the members itself. A brief is the
-    lead's first message.
+    lead's first message. `kickoff(o)` replaces the usual lead kickoff (a reviewer's, a fix's); `extra` goes on
+    orch.start.
     """
     if not lead.get("path"):
         raise HQError(f"no folder found for {lead.get('repo')} (no agent has worked in it); give its folder.")
-    o = orch_mod.create(title, description, lead["repo"], by, max_wait)
+    o = orch_mod.create(title, description, lead["repo"], by, max_wait, **extra)
     m = o.members[o.lead]
     if brief and brief.strip():
         bus.send(o.lead, f"Brief: {o.title}", brief)
     others = [p for p in members if p["repo"] != lead["repo"]]
     live = launch_member(o, m, lead["path"], harness_name, permission_mode,
-                         prompt=lead_kickoff(o, others, by, bool(brief and brief.strip())))
+                         prompt=kickoff(o) if kickoff else lead_kickoff(o, others, by, bool(brief and brief.strip())))
     return orch_mod.get(o.id), live

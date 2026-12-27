@@ -59,6 +59,7 @@ EXCLUDED = {
     "admin-grant": "asks for the machine's password",
     "awake-holder": "the keep-awake process itself",
     "mcp": "this server",
+    "review-launch": "hq launches reviewers itself, at done",
 }
 _SKIP = (argparse._HelpAction, argparse._VersionAction, argparse._SubParsersAction)
 # JSON-RPC and MCP error codes (2026-07-28)

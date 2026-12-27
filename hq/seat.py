@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 
 from . import address as addr
-from . import core, harness, launch, projects
+from . import core, harness, launch, projects, review
 from . import orch as orch_mod
 from .core import HQError
 
@@ -134,7 +134,7 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     orch_mod.check_free([] if replace else [address], [sid], o.id)
 
     core.append({"kind": "orch.member", "orch": o.id, "from": by, "address": address, "role": role,
-                 "harness": harness_name, "session": sid, "cwd": where})
+                 "harness": harness_name, "session": sid, "cwd": where, "base": review.head(where)})
     addr.bind_session(sid, address)
     notes = [f"seated session {sid[:8]} as {address} in {o.id}"]
     if old:
