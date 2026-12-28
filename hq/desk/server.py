@@ -359,7 +359,7 @@ def make_app(desk: Desk) -> web.Application:
             await ws.close()
             return ws
         if term.buf:
-            await ws.send_bytes(bytes(term.buf))
+            await ws.send_bytes(term.replay())
         if not term.alive:
             await ws.send_json({"t": "exit", "code": term.exit_code})
         term.viewers.add(ws)

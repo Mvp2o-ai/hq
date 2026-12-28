@@ -168,6 +168,35 @@ class DeskTest(HQTest):
         self.assertIn("hq-desk-42", self.run_(session("echo hq-desk-$((40+2))\r", "hq-desk-42")))
         self.assertIn("hq-desk-42", self.run_(session(None, "hq-desk-42")), "a reconnecting page gets the scrollback")
 
+    def test_a_reconnecting_page_gets_the_full_screen_mode_its_tail_lost(self):
+        # Claude's attach view switches to the full-screen buffer once; after 512 KB more output the kept tail has
+        # lost that switch, and a page shown only the tail scrolls a scrollback that is not there.
+        self.keyed()
+        wid = self.act("shell.open", {"cwd": self.tmp.name})[1]["result"]["window"]
+
+        async def session(send: str | None, want: str) -> str:
+            ws = await self.client.ws_connect(f"/ws/term?window={wid}", headers={"Origin": self.origin})
+            if send:
+                await ws.send_str(json.dumps({"t": "in", "d": send}))
+            seen = ""
+            try:
+                while want not in seen:
+                    msg = await asyncio.wait_for(ws.receive(), 20)
+                    if isinstance(msg.data, bytes):
+                        seen += msg.data.decode("utf-8", "replace")
+            finally:
+                await ws.close()
+            return seen
+
+        self.run_(session("printf '\\033[?1049h\\033[?1000;1006h'; head -c 700000 /dev/zero | tr '\\0' x;"
+                          " echo; echo hq-full-$((6*7))\r", "hq-full-42"))
+        term = self.desk.terms.get(wid)
+        self.assertNotIn(b"\x1b[?1049h", bytes(term.buf), "the switch fell out of the kept tail")
+        replay = self.run_(session(None, "hq-full-42"))
+        self.assertTrue(replay.startswith("\x1b[?1049h"), replay[:40])
+        self.assertIn("\x1b[?1000h", replay[:40])
+        self.assertIn("\x1b[?1006h", replay[:40])
+
     def test_the_person_stops_a_member_from_its_card(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):

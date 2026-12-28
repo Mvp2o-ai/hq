@@ -1,13 +1,15 @@
 """Terminals the cockpit owns: one pseudo-terminal per window, outliving any page that shows it.
 
 A Claude window runs `claude attach <id>`: the real Claude Code screen. A shell window runs the
-login shell. Output is kept (the last 512 KB) and replayed to a page that connects later.
+login shell. Output is kept (the last 512 KB) and replayed to a page that connects later, after the
+screen and input modes the program has on: a program sets them once, so they fall out of the kept tail.
 """
 from __future__ import annotations
 
 import asyncio
 import fcntl
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -16,6 +18,11 @@ import time
 
 KEEP_BYTES = 512 * 1024
 MAX_IDLE_ATTACHES = 12      # attach views nobody is watching; the oldest are closed (the session lives on)
+# Private modes a replay restores, the screen first. Claude's attach view sets 1049 (the full-screen buffer) only at
+# start; without it the page treats the window as a plain terminal and a voice scroll moves its empty scrollback.
+SCREEN_MODES = ("1049", "1047", "47")
+INPUT_MODES = ("1000", "1002", "1003", "1004", "1005", "1006", "1015", "2004")
+_MODE = re.compile(rb"\x1b\[\?([0-9;]+)([hl])|\x1bc")
 
 
 def child_env() -> dict[str, str]:
@@ -30,6 +37,8 @@ class Term:
     def __init__(self, wid: str, kind: str, argv: list[str], cwd: str, title: str):
         self.wid, self.kind, self.argv, self.cwd, self.title = wid, kind, argv, cwd, title
         self.buf = bytearray()
+        self.modes: dict[str, bool] = {}
+        self._tail = b""             # the end of the last read: a mode sequence can be split across reads
         self.viewers: set = set()
         self.exit_code: int | None = None
         self.last_viewed = time.monotonic()
@@ -64,11 +73,28 @@ class Term:
         if not data:
             self._ended()
             return
+        self._track(data)
         self.buf += data
         if len(self.buf) > KEEP_BYTES:
             del self.buf[:len(self.buf) - KEEP_BYTES]
         for ws in list(self.viewers):
             asyncio.create_task(_send(ws, data))
+
+    def _track(self, data: bytes) -> None:
+        seen = self._tail + data
+        for m in _MODE.finditer(seen):
+            if m.group(1) is None:   # a full reset turns every mode off
+                self.modes.clear()
+                continue
+            for mode in m.group(1).decode().split(";"):
+                if mode in SCREEN_MODES or mode in INPUT_MODES:
+                    self.modes[mode] = m.group(2) == b"h"
+        self._tail = seen[-31:]
+
+    def replay(self) -> bytes:
+        """What a page that connects now is sent: the modes on, then the kept output."""
+        on = [m for m in SCREEN_MODES + INPUT_MODES if self.modes.get(m)]
+        return b"".join(b"\x1b[?" + m.encode() + b"h" for m in on) + bytes(self.buf)
 
     def _ended(self) -> None:
         loop = asyncio.get_running_loop()
