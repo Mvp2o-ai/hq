@@ -94,8 +94,12 @@ files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt f
 Whatever an agent ships gets reviewed, and no agent has to remember to ask. When a member that changed code calls
 `done`, the done stands (the orchestration ends, CI/CD is untouched) and hq fires off a reviewer: a fresh session
 from the same project, in its own "Review: ..." orchestration, reading the commits that shipped. It ends with
-`review pass` (recorded on the reviewed orchestration's timeline) or `review fix`, which starts a "Fix: ..."
-orchestration that lines the fix up in its worktree and asks you "Go?". Nothing it finds ships without your go.
+`review pass` (recorded on the reviewed orchestration's timeline) or `review fix`. A high-severity fix (it breaks
+production behaviour, security, data, a contract or a deploy) starts a "Fix: ..." orchestration that lines the fix up
+in its worktree and asks you "Go?"; a low one (tests only, an unmerged branch, housekeeping) is a note to the
+orchestration's lead and asks you nothing. A project has one open fix per orchestration (later findings join it), a
+fix that never left its worktree is not reviewed, and after a fix and a "Fix 2" you are asked once instead of getting
+a third. Nothing it finds ships without your go.
 
 ## MCP and CLI
 

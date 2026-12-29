@@ -24,7 +24,7 @@ REAL_HOME = Path(os.environ.get("HQ_HOME") or Path.home() / ".hq")     # read-on
 os.environ["HQ_HUMAN"] = "sam"
 os.environ["HQ_HOME"] = tempfile.mkdtemp(prefix="hq-tests-")
 
-from hq import address as addr, awake, cli, core, harness, intake, mac, projects, review, seat  # noqa: E402
+from hq import address as addr, awake, cli, core, harness, intake, mac, projects, review, seat, state  # noqa: E402
 from hq import orch as orch_mod  # noqa: E402
 from unittest import mock  # noqa: E402
 from hq.core import HQError  # noqa: E402
@@ -2267,6 +2267,99 @@ class Reviews(HQTest):
 
     def fake_session(self, o):
         return orch_mod.get(o.id).members[o.lead].session
+
+    def _ship_more(self, oid, name, session, repo, push=True):
+        """Another studio member of `oid` ships a commit (pushed to a remote unless not) and stands down; returns
+        the review that fires for it, or None."""
+        git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        if push and not git("remote"):
+            remote = Path(self.tmp.name, f"remote-{repo.name}.git")
+            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            git("remote", "add", "origin", str(remote))
+        member = f"studio/{oid}.{name}"
+        o = orch_mod.get(oid)
+        core.append(orch_mod._member_event(oid, o.lead, member, "member", "claude", session, str(repo),
+                                           git("rev-parse", "HEAD")))
+        addr.bind_session(session, member)
+        git("commit", "-q", "--allow-empty", "-m", f"{name} work")
+        if push:
+            git("push", "-q", "origin", "HEAD:main")
+        before = {x.id for x in orch_mod.fold(core.events()).values() if review.review_of(x.id)}
+        spawned = []
+        with mock.patch.object(review, "_spawn", spawned.append):
+            with self.agent("studio", session):
+                self.hq("done", f"{name} shipped")
+        if not spawned:
+            return None
+        self.hq("review-launch", oid, member)
+        return next(x for x in orch_mod.fold(core.events()).values()
+                    if review.review_of(x.id) and x.id not in before)
+
+    def _verdict(self, r, *argv):
+        with self.agent("studio", self.fake_session(r)):
+            return self.hq("review", "fix", *argv)
+
+    def fixes(self):
+        return [o for o in orch_mod.fold(core.events()).values() if review.fix_of(o.id)]
+
+    def test_a_low_finding_is_a_note_to_the_lead_and_starts_no_fix(self):
+        oid, member, _, _ = self._shipped_member()
+        r = self._done_and_launch(oid, member)
+        asks = len(state.open_asks(core.events()))
+        self.assertIn("no fix started", self._verdict(r, "harness.ts:12 compares 1/0 with a bool", "--severity", "low"))
+        self.assertEqual(self.fixes(), [], "no Fix card")
+        self.assertEqual(len(state.open_asks(core.events())), asks, "nobody asked")
+        self.assertFalse(orch_mod.get(r.id).active, "the review ended")
+        with self.agent("hub", "lead-s"):
+            self.assertIn("compares 1/0 with a bool", self.hq("msg", "read"), "the lead has the note")
+        self.assertEqual([e["verdict"] for e in core.events() if e.get("kind") == "review" and e.get("orch") == oid],
+                         ["started", "note"])
+
+    def test_a_second_finding_joins_the_open_fix(self):
+        oid, member, repo, _ = self._shipped_member()
+        first = self._done_and_launch(oid, member)
+        self._verdict(first, "high: upload.py:1 never checks the file size")
+        second = self._ship_more(oid, "two", "two-s", repo)
+        self.assertIn("already open", self._verdict(second, "high: upload.py:1 drops the content type"))
+        fixes = self.fixes()
+        self.assertEqual(len(fixes), 1, "one Fix for the orchestration")
+        with self.agent("studio", self.fake_session(fixes[0])):
+            mail = self.hq("msg", "read")
+        self.assertIn("never checks the file size", mail)
+        self.assertIn("drops the content type", mail)
+
+    def test_fixes_of_fixes_stop_after_two_and_titles_do_not_stack(self):
+        oid, member, repo, _ = self._shipped_member()
+        r = self._done_and_launch(oid, member)
+        for n in (1, 2):
+            self._verdict(r, f"high: round {n} breaks uploads")
+            fix = self.fixes()[-1]
+            self.assertEqual(len(self.fixes()), n)
+            self.assertEqual(fix.title, "Fix: Upload page · studio" if n == 1 else "Fix 2: Upload page · studio")
+            r = self._ship_more(fix.id, "dev", f"dev-{n}", repo)
+            self.assertEqual(r.title, f"Review: {fix.title}", "no second · studio")
+            with self.agent("studio", self.fake_session(fix)):
+                self.hq("done", "shipped on Go")
+        launched = len(self.fake.launched)
+        self.assertIn("asked", self._verdict(r, "high: round 3 still breaks uploads"))
+        self.assertEqual(len(self.fixes()), 2, "no Fix 3")
+        self.assertEqual(len(self.fake.launched), launched)
+        q = state.open_asks(core.events())[-1]
+        self.assertFalse(q["blocking"], "the person hears once, and nothing waits on it")
+        self.assertIn("round 3 still breaks uploads", q["question"])
+
+    def test_a_fix_that_never_left_its_worktree_is_not_reviewed(self):
+        oid, member, repo, _ = self._shipped_member()
+        self._verdict(self._done_and_launch(oid, member), "high: upload.py:1 never checks the file size")
+        fix = self.fixes()[0]
+        self.assertIsNone(self._ship_more(fix.id, "dev", "dev-s", repo, push=False), "Not needed: nothing shipped")
+
+    def test_the_reviewer_is_told_where_the_code_is(self):
+        oid, member, _, _ = self._shipped_member()
+        self._done_and_launch(oid, member)
+        self.assertIn("no remote branch", self.fake.launched[-1]["prompt"])
+        self.assertIn("`low`", self.fake.launched[-1]["prompt"])
 
     def test_reviewers_tools_reach_agents_but_hq_launches_reviewers_itself(self):
         from hq import mcp

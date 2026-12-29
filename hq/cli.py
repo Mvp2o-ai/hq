@@ -526,9 +526,8 @@ def cmd_review_pass(args):
 
 def cmd_review_fix(args):
     findings = Path(args.file).read_text(encoding="utf-8") if args.file else args.findings
-    fix = review.request_fix(findings or "")
-    print(f"started {fix.id} ({fix.title}): it lines the fix up and waits for {addr.NAME}'s go. "
-          "This review is finished.")
+    _, outcome = review.request_fix(findings or "", args.severity)
+    print(f"{outcome} This review is finished.")
 
 
 def cmd_review_launch(args):
@@ -896,9 +895,12 @@ def build_parser() -> argparse.ArgumentParser:
         .add_subparsers(dest="review", metavar="<review command>")
     sp = cmd(rv, "pass", cmd_review_pass, "reviewer only: nothing to fix; records the pass and ends the review")
     sp.add_argument("note", help="one line on what you checked (nits and style go here)")
-    sp = cmd(rv, "fix", cmd_review_fix, "reviewer only: something breaks or risks security or data; starts a fix "
-             "orchestration that lines the fix up and waits for the person's go, and ends the review")
-    sp.add_argument("findings", nargs="?", help="each finding: severity, file:line, what goes wrong, the fix")
+    sp = cmd(rv, "fix", cmd_review_fix, "reviewer only: something to fix; high starts a fix orchestration (or joins "
+             "the open one) that waits for the person's go, low is a note to the lead; either ends the review")
+    sp.add_argument("findings", nargs="?", help="each finding: file:line, what goes wrong, the fix")
+    sp.add_argument("--severity", choices=review.SEVERITIES, default="high",
+                    help="high: breaks or risks production behaviour, security, data, a contract or a deploy; "
+                    "low: tests or a harness only, an unmerged or undeployed branch, housekeeping (default: high)")
     sp.add_argument("--file", help="read the findings from a file")
     sp = cmd(sub, "review-launch", cmd_review_launch, "hq runs this itself at done: start the reviewer for what a "
              "member shipped")

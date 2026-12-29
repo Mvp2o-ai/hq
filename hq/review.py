@@ -3,9 +3,12 @@
 When a member that changed code calls `done`, hq fires off a reviewer and lets the done stand: the orchestration
 ends as it always did, CI/CD is untouched. The reviewer is a fresh session from the same project, leading its own
 small orchestration ("Review: ..."), reading the commits that shipped (the member's base..head). It ends one of two
-ways, through its own tools: `review pass`, or `review fix`, which starts a follow-up fix orchestration that lines
-the fix up and waits for the person's go before it ships the normal way. Every fix needs a person's yes, so reviews
-of fixes can never run away on their own.
+ways, through its own tools: `review pass`, or `review fix`. A high-severity fix (it breaks production behaviour,
+security, data, a contract or a deploy) starts a follow-up fix orchestration that lines the fix up and waits for the
+person's go before it ships the normal way; a low one (tests only, an unmerged branch, housekeeping) is a note to the
+reviewed orchestration's lead and starts nothing. The chain stays short: one open fix per project and root
+orchestration (more findings join it), a fix that never left its worktree is not reviewed, and past MAX_ROUNDS fixes
+of fixes the findings go to the person once, as a question that blocks nothing.
 """
 from __future__ import annotations
 
@@ -19,6 +22,8 @@ from . import orch as orch_mod
 from .core import HQError
 
 TIMELINE_COMMITS = 30                  # commits listed in the reviewer's brief; the range has them all
+MAX_ROUNDS = 2                         # a fix, and one fix of that fix; past that the person hears of it once
+SEVERITIES = ("high", "low")
 
 
 def git(cwd: str, *args: str) -> str | None:
@@ -68,6 +73,40 @@ def review_of(oid: str, events: list[dict] | None = None) -> dict | None:
     return None
 
 
+def remote_branches(cwd: str, commit: str) -> list[str]:
+    """The remote branches that hold a commit: empty when it was never pushed."""
+    out = git(cwd, "branch", "-r", "--contains", commit, "--format=%(refname:short)") or ""
+    return [b for b in out.split() if not b.endswith("/HEAD")]
+
+
+def fix_of(oid: str, events: list[dict] | None = None) -> str | None:
+    """The review a fix orchestration follows from, else None."""
+    for e in events if events is not None else core.events():
+        if e.get("kind") == "orch.start" and e.get("orch") == oid:
+            return e.get("fix_of")
+    return None
+
+
+def lineage(oid: str, events: list[dict] | None = None) -> tuple[str, int]:
+    """(root, round): the orchestration a chain of fixes started from, and how many fixes deep `oid` is (0 for one
+    that is no fix). Walked from the events, so fixes started before this counted too."""
+    events = core.events() if events is None else events
+    cur, rnd = oid, 0
+    while (rv := fix_of(cur, events)) and (subject := review_of(rv, events)) and rnd < 50:
+        cur, rnd = subject["of"], rnd + 1
+    return cur, rnd
+
+
+def open_fix(root: str, project: str, events: list[dict] | None = None) -> orch_mod.Orch | None:
+    """The fix still open for a root orchestration in a project: a second finding joins it."""
+    events = core.events() if events is None else events
+    for o in orch_mod.fold(events).values():
+        if (o.active and fix_of(o.id, events) and addr.split(o.lead)[0] == project
+                and lineage(o.id, events)[0] == root):
+            return o
+    return None
+
+
 # ----- Firing a review at done -------------------------------------------------------------------------------
 
 def fire(oid: str, address: str) -> None:
@@ -78,8 +117,11 @@ def fire(oid: str, address: str) -> None:
         return
     o = orch_mod.get(oid)
     m = o.members.get(address)
-    if m is None or shipped(o, m) is None:
+    work = shipped(o, m) if m is not None else None
+    if work is None:
         return
+    if fix_of(oid) and not remote_branches(m.cwd, work["head"]):
+        return                                 # a fix that stayed in its worktree ("Not needed") shipped nothing
     _spawn([sys.executable, "-m", "hq", "review-launch", oid, address])
 
 
@@ -106,7 +148,7 @@ def launch_review(oid: str, address: str) -> str | None:
         return None
     subject = {"of": oid, "member": address, "repo": work["repo"], "base": work["base"], "head": work["head"],
                "summary": (m.done or {}).get("summary", "")}
-    title = f"Review: {o.title} · {m.project}"
+    title = f"Review: {o.title}" if fix_of(oid) else f"Review: {o.title} · {m.project}"   # a fix's title has it
     description = (f"Review what {address} shipped in {m.project} for {oid} "
                    f"({work['base'][:8]}..{work['head'][:8]}, {len(work['commits'])} commits).")
     r, _ = launch.start_with_lead(title, description, {"repo": m.project, "path": work["repo"]}, [], addr.HQ,
@@ -123,18 +165,25 @@ def review_kickoff(r: orch_mod.Orch, o: orch_mod.Orch, m: orch_mod.Member, work:
     left = (" It also left uncommitted changes in its worktree; they did not ship, so they are not yours to review."
             if work["uncommitted"] else "")
     summary = (m.done or {}).get("summary", "")
+    branches = remote_branches(work["repo"], work["head"])
+    where = (f" Its head is on {', '.join(branches[:6])}." if branches else
+             " Its head is on no remote branch: it was committed but never pushed, so nothing it changed is deployed.")
     return (f"You review shipped code, as {r.lead} in \"{r.title}\" ({r.id}). {m.address} stood down from "
             f"\"{o.title}\" ({o.id}) after shipping these commits in {work['repo']} "
-            f"({work['base']}..{work['head']}): {listed}.{left} Its summary: \"{summary}\". You are a fresh reviewer "
+            f"({work['base']}..{work['head']}): {listed}.{where}{left} Its summary: \"{summary}\". You are a fresh reviewer "
             f"from {m.project}: you change no code and ship nothing. Read the repo's AGENTS.md and CLAUDE.md, then "
             f"review the actual changes (`git -C {work['repo']} diff {work['base']} {work['head']}`), not the summary. "
             f"Look for what breaks: wrong behaviour, security holes, data loss or corruption, a broken contract with "
             f"another repo or client, a deploy or migration that can fail. Check every claim against the code. Then end "
             f"with exactly one of: `review_pass` (note: one line on what you checked; nits and style go here and never "
-            f"become a fix), or `review_fix` (findings: each one with its severity, file:line, what goes wrong, and the "
-            f"fix you recommend) when something breaks or risks security or data. hq then starts a fix orchestration "
-            f"that lines the fix up and waits for {addr.NAME}'s go. Either one ends this review. The author has stood "
-            f"down: do not message it. {TOOLS}")
+            f"become a fix), or `review_fix` (findings: each one with file:line, what goes wrong, and the fix you "
+            f"recommend) with a severity. `high` is for what breaks or risks production behaviour, security, data, a "
+            f"contract or a deploy: hq starts a fix orchestration (or adds your findings to the one already open for "
+            f"this work) that lines the fix up and waits for {addr.NAME}'s go. `low` is for what is real but only in "
+            f"tests or a test harness, on a branch that is not merged or deployed, or housekeeping (a stale generated "
+            f"file, lint): it goes to the orchestration's lead as a note and starts nothing. When in doubt, a finding "
+            f"nothing deployed can hit is `low`. Either verdict ends this review. The author has stood down: do not "
+            f"message it. {TOOLS}")
 
 
 # ----- The reviewer's verdicts -------------------------------------------------------------------------------
@@ -160,26 +209,63 @@ def approve(note: str) -> orch_mod.Orch:
     return o
 
 
-def request_fix(findings: str) -> orch_mod.Orch:
-    """The reviewer found something to fix: hq starts a fix orchestration in the same project, which lines the
-    fix up and waits for the person's go. The review ends. Returns the fix orchestration."""
-    from . import launch, verbs
+def request_fix(findings: str, severity: str = "high") -> tuple[orch_mod.Orch | None, str]:
+    """The reviewer found something to fix. High: hq starts a fix orchestration in the same project, which lines
+    the fix up and waits for the person's go, or adds the findings to the fix already open for the same root; past
+    MAX_ROUNDS the person is asked once instead. Low: a note to the reviewed orchestration's lead. The review ends.
+    Returns the fix orchestration (None when none was started or joined) and one line on what happened."""
+    from . import bus, launch, verbs
     if not findings.strip():
-        raise HQError("give the findings: severity, file:line, what goes wrong, the fix you recommend.")
+        raise HQError("give the findings: file:line, what goes wrong, the fix you recommend.")
+    if severity not in SEVERITIES:
+        raise HQError(f"severity is one of: {', '.join(SEVERITIES)}.")
     me, r, subject = _mine()
-    o = orch_mod.get(subject["of"])
+    events = core.events()
+    o = orch_mod.get(subject["of"], events)
     project = addr.split(subject["member"])[0]
-    title = f"Fix: {o.title} · {project}"
-    description = (f"Follow-up fix from the review of {o.id} ({r.id}): line it up, then wait for {addr.NAME}'s go "
-                   f"before it ships.")
+    root_id, rnd = lineage(o.id, events)
+    root = orch_mod.get(root_id, events)
     brief = (f"Findings from {me.address}, reviewing what {subject['member']} shipped in {project} for {o.id} "
              f"({subject['base']}..{subject['head']}):\n\n{findings.strip()}")
+    verdict = {"kind": "review", "orch": o.id, "from": me.address, "member": subject["member"], "review": r.id,
+               "head": subject["head"], "severity": severity}
+
+    if severity == "low":
+        lead = o.members.get(o.lead)
+        told = o.active and lead is not None and not lead.done
+        if told:
+            bus.send(o.lead, f"Review notes (low, no fix started): {o.title}", f"{brief}\n\nNothing deployed is "
+                     "affected, so hq started no fix and asked nobody. Fold these in if they are yours to do.")
+        core.append({**verdict, "verdict": "note", "note": findings.strip()})
+        where = f"sent to {o.lead}" if told else f"kept on {o.id}'s timeline"
+        verbs.done(f"Notes only (low): {where}; no fix started")
+        return None, f"recorded the notes ({where}); no fix started."
+
+    fix = open_fix(root_id, project, events)
+    if fix is not None:
+        bus.send(fix.lead, f"More findings: {fix.title}", f"{brief}\n\nCheck them like the first ones. If they "
+                 f"change the fix, file a new ask for {addr.NAME} with `supersedes` for your old one.")
+        core.append({**verdict, "verdict": "fix", "fix": fix.id, "joined": True})
+        verbs.done(f"Fix needed: added to {fix.id}, already open for this work")
+        return fix, f"added the findings to {fix.id} ({fix.title}), already open for this work."
+
+    if rnd >= MAX_ROUNDS:
+        q, _, _ = verbs.ask(f"The review of \"{o.title}\" ({o.id}) still finds something after {rnd} fixes of "
+                            f"\"{root.title}\". hq starts no more fixes on its own: start one if you want it, or "
+                            f"dismiss this.\n\n{brief}", False, [], None)
+        core.append({**verdict, "verdict": "escalated", "ask": q["seq"]})
+        verbs.done(f"Still needs fixing after {rnd} fixes: asked {addr.NAME} once ({q['seq']})")
+        return None, f"{rnd} fixes deep already: no fix started; asked {addr.NAME} once (question {q['seq']})."
+
+    n = rnd + 1
+    title = f"Fix: {root.title} · {project}" if n == 1 else f"Fix {n}: {root.title} · {project}"
+    description = (f"Follow-up fix from the review of {o.id} ({r.id}): line it up, then wait for {addr.NAME}'s go "
+                   f"before it ships.")
     fix, _ = launch.start_with_lead(title, description, {"repo": project, "path": subject["repo"]}, [], me.address,
                                     brief=brief, kickoff=lambda f: fix_kickoff(f, o), fix_of=r.id)
-    core.append({"kind": "review", "orch": o.id, "from": me.address, "member": subject["member"],
-                 "verdict": "fix", "review": r.id, "fix": fix.id, "head": subject["head"]})
+    core.append({**verdict, "verdict": "fix", "fix": fix.id})
     verbs.done(f"Fix needed: {fix.id} lines it up and waits for {addr.NAME}'s go")
-    return fix
+    return fix, f"started {fix.id} ({fix.title}): it lines the fix up and waits for {addr.NAME}'s go."
 
 
 def fix_kickoff(f: orch_mod.Orch, o: orch_mod.Orch) -> str:
@@ -190,6 +276,8 @@ def fix_kickoff(f: orch_mod.Orch, o: orch_mod.Orch) -> str:
             f"the code, and drop any that does not hold, saying why. 2) Line up the change: edit in your worktree and "
             f"test it there. No commits to shared branches, pushes, deploys or releases yet. 3) File one blocking `ask` "
             f"for {addr.NAME}: the fix in a few plain lines, then \"Go?\", with choices \"Go\" and \"Not needed\". Then "
-            f"`pause` (on {addr.HUMAN}) and end your turn; the answer wakes you. On Go: ship it the normal way for "
+            f"`pause` (on {addr.HUMAN}) and end your turn; the answer wakes you. More findings on the same work may "
+            f"reach you as messages meanwhile: check them the same way, and if they change the fix, file a new ask "
+            f"with `supersedes` for the old one. On Go: ship it the normal way for "
             f"this repo (develop, then main, verify the deploy, clean up), then `done`. On Not needed: `done` with "
             f"that as the summary. {TOOLS}")
