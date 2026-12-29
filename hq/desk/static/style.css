@@ -157,6 +157,8 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .tl .k{font:600 10px/1.9 var(--mono);letter-spacing:.06em;color:var(--muted)}
 .tl .k[data-k=ASK]{color:var(--bad)} .tl .k[data-k=PAUSE]{color:var(--warn)} .tl .k[data-k=DONE],.tl .k[data-k=ANSWER]{color:var(--good)}
 .tl .route{color:var(--muted);font-size:12px}
+/* a session id in text, linked to its session (app.js linked) */
+.sidlink{color:#6aa0ff;font-family:var(--mono);font-size:.94em;text-decoration:underline;text-underline-offset:2px}
 /* a message's MCP Apps view (apphost.js): a preview under its row; full screen covers the cockpit */
 .tl .mview{grid-column:1/-1;min-height:40px;color:var(--muted);font-size:12px}
 .tl .mview iframe{display:block;width:100%;border:1px solid var(--line);border-radius:6px;background:var(--panel)}

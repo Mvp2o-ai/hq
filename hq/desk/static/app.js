@@ -30,6 +30,36 @@ const humanAsks=o=>o.asks.filter(a=>isHuman(a.to));
 const looseSessions=()=>(D()?.sessions||[]).slice().sort((a,b)=>rank(a.state)-rank(b.state)||a.project.localeCompare(b.project));
 const rank=s=>({blocked:0,working:1,idle:2}[s]??3);
 
+// Session ids agents write in text ("claude attach 62ab5ab9", "(ffb9bd32)", a full id) link to that session: its
+// agent in the orchestration the text belongs to, else in any orchestration it is in, else its own window. An id
+// no session has (a commit, say) stays text.
+const SID=/\b[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\b/g;
+function sessionAt(id,orch){
+  if(!D())return null;
+  for(const o of [byId(orch),...D().orchestrations,...D().finished].filter(Boolean)){
+    const m=o.members.find(x=>x.session&&x.session.startsWith(id));if(m)return{orch:o.id,member:m.address};
+  }
+  const s=(D().sessions||[]).filter(x=>x.session.startsWith(id));
+  return s.length===1?{session:s[0].session}:null;
+}
+const goto=t=>[t.session?"session.open":"window.focus",t];
+function linked(text,orch){
+  text=String(text??"");let out="",at=0;
+  for(const x of text.matchAll(SID)){
+    const t=sessionAt(x[0],orch);if(!t)continue;
+    const [cmd,args]=goto(t);
+    out+=esc(text.slice(at,x.index))+`<a class="sidlink" href="#session/${x[0]}" data-cmd="${cmd}" data-args="${A(args)}" title="Open this session">${x[0]}</a>`;
+    at=x.index+x[0].length;
+  }
+  return out+esc(text.slice(at));
+}
+// A page opened at #session/<id> (a link opened in a new tab) goes to that session once state is in.
+function followHash(){
+  const h=/^#session\/([0-9a-f-]{8,36})$/.exec(location.hash),t=h&&sessionAt(h[1]);if(!t)return;
+  history.replaceState(null,"",location.pathname+location.search);run(...goto(t));
+}
+addEventListener("hashchange",followHash);
+
 // ----- Talking to the server -------------------------------------------------------------
 
 async function act(name,args){
@@ -48,7 +78,7 @@ function connectState(){
   ws.onopen=()=>{S.online=true;ws.send(JSON.stringify({type:"commands",commands:schema()}));render()};
   ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.type!=="state")return;
     if(S.build&&m.state.build!==S.build){location.reload();return}      // hq was updated: load the new page
-    S.build=m.state.build;S.data=m.state;showNotes();render();reattachWhenRunning()};
+    S.build=m.state.build;S.data=m.state;showNotes();render();reattachWhenRunning();followHash()};
   ws.onclose=()=>{S.online=false;render();setTimeout(connectState,1500)};
 }
 
@@ -162,18 +192,18 @@ const queued=o=>{const planned=o.members.filter(m=>m.state==="paused"||m.state==
   return `<div class="queued"><span>${planned}/${o.members.length} planned · ${q} question${q===1?"":"s"} for you</span><button class="btn go" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button></div>`};
 // The gauge is the members' average; a note is one member's own, so it says whose.
 const noteOf=o=>{if(!o.note)return "No progress reported yet.";const m=o.members.find(x=>x.address===o.note_from);
-  return (m&&o.members.length>1?`<b>${esc(label(o,m))} ${m.progress}%:</b> `:"")+esc(o.note)};
+  return (m&&o.members.length>1?`<b>${esc(label(o,m))} ${m.progress}%:</b> `:"")+linked(o.note,o.id)};
 const own=m=>m.done?"":m.progress!=null?` · ${m.progress}%`:"";
 const healthPill=o=>{const h=HEALTH[o.health]||["active",o.health];return `<span class="health" data-h="${h[0]}">${h[1]}${o.health==="stalled"?" · quiet "+ago(o.quiet_seconds).replace(" ago",""):""}</span>`};
 const chip=(o,m,cur)=>`<button class="chip" style="${pc(m.project)}" data-state="${m.state}" data-member="${esc(m.address)}" ${cur?'aria-current="true"':""} data-cmd="window.focus" data-args="${A({orch:o.id,member:m.address})}"><span class="dot"></span>${esc(label(o,m))}<span class="st">${STATE_LABEL[m.state]||m.state}${own(m)}</span></button>`;
-const askBox=a=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${esc(a.question)}</p>
+const askBox=(a,o)=>`<div class="ask ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from)}</span><p>${linked(a.question,o&&o.id)}</p>
   ${a.choices.length?`<div class="choices">${a.choices.map(c=>`<button class="btn" data-cmd="ask.answer" data-args="${A({ask:a.id,text:c})}">${esc(c)}</button>`).join("")}</div>`:""}
   <form data-ask="${a.id}"><input class="field" placeholder="Type an answer" aria-label="Answer"><button class="btn">Answer</button>${dismissBtn(a)}</form></div>`;
 const dismissBtn=a=>`<button type="button" class="btn later" data-cmd="ask.dismiss" data-args="${A({ask:a.id})}" title="Close it without an answer; the agent is told to go on with its own judgment">Dismiss</button>`;
 // On a wall card a question is one short row, so a long one never stretches the card; Answer opens the
 // orchestration, where the whole question and its choices are.
 const ASKS_ON_CARD=2;
-const askRow=(o,a)=>`<div class="askrow ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from.split("/")[0])}</span><p title="${esc(a.question)}">${esc(a.question)}</p>
+const askRow=(o,a)=>`<div class="askrow ${a.blocking?"blocking":""}"><span class="who">${a.blocking?"Blocked on you":"Question"} · ${esc(a.from.split("/")[0])}</span><p title="${esc(a.question)}">${linked(a.question,o.id)}</p>
   <span class="acts"><button class="btn" data-cmd="orch.open" data-args="${A({orch:o.id})}">Answer</button>${dismissBtn(a)}</span></div>`;
 const cardAsks=o=>{const q=humanAsks(o),more=q.length-ASKS_ON_CARD;return q.length?`<div class="askrows">${q.slice(0,ASKS_ON_CARD).map(a=>askRow(o,a)).join("")}${more>0?`<button class="more" data-cmd="orch.open" data-args="${A({orch:o.id})}">+${more} more question${more===1?"":"s"}</button>`:""}</div>`:""};
 
@@ -289,14 +319,14 @@ function orchView(){
       (o.health==="finished"||m.address===o.lead?"":`<button data-cmd="member.remove" data-args="${A({orch:o.id,member:m.address})}" title="Take this agent out of the orchestration: its session is stopped and it leaves the list; the timeline keeps its work">Remove</button>`)+
       (w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):"")),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
-    side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(askBox).join("")}</div></div>`:""}
+    side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(a=>askBox(a,o)).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>`,
-    tl:el=>timeline(el,o.timeline)}};
+    tl:el=>timeline(el,o.timeline,o.id)}};
 }
 
 // The rail's timeline, row by row: a message row holds its MCP Apps view (apphost.js), so rows already shown are
 // never rebuilt, only new ones added and gone ones removed.
-function timeline(el,rows){
+function timeline(el,rows,orch){
   if(!rows.length){if(!el._empty){el.innerHTML=`<p class="desc">Nothing yet.</p>`;el._empty=true}return}
   if(el._empty){el.innerHTML="";el._empty=false}
   const want=rows.slice().reverse(),keep=new Set(want.map(r=>String(r.seq)));
@@ -312,7 +342,7 @@ function timeline(el,rows){
     if(!row){
       row=document.createElement("div");row.className="row";row.dataset.seq=r.seq;
       row.innerHTML=`<span class="t">${clock(r.ts)}</span><span class="k" data-k="${r.kind}">${esc(r.kind)}</span>`
-        +(r.view?"":`<span>${esc(r.text)}<br><span class="route">${esc(r.from||"")}${r.to?" → "+esc(r.to):""}</span></span>`);   // the view shows its own route
+        +(r.view?"":`<span>${linked(r.text,orch)}<br><span class="route">${esc(r.from||"")}${r.to?" → "+esc(r.to):""}</span></span>`);   // the view shows its own route
       if(r.view){row.dataset.view="1";const box=document.createElement("div");box.className="mview";box.textContent=r.text;row.appendChild(box);HOST.watch(box,r.seq)}
       prev?prev.after(row):el.prepend(row);
     }
