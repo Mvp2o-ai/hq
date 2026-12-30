@@ -82,6 +82,10 @@ class FakeHarness:
     def transcript(self, session):
         return self.transcripts.get(session)
 
+    def last_reply(self, session):
+        path = self.transcripts.get(session)
+        return harness.transcripts.reader("claude-jsonl").last_reply(path) if path else None
+
     def restarts(self, session):
         return self.restart_ring and not self.queues and session.process != ""
 

@@ -16,6 +16,8 @@ import subprocess
 import termios
 import time
 
+from .. import harness
+
 KEEP_BYTES = 512 * 1024
 MAX_IDLE_ATTACHES = 12      # attach views nobody is watching; the oldest are closed (the session lives on)
 # Private modes a replay restores, the screen first. Claude's attach view sets 1049 (the full-screen buffer) only at
@@ -26,9 +28,8 @@ _MODE = re.compile(rb"\x1b\[\?([0-9;]+)([hl])|\x1bc")
 
 
 def child_env() -> dict[str, str]:
-    """The desk speaks as the person; what runs in its windows must not inherit that or a Claude identity."""
-    env = {k: v for k, v in os.environ.items()
-           if not (k.startswith("CLAUDE_CODE_") or k in ("CLAUDECODE", "CLAUDE_PID", "HQ_ADDRESS", "HQ_NO_RING"))}
+    """The desk speaks as the person; what runs in its windows must not inherit that or any session's identity."""
+    env = harness.child_env()
     env.update(TERM="xterm-256color", COLORTERM="truecolor")
     return env
 
