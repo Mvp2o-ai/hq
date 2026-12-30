@@ -94,6 +94,8 @@ class FakeHarness:
         self.live[session.session] = "busy"
 
     def ring(self, session, prompt):
+        if session.kind == "interactive":
+            return None                      # as Claude Code's profile: a person is at its keyboard
         if self.queues and self.queue_fails:
             raise HQError("the queue did not take it")
         if self.queues:
@@ -926,6 +928,30 @@ class Stalled(HQTest):
         self.assertEqual(len(self.ping(140)), 1)
         self.assertEqual(len(self.pings()), 2)
         self.assertIn(f"hq/stall  stall: hub/{self.oid}: quiet", self.hq("orch", "show", self.oid))
+
+    def test_a_lead_the_ring_cannot_reach_is_asked_about_instead(self):
+        """A lead in an open Terminal tab is never rung: the person is asked to reach it, once."""
+        self.fake.kinds["lead-s"] = "interactive"
+        notes = self.ping(16)
+        self.assertEqual(self.fake.rung, [], "an interactive session is not rung")
+        [a] = self.as_json("asks")
+        self.assertEqual(a["from"], f"hub/{self.oid}")
+        self.assertIn("could not wake its lead", a["question"])
+        self.assertIn("hq bring lead-s", a["question"])
+        self.assertTrue(any("asked" in n for n in notes), notes)
+        self.assertEqual(self.ping(40), [], "the open ask holds it: not asked again")
+        self.assertEqual(len(self.as_json("asks")), 1)
+
+    def test_a_lead_with_no_session_is_asked_about(self):
+        core.append({"kind": "orch.start", "orch": "rev-1", "title": "Review: x", "description": "",
+                     "accent": "#5cc8ff", "lead": "api/rev-1"})
+        core.append({"kind": "orch.member", "orch": "rev-1", "address": "api/rev-1", "role": "lead",
+                     "harness": None, "session": None})
+        self.fake.live["lead-s"] = "busy"            # the other orchestration is at work
+        self.ping(16)
+        [a] = [a for a in self.as_json("asks") if a["from"] == "api/rev-1"]
+        self.assertIn("it has no session", a["question"])
+        self.assertEqual(self.fake.resumed, [])
 
     def test_the_once_per_stall_rule_is_in_the_log(self):
         """A restarted cockpit reads the same log: the ping it already sent stays sent."""

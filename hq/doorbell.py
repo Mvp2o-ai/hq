@@ -154,9 +154,9 @@ def wake(snap: state.Snapshot, pairs, sender: str, prompt: str, seq: int | None 
                 notes.append(f"could not wake {m.address}: {exc}")
             continue
         if how is None:
-            if member_state == "paused":
-                notes.append(f"{m.address} is paused in an open {live.kind} session; "
-                             "it reads the mail on its next turn")
+            where = (f"in an open {live.kind} session, which hq does not ring" if live.kind == "interactive"
+                     else "and cannot be rung now")
+            notes.append(f"{m.address} is {member_state} {where}; it reads the mail on its next turn")
             continue
         core.append({"kind": "wake", "orch": o.id, "from": sender, "to": m.address, "session": m.session, "how": how,
                      **({"seq": seq} if seq is not None else {})})

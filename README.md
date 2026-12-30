@@ -185,6 +185,8 @@ steps; `{{key}}` in it is filled from `[listeners.<name>]` in your config. Then:
   question, nobody paused on you). Its lead alone is woken with a fixed reminder: make sure every member
   ended its turn properly, with a current status and an `ask` if it needs you, and stand down the finished
   ones. Once per stall: nothing again until it moves and goes quiet again. The timeline shows each ping.
+  A lead hq cannot wake (open in a Terminal tab, which hq never rings, or left without a session by a
+  launch that did not finish) is not left sitting there: you get a question saying so and how to reach it.
 - **Housekeeping** (on with the cockpit, at most one model turn an hour). Every `housekeep.every` (1h) one
   headless turn of your default agent CLI, with no tools, reads every active orchestration's title,
   description, members and statuses (never transcripts or code) and names possible conflicts, overlap or
