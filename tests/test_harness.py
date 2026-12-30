@@ -33,6 +33,8 @@ class FakeDaemon:
     def __init__(self, path: str):
         self.path, self.calls, self.threads, self.turns = path, [], {}, {}
         self.n = 0
+        self.config: dict = {}                   # the person's own Codex config, as config/read gives it
+        self.fail: set[str] = set()              # methods that fail
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(path)
         self.sock.listen(8)
@@ -89,8 +91,12 @@ class FakeDaemon:
             conn.sendall(bytes([0x81]) + size + out)
 
     def answer(self, method, p):
+        if method in self.fail:
+            raise KeyError(f"{method} failed")
         if method == "initialize":
             return {"userAgent": "fake"}
+        if method == "config/read":
+            return {"config": self.config, "origins": {}}
         if method == "thread/start":
             self.n += 1
             tid = f"thread-{self.n}"
@@ -134,7 +140,7 @@ PROFILE = {
     "identity_env": ["BOX_TOOL"], "can": ["list", "launch", "resume", "stop", "remove", "ring", "deliver",
                                             "worktree", "permission_mode"],
     "commands": {"serve": ["daemon", "start"]},
-    "thread": {"env": ["shell", "set"], "env_exclude": ["shell", "exclude"], "writable": ["sandbox", "roots"]},
+    "thread": {"env": ["shell", "set"], "env_exclude": ["shell", "exclude"]},
     "permission_modes": {"plan": {"sandbox": "read-only", "approvalPolicy": "never"}},
     "status": {"active": "busy", "waitingOnApproval": "waiting", "idle": "idle", "notLoaded": ""},
 }
@@ -158,14 +164,16 @@ class AppServerHost(unittest.TestCase):
         return [p for m, p in self.daemon.calls if m == method]
 
     def test_launch_starts_a_thread_with_its_env_settings_and_first_turn(self):
+        self.daemon.config = {"shell": {"set": {"EDITOR": "vi"}, "exclude": ["AWS_*"]}}      # the person's own
         with mock.patch.object(harness, "identity_env", return_value=["HQ_ADDRESS", "CLAUDE_CODE_*", "BOX_THREAD"]):
             s = self.a.launch("/work", "studio", {"HQ_ADDRESS": "web/t1"}, "go", permission_mode="plan")
         [start] = self.calls("thread/start")
         self.assertEqual(start["cwd"], "/work")
-        self.assertEqual(start["config"]["shell"]["set"], {"HQ_ADDRESS": "web/t1"})
-        # every other identity is kept out of the thread's shell; its own and the one it is given stay
-        self.assertEqual(start["config"]["shell"]["exclude"], ["CLAUDE_CODE_*"])
-        self.assertEqual(start["config"]["sandbox"]["roots"], [str(self.home)])
+        self.assertEqual(start["config"]["shell"]["set"], {"EDITOR": "vi", "HQ_ADDRESS": "web/t1"})
+        # every other identity (and an hq home not given) is kept out of the thread's shell, beside the person's
+        # own excludes; its own identity and the address it is given stay
+        self.assertEqual(start["config"]["shell"]["exclude"], ["AWS_*", "CLAUDE_CODE_*", "HQ_HOME"])
+        self.assertNotIn("sandbox", start["config"])                 # nothing of hq's home is opened
         self.assertEqual((start["sandbox"], start["approvalPolicy"]), ("read-only", "never"))
         self.assertEqual(self.calls("turn/start")[0]["input"], [{"type": "text", "text": "go"}])
         self.assertEqual(self.calls("thread/name/set")[0]["name"], "studio")
@@ -205,6 +213,31 @@ class AppServerHost(unittest.TestCase):
         # the daemon forgot the thread's settings: hq sends them again
         self.assertEqual((resume["config"]["shell"]["set"], resume["sandbox"]), ({"HQ_ADDRESS": "web/t1"}, "read-only"))
         self.assertEqual(self.calls("turn/start")[-1]["input"][0]["text"], "mail")
+
+    def test_an_idle_thread_the_daemon_let_go_meanwhile_is_resumed(self):
+        self.a.launch("/work", "studio", {}, "go")
+        self.daemon.threads["thread-1"]["status"] = {"type": "idle"}
+        live = self.a.sessions()[0]
+        self.daemon.threads["thread-1"]["status"] = {"type": "notLoaded"}      # unloaded after it was listed
+        self.assertEqual(self.a.ring(live, "mail"), "resumed")
+
+    def test_a_launch_whose_first_turn_fails_leaves_no_thread_behind(self):
+        self.daemon.fail.add("turn/start")
+        with self.assertRaises(HQError):
+            self.a.launch("/work", "studio", {}, "go")
+        self.assertEqual((self.a._threads(), self.calls("thread/archive")), ({}, [{"threadId": "thread-1"}]))
+
+    def test_a_broken_state_file_is_an_error_not_an_empty_list(self):
+        self.a.launch("/work", "studio", {}, "go")
+        self.a._state_path().write_text("{half")
+        with self.assertRaises(HQError):
+            self.a.sessions()
+
+    def test_a_dead_daemons_socket_means_nothing_runs(self):
+        self.a.launch("/work", "studio", {}, "go")
+        self.daemon.close()                          # the socket file stays, nothing answers
+        [s] = self.a.sessions()
+        self.assertEqual(s.process, "")
 
     def test_resume_refuses_a_running_thread(self):
         self.a.launch("/work", "studio", {}, "go")

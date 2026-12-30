@@ -4,9 +4,14 @@
 // voice (Needle) will call the same list. Only the focused window is a live terminal.
 
 const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Paused",done:"Stood down",stopped:"Stopped",unknown:"Unknown"};
+// The harnesses hq lists, from the server ({name, title, default, launch}): what each is called, and which can start
+// a new agent here.
+const harnesses=()=>(S.data&&S.data.harnesses)||[];
+const harnessTitle=n=>(harnesses().find(h=>h.name===n)||{}).title||n||"";
+const harnessOptions=()=>harnesses().map(h=>`<option value="${esc(h.name)}"${h.default?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)}${h.launch?"":" (not installed)"}</option>`).join("");
 const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
-const MODES=[["","Claude Code's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
+const MODES=[["","The harness's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
 
 const S={data:null,view:"wall",orch:null,focus:null,session:null,window:null,max:false,pal:false,dlg:false,online:false,closed:false,finished:false};
 const LOG=[];
@@ -149,8 +154,8 @@ function connectTerm(){
     const m=JSON.parse(e.data);
     // A Claude window ends when its session stops (a restart, or someone stopped it). It reattaches when the
     // session list shows the session running again (reattachWhenRunning, on every state push).
-    const claude=wid.startsWith("claude:");
-    if(claude&&(m.t==="exit"||m.t==="error")){T.waiting=true;termMsg("The session is not running; this window reattaches when it runs again.","Reattach");return}
+    const agent=wid.startsWith("agent:");
+    if(agent&&(m.t==="exit"||m.t==="error")){T.waiting=true;termMsg("The session is not running; this window reattaches when it runs again.","Reattach");return}
     if(m.t==="exit")termMsg("This window's program has ended.","Reopen");
     else if(m.t==="error")termMsg(m.text);
   };
@@ -163,7 +168,7 @@ function sessionRunning(sid){
   return !!live&&live.process!=="";      // a stopped session has no process; null: its harness does not say
 }
 function reattachWhenRunning(){
-  if(T.term&&T.waiting&&T.wid.startsWith("claude:")&&sessionRunning(T.wid.slice(7))){T.waiting=false;termMsg(null);connectTerm()}
+  if(T.term&&T.waiting&&T.wid.startsWith("agent:")&&sessionRunning(T.wid.slice(6))){T.waiting=false;termMsg(null);connectTerm()}
 }
 function termMsg(text,button){
   let el=T.host&&T.host.parentNode&&T.host.parentNode.querySelector(".term-msg");
@@ -236,7 +241,7 @@ const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">
 // not and the one thing to do about it.
 function windowOf(m){
   const live=m.live;
-  if(live&&live.attachable)return{wid:"claude:"+m.session};
+  if(live&&live.attachable)return{wid:"agent:"+m.session};
   if(live){
     const waiting=D().bringing.includes(m.session);
     const h=hostOf(live);
@@ -320,7 +325,7 @@ function orchView(){
       <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health==="received"?` · <button class="back" style="margin:0" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
       <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
     tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
-    winbar:winbar(label(o,m),`${m.role} · ${m.harness==="claude"||!m.harness?"Claude Code":m.harness}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
+    winbar:winbar(label(o,m),`${m.role} · ${harnessTitle(m.harness)}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
       m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"],false,
       (o.health==="finished"||m.address===o.lead?"":`<button data-cmd="member.remove" data-args="${A({orch:o.id,member:m.address})}" title="Take this agent out of the orchestration: its session is stopped and it leaves the list; the timeline keeps its work">Remove</button>`)+
       (w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):"")),
@@ -367,7 +372,7 @@ function singleView(){
     const s=D().sessions.find(x=>x.session===S.session);
     if(!s)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
     name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":hostOf(s)}`;state=s.state;theme=colorOf(s.project);
-    w=s.kind==="background"?{wid:"claude:"+s.session}:{title:"Open in "+hostOf(s),text:`Bring it here: ${endIn(hostOf(s))}, and it continues here.`,cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session,host:hostOf(s)};
+    w=s.kind==="background"?{wid:"agent:"+s.session}:{title:"Open in "+hostOf(s),text:`Bring it here: ${endIn(hostOf(s))}, and it continues here.`,cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session,host:hostOf(s)};
   }
   return{wid:w.wid,theme,big:S.max,
    skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn home" data-cmd="dashboard.show">← Cockpit</button></div>
@@ -512,7 +517,7 @@ function dialog(){
   <label>Description<textarea id="new-desc" rows="2" required placeholder="What gets built, in a sentence"></textarea></label>
   <label>Lead project (a new session starts there and runs the orchestration)<select id="new-lead">${ps.map(p=>`<option>${esc(p.repo)}</option>`).join("")}</select></label>
   <div class="checks"><span class="desc">Members (the lead briefs and launches each, in its own worktree)</span>${ps.map(p=>`<label style="${pc(p.repo)}"><input type="checkbox" value="${esc(p.repo)}"> ${esc(p.repo)}</label>`).join("")}</div>
-  <label>Harness<select id="new-harness"><option value="claude">Claude Code</option><option disabled>Codex (later)</option><option disabled>Cursor (later)</option></select></label>
+  <label>Harness<select id="new-harness">${harnessOptions()}</select></label>
   <label>Permission mode for the lead<select id="new-mode">${MODES.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
   <label>Max wait for a reply<select id="new-wait"><option>1h</option><option>30m</option><option>2h</option></select></label>
   <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;

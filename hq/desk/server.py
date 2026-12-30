@@ -32,6 +32,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import time
@@ -138,6 +139,7 @@ class Desk:
             if s["project"] and s["project"] not in data["colors"]:
                 c = projects.color(s["project"])
                 data["colors"][s["project"]] = {"bg": c["bg"], "fg": c["fg"], "cursor": c["cursor"]}
+        data["harnesses"] = _harnesses()
         data["projects"] = projects.known()
         for p in data["projects"]:
             data["colors"].setdefault(p["repo"], {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]})
@@ -183,9 +185,14 @@ class Desk:
         lines: list[str] = []
         if live is not None and live.kind == "background":
             try:
-                argv = harness.adapter(live.harness).command("logs", handle=live.handle, session=live.session)
-                raw = subprocess.run(argv, capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
-                lines = _screen_lines(raw, count)
+                adapter = harness.adapter(live.harness)
+                if "logs" in adapter.can:
+                    argv = adapter.command("logs", handle=live.handle, session=live.session)
+                    raw = subprocess.run(argv, capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+                    lines = _screen_lines(raw, count)
+                else:                       # no screen to read: its last words instead
+                    said = harness.last_reply(live)
+                    lines = [l for l in (said[1] if said else "").splitlines() if l.strip()][-count:]
             except (OSError, subprocess.SubprocessError, HQError):
                 pass
         self.lines[session_id] = (time.monotonic(), lines)
@@ -201,6 +208,19 @@ class Desk:
             self.terms.close(a["window"])
             return {}
         return actions.run(name, a)
+
+
+def _harnesses() -> list[dict]:
+    """The harnesses hq lists, what people call them, and whether one can be launched here (its CLI installed)."""
+    out = []
+    for name in harness.enabled():
+        try:
+            a = harness.adapter(name)
+        except HQError:
+            continue
+        out.append({"name": name, "title": harness.title(name), "default": name == harness.default(),
+                    "launch": "launch" in a.can and bool(shutil.which(getattr(a, "binary", [name])[0]))})
+    return out
 
 
 def _live_json(live: harness.Session | None) -> dict | None:
@@ -363,7 +383,7 @@ def make_app(desk: Desk) -> web.Application:
         if not term.alive:
             await ws.send_json({"t": "exit", "code": term.exit_code})
         term.viewers.add(ws)
-        session = wid.removeprefix("claude:") if wid.startswith("claude:") else None
+        session = wid.removeprefix("agent:") if wid.startswith("agent:") else None
         marked = 0.0
         try:
             async for msg in ws:
@@ -474,8 +494,8 @@ async def open_term(desk: Desk, wid: str):
     term = desk.terms.get(wid)
     if term is not None and (term.alive or term.kind == "shell"):
         return term
-    if wid.startswith("claude:"):
-        sid = wid.removeprefix("claude:")
+    if wid.startswith("agent:"):
+        sid = wid.removeprefix("agent:")
         sessions, _ = await asyncio.to_thread(harness.all_sessions)
         live = next((s for s in sessions if s.session == sid), None)
         if live is None:

@@ -29,12 +29,12 @@ attach = ["resume", "--remote", "unix://", "{session}"]   # the TUI on the daemo
 [thread]
 # Sent with every thread/start and thread/resume (the daemon keeps a thread's conversation, not these).
 # The session's environment (HQ_ADDRESS) goes in the thread's shell environment, and every other harness's
-# identity is excluded from it: a thread's shell otherwise inherits the daemon's environment.
+# identity is excluded from it: a thread's shell otherwise inherits the daemon's environment. The person's own
+# `set` and `exclude` are kept. hq opens nothing to the sandbox (its home holds what it runs: profiles, config):
+# an `hq` command that writes asks to leave the sandbox, which the person's approval settings or a permission
+# mode decide.
 env         = ["shell_environment_policy", "set"]
 env_exclude = ["shell_environment_policy", "exclude"]
-# hq's home is writable from the sandbox: `hq` itself (mail read marks, status) writes there. Nothing else is
-# widened; the person's own sandbox and approval settings apply unless a permission mode says otherwise.
-writable    = ["sandbox_workspace_write", "writable_roots"]
 
 [permission_modes]                     # hq's modes as Codex thread settings
 manual            = { sandbox = "workspace-write", approvalPolicy = "on-request", approvalsReviewer = "user" }

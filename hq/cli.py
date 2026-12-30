@@ -743,7 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief-file")
     sp.add_argument("--harness", choices=harness.names(), help="with --lead; default: harnesses.default in config.toml")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
-                    help="with --lead; default: Claude Code's own setting")
+                    help="with --lead; default: the harness's own setting")
     sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
     sp.add_argument("project")
     sp.add_argument("--role", default="member")
@@ -759,7 +759,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-worktree", action="store_true",
                     help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
-                    help="default: Claude Code's own setting")
+                    help="default: the harness's own setting")
     sp = cmd(orch, "seat", cmd_orch_seat, "put an existing session into an orchestration, yourself included, as a "
              "new member or in place of one (--replace; the old session is stopped). A Terminal session moves to "
              "the cockpit once the person types /exit there", True)

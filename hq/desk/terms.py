@@ -1,6 +1,6 @@
 """Terminals the cockpit owns: one pseudo-terminal per window, outliving any page that shows it.
 
-A Claude window runs `claude attach <id>`: the real Claude Code screen. A shell window runs the
+An agent window runs its harness's attach command (`claude attach <id>`, `codex resume --remote unix:// <id>`): the CLI's real screen. A shell window runs the
 login shell. Output is kept (the last 512 KB) and replayed to a page that connects later, after the
 screen and input modes the program has on: a program sets them once, so they fall out of the kept tail.
 """
@@ -153,11 +153,11 @@ class Terms:
         return self.all.get(wid)
 
     def attach(self, session_id: str, argv: list[str], cwd: str, title: str) -> Term:
-        wid = f"claude:{session_id}"
+        wid = f"agent:{session_id}"
         term = self.all.get(wid)
         if term is None or not term.alive:
             self._trim()
-            term = self.all[wid] = Term(wid, "claude", argv, cwd or os.path.expanduser("~"), title)
+            term = self.all[wid] = Term(wid, "agent", argv, cwd or os.path.expanduser("~"), title)
         return term
 
     def shell(self, cwd: str) -> Term:
@@ -178,7 +178,7 @@ class Terms:
             term.close()
 
     def _trim(self) -> None:
-        idle = sorted((t for t in self.all.values() if t.kind == "claude" and not t.viewers),
+        idle = sorted((t for t in self.all.values() if t.kind == "agent" and not t.viewers),
                       key=lambda t: t.last_viewed)
         for t in idle[:max(0, len(idle) - MAX_IDLE_ATTACHES + 1)]:
             self.close(t.wid)

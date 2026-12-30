@@ -35,8 +35,12 @@ class Client:
         if b" 101 " not in status:
             self.s.close()
             raise HQError(f"{path} refused the WebSocket: {status.decode(errors='replace')}")
-        self.call("initialize", {"clientInfo": {"name": client_name, "version": version}})
-        self.notify("initialized")
+        try:
+            self.call("initialize", {"clientInfo": {"name": client_name, "version": version}})
+            self.notify("initialized")
+        except HQError:
+            self.s.close()
+            raise
 
     def __enter__(self):
         return self

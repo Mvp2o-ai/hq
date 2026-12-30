@@ -331,7 +331,7 @@ class DeskTest(HQTest):
         self.keyed()
 
         async def go():
-            ws = await self.client.ws_connect("/ws/term?window=claude:gone", headers={"Origin": self.origin})
+            ws = await self.client.ws_connect("/ws/term?window=agent:gone", headers={"Origin": self.origin})
             msg = await asyncio.wait_for(ws.receive_json(), 5)
             await ws.close()
             return msg

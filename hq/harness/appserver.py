@@ -15,6 +15,7 @@ thread settings), [status] (the daemon's thread states as hq's process words).
 from __future__ import annotations
 
 import copy
+import fcntl
 import json
 import os
 import subprocess
@@ -25,6 +26,12 @@ from .. import __version__, core
 from ..core import HQError
 from .base import Base, Session, fill
 from .rpc import Client
+
+
+def _get(tree: dict, path: list[str]):
+    for key in path:
+        tree = tree.get(key) if isinstance(tree, dict) else None
+    return tree
 
 
 def _set(tree: dict, path: list[str], value) -> None:
@@ -43,27 +50,38 @@ class AppServer(Base):
 
     def client(self, start: bool = False) -> Client:
         """A connection to the daemon. `start`: start it first when it is not running (`commands.serve`), with no
-        session's identity in its environment: every thread's shell inherits the daemon's."""
-        if start and not os.path.exists(self.socket):
-            from . import child_env
-            serve = self.p.get("commands", {}).get("serve")
-            if not serve:
-                raise HQError(f"{self.name}'s daemon is not running, and its profile has no commands.serve to start it.")
-            # It serves every thread, so it carries no one's hq home either; a thread that needs one is given it.
-            env = {k: v for k, v in child_env().items() if k != "HQ_HOME"}
+        session's identity in its environment: every thread's shell inherits the daemon's. A socket left by a daemon
+        that died counts as not running."""
+        if os.path.exists(self.socket):
             try:
-                out = subprocess.run([*self.binary, *fill(serve, {})], capture_output=True, text=True, timeout=60,
-                                     env=env, stdin=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError) as exc:
-                raise HQError(f"{self.name} could not start its daemon: {exc}") from exc
-            if out.returncode != 0:
-                raise HQError(f"{self.name} could not start its daemon: {(out.stderr or out.stdout).strip()[-300:]}")
-            until = time.monotonic() + 15
-            while not os.path.exists(self.socket) and time.monotonic() < until:
-                time.sleep(0.2)
+                return Client(self.socket, self.server.get("client", "hq"), __version__)
+            except HQError:
+                if not start:
+                    raise
+        if start:
+            self._serve()
         if not os.path.exists(self.socket):
             raise HQError(f"{self.name}'s daemon is not running (no {self.socket}).")
         return Client(self.socket, self.server.get("client", "hq"), __version__)
+
+    def _serve(self) -> None:
+        """Start the daemon (`commands.serve`) and wait for its socket."""
+        from . import child_env
+        serve = self.p.get("commands", {}).get("serve")
+        if not serve:
+            raise HQError(f"{self.name}'s daemon is not running, and its profile has no commands.serve to start it.")
+        # It serves every thread, so it carries no one's hq home either; a thread that needs one is given it.
+        env = {k: v for k, v in child_env().items() if k != "HQ_HOME"}
+        try:
+            out = subprocess.run([*self.binary, *fill(serve, {})], capture_output=True, text=True, timeout=60,
+                                 env=env, stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HQError(f"{self.name} could not start its daemon: {exc}") from exc
+        if out.returncode != 0:
+            raise HQError(f"{self.name} could not start its daemon: {(out.stderr or out.stdout).strip()[-300:]}")
+        until = time.monotonic() + 15
+        while not os.path.exists(self.socket) and time.monotonic() < until:
+            time.sleep(0.2)
 
     # ----- What hq keeps per thread ---------------------------------------------------
 
@@ -73,27 +91,41 @@ class AppServer(Base):
         return folder / f"{self.name}.json"
 
     def _threads(self) -> dict[str, dict]:
+        path = self._state_path()
         try:
-            return json.loads(self._state_path().read_text())
-        except (OSError, ValueError):
+            text = path.read_text()
+        except FileNotFoundError:
             return {}
+        except OSError as exc:
+            raise HQError(f"cannot read {path}: {exc}") from exc
+        try:
+            return json.loads(text) if text.strip() else {}
+        except ValueError as exc:
+            raise HQError(f"{path} is not valid JSON ({exc}); hq will not guess which threads are its own.") from exc
+
+    def _change(self, change) -> None:
+        """Change the kept threads under a lock (launches and rings run in several processes at once), written
+        whole or not at all."""
+        path = self._state_path()
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            threads = self._threads()
+            change(threads)
+            tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(threads, indent=1))
+            os.replace(tmp, path)
 
     def _keep(self, thread: str, **record) -> None:
-        threads = self._threads()
-        threads[thread] = {**threads.get(thread, {}), **record}
-        path = self._state_path()
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(threads, indent=1))
-        os.replace(tmp, path)
+        self._change(lambda threads: threads.__setitem__(thread, {**threads.get(thread, {}), **record}))
 
     def _forget(self, thread: str) -> None:
-        threads = self._threads()
-        if threads.pop(thread, None) is not None:
-            self._state_path().write_text(json.dumps(threads, indent=1))
+        self._change(lambda threads: threads.pop(thread, None))
 
-    def _settings(self, cwd: str, env: dict[str, str], permission_mode: str | None) -> dict:
+    def _settings(self, c: Client, cwd: str, env: dict[str, str], permission_mode: str | None) -> dict:
         """thread/start's (and thread/resume's) settings: the profile's [thread] settings, the permission mode's,
-        and the environment, which replaces any session identity the daemon itself carries."""
+        and the environment, which replaces any session identity the daemon itself carries. A thread's config
+        replaces lists rather than adding to them, so the person's own settings at those places (read from the
+        daemon) are kept and hq's added to them."""
         spec = self.p.get("thread", {})
         out = copy.deepcopy(spec.get("settings", {}))
         if permission_mode:
@@ -103,14 +135,15 @@ class AppServer(Base):
                               f"{', '.join(self.p.get('permission_modes', {}))}.")
             out.update(copy.deepcopy(mode))
         config = out.setdefault("config", {})
+        theirs = c.call("config/read", {"cwd": cwd}).get("config", {}) if spec.get("env") or spec.get("env_exclude") else {}
         if spec.get("env"):
-            _set(config, spec["env"], dict(env))
+            _set(config, spec["env"], {**(_get(theirs, spec["env"]) or {}), **env})
         if spec.get("env_exclude"):
             from . import identity_env
             own = {self.p.get("session_env"), *self.p.get("identity_env", [])}
-            _set(config, spec["env_exclude"], [p for p in identity_env() if p not in env and p not in own])
-        if spec.get("writable"):
-            _set(config, spec["writable"], [str(core.home())])   # hq's own home: `hq` itself writes there
+            # hq's home too, unless given: a daemon started outside hq may carry someone's
+            ours = [p for p in [*identity_env(), "HQ_HOME"] if p not in env and p not in own]
+            _set(config, spec["env_exclude"], list(dict.fromkeys([*(_get(theirs, spec["env_exclude"]) or []), *ours])))
         out["cwd"] = cwd
         return out
 
@@ -132,18 +165,23 @@ class AppServer(Base):
         threads = self._threads()
         if not threads:
             return []
-        rows: dict[str, dict] = {}
+        rows: dict[str, dict] | None = None             # None: the daemon is down (or died), so nothing runs
         if os.path.exists(self.socket):
-            with self.client() as c:
-                ids = list(threads)
-                for i in range(0, len(ids), 100):
-                    for row in c.call("thread/list", {"includedThreadIds": ids[i:i + 100],
-                                                      "limit": 100, "sourceKinds": []}).get("data", []):
-                        rows[row["id"]] = row
+            try:
+                c = self.client()
+            except HQError:
+                c = None
+            if c is not None:
+                with c:
+                    rows, ids = {}, list(threads)
+                    for i in range(0, len(ids), 100):
+                        for row in c.call("thread/list", {"includedThreadIds": ids[i:i + 100],
+                                                          "limit": 100, "sourceKinds": []}).get("data", []):
+                            rows[row["id"]] = row
         found = []
         for tid, kept in threads.items():
-            row = rows.get(tid, {})
-            if not row and os.path.exists(self.socket):
+            row = (rows or {}).get(tid, {})
+            if not row and rows is not None:
                 continue
             process = self._process(row.get("status"))
             if kept.get("stopped") and process not in ("busy", "waiting"):
@@ -168,14 +206,21 @@ class AppServer(Base):
             cwd = make_worktree(cwd, worktree)
         if permission_mode and "permission_mode" not in self.can:
             raise HQError(f"{self.name} cannot take a permission mode.")
-        settings = self._settings(cwd, env, permission_mode)
         with self.client(start=True) as c:
-            thread = c.call("thread/start", settings)["thread"]
+            thread = c.call("thread/start", self._settings(c, cwd, env, permission_mode))["thread"]
             tid = thread["id"]
             self._keep(tid, cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
-            if name:
-                c.call("thread/name/set", {"threadId": tid, "name": name})
-            c.call("turn/start", {"threadId": tid, "input": _text(prompt)})
+            try:
+                if name:
+                    c.call("thread/name/set", {"threadId": tid, "name": name})
+                c.call("turn/start", {"threadId": tid, "input": _text(prompt)})
+            except HQError:
+                self._forget(tid)               # a thread with no work is not hq's to list
+                try:
+                    c.call("thread/archive", {"threadId": tid})
+                except HQError:
+                    pass
+                raise
         return Session(self.name, tid, tid, cwd, name, "background", "busy", time.time(), "busy")
 
     def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None:
@@ -186,8 +231,8 @@ class AppServer(Base):
         if live is not None and live.process in ("busy", "waiting"):
             raise HQError(f"{session[:8]} is running a turn; ring it instead of resuming it.")
         where = cwd or kept.get("cwd")
-        settings = self._settings(where, kept.get("env") or {}, kept.get("permission_mode")) if where else {}
         with self.client(start=True) as c:
+            settings = self._settings(c, where, kept.get("env") or {}, kept.get("permission_mode")) if where else {}
             thread = c.call("thread/resume", {"threadId": session, "excludeTurns": True, **settings})["thread"]
             self._keep(session, cwd=thread.get("cwd") or where or "", name=kept.get("name") or thread.get("name") or "",
                        env=kept.get("env") or {}, permission_mode=kept.get("permission_mode"),
@@ -231,7 +276,9 @@ class AppServer(Base):
         return False                        # nothing here ever restarts a session to hand it mail
 
     def restart(self, session: Session, prompt: str) -> None:
-        raise HQError(f"{self.name} never restarts a session to ring it.")
+        """The ring of last resort, after a delivery failed: nothing is restarted here, it is rung again."""
+        if self.ring(session, prompt) is None:
+            raise HQError(f"{session.session[:8]} is waiting on a person; not rung.")
 
     def ring(self, session: Session, prompt: str) -> str | None:
         """Hand a prompt to a thread: into its running turn ("queued"), a new turn when it sits idle in the daemon
@@ -247,8 +294,14 @@ class AppServer(Base):
         if session.process == "":
             self.resume(session.session, prompt, session.cwd or None)
             return "resumed"
-        with self.client() as c:
-            c.call("turn/start", {"threadId": session.session, "input": _text(prompt)})
+        try:
+            with self.client() as c:
+                c.call("turn/start", {"threadId": session.session, "input": _text(prompt)})
+        except HQError as exc:
+            if "not found" not in str(exc):
+                raise
+            self.resume(session.session, prompt, session.cwd or None)    # unloaded since it was listed
+            return "resumed"
         return "rang"
 
     def deliver(self, session: Session, text: str) -> None:
