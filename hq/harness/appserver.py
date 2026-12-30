@@ -135,7 +135,8 @@ class AppServer(Base):
                               f"{', '.join(self.p.get('permission_modes', {}))}.")
             out.update(copy.deepcopy(mode))
         config = out.setdefault("config", {})
-        theirs = c.call("config/read", {"cwd": cwd}).get("config", {}) if spec.get("env") or spec.get("env_exclude") else {}
+        # the person's own config only: a repo's project layer is the repo's to set, through Codex's trust check
+        theirs = c.call("config/read", {}).get("config", {}) if spec.get("env") or spec.get("env_exclude") else {}
         if spec.get("env"):
             _set(config, spec["env"], {**(_get(theirs, spec["env"]) or {}), **env})
         if spec.get("env_exclude"):
@@ -209,16 +210,16 @@ class AppServer(Base):
         with self.client(start=True) as c:
             thread = c.call("thread/start", self._settings(c, cwd, env, permission_mode))["thread"]
             tid = thread["id"]
-            self._keep(tid, cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
             try:
+                self._keep(tid, cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
                 if name:
                     c.call("thread/name/set", {"threadId": tid, "name": name})
                 c.call("turn/start", {"threadId": tid, "input": _text(prompt)})
-            except HQError:
-                self._forget(tid)               # a thread with no work is not hq's to list
+            except (HQError, OSError):
                 try:
+                    self._forget(tid)           # a thread with no work is not hq's to list
                     c.call("thread/archive", {"threadId": tid})
-                except HQError:
+                except (HQError, OSError):
                     pass
                 raise
         return Session(self.name, tid, tid, cwd, name, "background", "busy", time.time(), "busy")

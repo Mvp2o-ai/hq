@@ -197,5 +197,7 @@ class Base:
         """The names of its enabled plugins ("hq" for the row "hq@hq")."""
         spec = self.p.get("plugins", {})
         rows = json.loads(self._run("plugins", timeout=60) or "[]")
+        if spec.get("rows") and isinstance(rows, dict):
+            rows = rows.get(spec["rows"]) or []
         return {str(r.get(spec.get("id", "id")) or "").split("@")[0] for r in rows
                 if r.get(spec.get("enabled", "enabled"), True)}

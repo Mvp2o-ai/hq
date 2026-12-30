@@ -28,6 +28,7 @@ connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`h
 mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]   # takes back a registration an older hq setup made
 mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when connected (`hq doctor` says whether hq's is)
 plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves the skills to it
+plugins_update = ["plugin", "update", "hq@hq"]   # `hq update` brings the plugin up to the release
 
 [options]
 worktree        = ["-w", "{worktree}"]
