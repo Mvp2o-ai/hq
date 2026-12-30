@@ -160,7 +160,8 @@ def _seat(a):
 
 def _orch_done(a):
     from . import human
-    return {"orch": human.orch_done(a["orch"], str(a.get("summary") or "")).id}
+    o, notes = human.orch_done(a["orch"], str(a.get("summary") or ""))
+    return {"orch": o.id, "notes": notes}
 
 
 def _orch_reopen(a):
@@ -181,8 +182,7 @@ def _message_leads(a):
 
 def _member_done(a):
     from . import human
-    human.member_done(a["orch"], a["member"])
-    return {}
+    return {"notes": human.member_done(a["orch"], a["member"])[1]}
 
 
 def _member_continue(a):
@@ -292,7 +292,7 @@ ACTIONS: list[Action] = [
                                       "orchestration, in their words as said")),
     Action("orch.go", "Start a received orchestration (its agents do the work they planned)", _go, ("orch", "go"),
            [Arg("orch", kind="orch")]),
-    Action("member.done", "Mark an agent in an orchestration done", _member_done, None, [
+    Action("member.done", "Mark an agent in an orchestration done (it is told to clean up its worktree)", _member_done, None, [
         _own("orch", "orch", "string"), _own("member", "member", "string")]),
     Action("member.stop", "Stop an agent in an orchestration and keep it stopped (nothing wakes it until it is resumed)",
            _member_stop, ("orch", "stop"), [Arg("orch", kind="orch"), Arg("member", cli="address", kind="member")],

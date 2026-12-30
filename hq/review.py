@@ -205,7 +205,7 @@ def approve(note: str) -> orch_mod.Orch:
     me, r, subject = _mine()
     core.append({"kind": "review", "orch": subject["of"], "from": me.address, "member": subject["member"],
                  "verdict": "pass", "review": r.id, "head": subject["head"], "note": note.strip()})
-    o, _ = verbs.done(f"Approved {subject['head'][:8]}: {note.strip()}")
+    o, _, _ = verbs.done(f"Approved {subject['head'][:8]}: {note.strip()}")
     return o
 
 

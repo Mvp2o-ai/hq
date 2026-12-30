@@ -166,8 +166,11 @@ class HQTest(unittest.TestCase):
         self.saved_terminal = cli.typed_at_a_terminal
         projects._SEEN = (float("inf"), [])      # no folders from this machine's own transcripts
         projects._REPOS = (0.0, {})
+        self.saved_cwd = os.getcwd()
+        os.chdir(self.tmp.name)                  # agents run here, not in whatever checkout runs the tests
 
     def tearDown(self):
+        os.chdir(self.saved_cwd)
         for name, fn in self.saved_mac.items():
             setattr(mac, name, fn)
         cli.typed_at_a_terminal = self.saved_terminal
@@ -436,6 +439,53 @@ class Orchestrations(HQTest):
                         "kept: work (ignored notes too) or a session in it")
         with mock.patch.object(harness, "all_sessions", return_value=([], {"claude": "no answer"})):
             self.assertEqual(launch.sweep_worktrees(), [], "a harness that can't answer may have one running")
+
+    def test_a_member_standing_down_is_told_to_clean_up_its_worktree_by_every_done(self):
+        from unittest import mock
+        from hq import actions, review
+        from hq import orch as orch_mod
+        spawned = mock.patch.object(review, "_spawn", lambda argv: None)     # its commit would start a reviewer
+        spawned.start()
+        self.addCleanup(spawned.stop)
+        repo = Path(os.path.realpath(self.tmp.name)) / "repo"
+        git = lambda *a, cwd=repo: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+        oid = self.start_orch()
+        trees = {}
+        for name in ("clean", "self", "marked", "open"):
+            trees[name] = repo / ".claude/worktrees" / f"hq-{name}"
+            git("worktree", "add", "-q", "-b", f"worktree-hq-{name}", str(trees[name]))
+            core.append(orch_mod._member_event(oid, "hub/" + oid, f"studio{name}/{oid}", "member", "claude",
+                                               f"s-{name}", str(trees[name])))
+            addr.bind_session(f"s-{name}", f"studio{name}/{oid}")
+            if name != "clean":
+                (trees[name] / "notes.txt").write_text("unsaved")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "work", cwd=trees["self"])
+        self.fake.live.update({"s-marked": "idle", "s-open": "idle"})
+        with self.agent("studioclean", "s-clean"):
+            self.assertNotIn("Clean up", self.hq("done", "shipped"), "nothing to clean: nothing said")
+        with self.agent("studioself", "s-self"):
+            said = self.hq("done", "shipped")
+        self.assertIn(f"Clean up after yourself: your worktree {trees['self']} holds work nothing else has: "
+                      "1 uncommitted file; commits on no other branch", said)
+        self.assertIn("Do not remove the worktree yourself", said, "hq removes it, once nothing would be lost")
+        self.assertEqual(self.fake.rung, [], "its own done tells it; nothing is rung")
+
+        got = actions.run("member.done", {"orch": oid, "member": f"studiomarked/{oid}"})
+        self.assertEqual(self.fake.rung[-1][0], "s-marked", "the person's Done rings the member it marked done")
+        self.assertIn("Sam marked you", self.fake.rung[-1][1])
+        self.assertIn("Clean up after yourself", self.fake.rung[-1][1])
+        self.assertIn("told studiomarked", got["notes"][0])
+        kept = [e for e in core.events() if e.get("kind") == "message" and e["to"] == f"studiomarked/{oid}"]
+        self.assertEqual((kept[0]["from"], kept[0]["title"]), ("hq", "Clean up your worktree"))
+
+        with self.agent("hub", "lead-s"):
+            self.assertIn("told studioopen", self.hq("orch", "end", "shipped"))
+        self.assertEqual(self.fake.rung[-1][0], "s-open", "ending the orchestration rings a member still on")
+        self.assertIn("ended the orchestration you are in", self.fake.rung[-1][1])
+        self.assertTrue(all(t.exists() for t in trees.values()), "standing down removes nothing")
 
     def test_second_agent_from_the_same_project_gets_a_name_and_hq_makes_its_address(self):
         oid = self.start_orch()

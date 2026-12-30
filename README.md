@@ -91,6 +91,12 @@ An ended orchestration's worktrees are removed only when nothing would be lost, 
 files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,
 `.venv` and the like) and files the same as the main checkout's (copied env files) don't count.
 
+So each member cleans up after itself, and nothing sweeps work in flight. When it calls `done`, hq tells it what
+its worktree still holds that nothing else has (uncommitted files, ignored notes, commits neither pushed nor
+merged), so it commits, pushes or deletes before it goes. Done in the cockpit, on a member or on the whole
+orchestration, goes through the same function: a member with something left in its worktree is rung with the
+same note.
+
 Whatever an agent ships gets reviewed, and no agent has to remember to ask. When a member that changed code calls
 `done`, the done stands (the orchestration ends, CI/CD is untouched) and hq fires off a reviewer: a fresh session
 from the same project, in its own "Review: ..." orchestration, reading the commits that shipped. It ends with

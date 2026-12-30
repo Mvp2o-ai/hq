@@ -92,6 +92,8 @@ Your job, and I mean this:
    path. Don't guess.
 A passing test must prove the intended operation actually occurred.
 Clean up owned test resources and report the outcome before `done`.
+Before `done`, leave your worktree holding nothing only it has (committed, pushed or merged;
+scratch deleted). `done` says what is left. hq removes the worktree later; never remove one yourself.
 ```
 
 ## Step 3: Run the loop while you build your own side
@@ -121,7 +123,7 @@ After a material change, have the affected peer re-review the new diff and rerun
 1. The end-to-end test has passed on the deployed pair. Peer review, reasoned owner dispositions and explicit final sign-offs are recorded for the released revisions. Each repository owner has completed its release steps and verified production.
 2. Each owner cleans only its proven owned test resources using recorded identifiers, and records removal or confirmed absence. Resolve cleanup obligations before closing ledger rows.
 3. Each member sends its closing facts (final SHAs, versions, probes, cleanup outcomes) and stands down with `done` (summary). Read their closing messages and close the ledger rows. `orch_show` shows who is still on.
-4. Stand down last: `done` (a one-line summary: what shipped, SHAs, anything owed). The lead's done ends the orchestration at 100%.
+4. Stand down last: `done` (a one-line summary: what shipped, SHAs, anything owed). The lead's done ends the orchestration at 100%. Before it, leave your worktree holding nothing only it has: commit what is worth keeping and push or merge it per the repo's rules, and delete scratch. `done` says what is left; hq removes the worktree once nothing in it would be lost, the orchestration has ended and no session runs there. Never remove a worktree yourself, or sweep anyone else's.
 5. Report to the person briefly: what shipped, where, what was pushed back on and decided, and anything still owed.
 
 ## Hard rules

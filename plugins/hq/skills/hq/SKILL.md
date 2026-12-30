@@ -67,6 +67,7 @@ reply to you is new work for that project.
   is rung at that time. With the lid closed it fires only if the person has lid mode on.
   Lid mode is their switch (their fingerprint); never try to turn it on.
 - Finish: `done` (summary). The lead stands down last, which ends the orchestration at 100%.
+  Before it, leave your worktree holding nothing only it has: commit what is worth keeping and push or merge it per the repo's rules, and delete scratch. `done` says what is left; hq removes the worktree once nothing in it would be lost, the orchestration has ended and no session runs there. Never remove a worktree yourself, or sweep anyone else's.
 
 Act only on your own orchestration. If your work touches a repo or deploy in another active one
 (`orchs`), tell your lead, never that orchestration's agents.

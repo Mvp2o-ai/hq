@@ -1,20 +1,21 @@
 """What the person does by hand from the cockpit: mark orchestrations and members done, close, stop and track sessions.
 
-Every action is an event from the person's handle, never written as if an agent said it. Done on an orchestration or a member is
-bookkeeping (Close out still stops and deletes). Stop, and done on a loose session, is the person closing it: the session
+Every action is an event from the person's handle, never written as if an agent said it. Done on an orchestration or a member stops
+nothing (Close out still stops and deletes); it goes through the agent's own done (verbs.stand_down, verbs.end), which
+rings a member whose worktree holds unsaved work to clean it up. Stop, and done on a loose session, is the person closing it: the session
 is stopped, so nothing is left idle for something to wake months later, and it is left off the wall. Stopped is not
 deleted: Claude keeps the conversation, and Resume under Closed brings it back.
 """
 from __future__ import annotations
 
 from . import address as addr
-from . import core, harness, projects, seat, state
+from . import core, harness, projects, seat, state, verbs
 from . import orch as orch_mod
 from .core import HQError
 
 
-def orch_done(oid: str, summary: str = "") -> orch_mod.Orch:
-    return orch_mod.end(summary.strip() or f"marked done by {addr.NAME}", oid, by=addr.HUMAN)
+def orch_done(oid: str, summary: str = "") -> tuple[orch_mod.Orch, list[str]]:
+    return verbs.end(summary.strip() or f"marked done by {addr.NAME}", oid, by=addr.HUMAN)
 
 
 def orch_reopen(oid: str) -> orch_mod.Orch:
@@ -28,15 +29,14 @@ def orch_reopen(oid: str) -> orch_mod.Orch:
     return orch_mod.get(oid)
 
 
-def member_done(oid: str, address: str, summary: str = "") -> orch_mod.Orch:
+def member_done(oid: str, address: str, summary: str = "") -> tuple[orch_mod.Orch, list[str]]:
     o = orch_mod.get(oid)
     if address not in o.members:
         raise HQError(f"{address} is not in {oid}.")
     if not o.active:
         raise HQError(f"{oid} has ended.")
-    core.append({"kind": "done", "orch": oid, "from": addr.HUMAN, "for": address,
-                 "summary": summary.strip() or f"marked done by {addr.NAME}"})
-    return orch_mod.get(oid)
+    o, _, notes = verbs.stand_down(oid, address, addr.HUMAN, summary.strip() or f"marked done by {addr.NAME}")
+    return o, notes
 
 
 def _live(session_ids: list[str]) -> list[harness.Session]:

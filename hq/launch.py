@@ -139,15 +139,46 @@ REBUILT = {"node_modules", "dist", "build", "out-tsc", ".venv", "venv", "__pycac
 
 
 def _saved(tree: str) -> bool:
-    """Every change in the worktree is committed, and its commit is on a branch besides its own. Ignored files
-    count too (git status leaves them out): notes in a git-ignored plans/ folder are someone's work, so any
-    ignored file is kept unless it is rebuilt (REBUILT) or the same as the main checkout's copy (an env file)."""
-    if _git(tree, "status", "--porcelain") != "" or _ignored_work(tree):
-        return False
+    return not unsaved(tree)
+
+
+def unsaved(tree: str) -> list[str]:
+    """What removing the worktree would lose, in words; empty when every change is committed and its commit is on
+    a branch besides its own. Ignored files count too (git status leaves them out): notes in a git-ignored plans/
+    folder are someone's work, so any ignored file is kept unless it is rebuilt (REBUILT) or the same as the main
+    checkout's copy (an env file)."""
+    status = _git(tree, "status", "--porcelain")
+    if status is None:
+        return ["(git could not read it)"]
+    lost = []
+    if status:
+        n = len(status.splitlines())
+        lost.append(f"{n} uncommitted file{'s' if n != 1 else ''}")
+    ignored = _ignored_work(tree)
+    if ignored:
+        lost.append("git-ignored work (" + ", ".join(ignored[:5]) + (", ..." if len(ignored) > 5 else "") + ")")
     own = _git(tree, "symbolic-ref", "--quiet", "HEAD") or ""
     refs = (_git(tree, "for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/remotes")
             or "").split()
-    return any(r != own and not r.endswith("/HEAD") for r in refs)
+    if not any(r != own and not r.endswith("/HEAD") for r in refs):
+        lost.append("commits on no other branch (neither pushed nor merged)")
+    return lost
+
+
+def cleanup(tree: str | None) -> str | None:
+    """What a member standing down is told to clean up in its worktree: None when hq made it none, or nothing in it
+    would be lost."""
+    tree = (tree or "").rstrip("/")
+    if "/.claude/worktrees/hq-" not in tree or not os.path.isdir(tree):
+        return None
+    lost = unsaved(tree)
+    if not lost:
+        return None
+    return (f"Clean up after yourself: your worktree {tree} holds work nothing else has: {'; '.join(lost)}. "
+            "Commit what is worth keeping and push or merge it as this repo's rules say (notes in an ignored folder: "
+            "move them where they are kept), and delete what is scratch. Do not remove the worktree yourself, or "
+            "anyone else's: hq removes it once nothing in it would be lost, the orchestration has ended and no "
+            "session runs there. Until then it stays, so work in flight is never swept away.")
 
 
 def _ignored_work(tree: str) -> list[str]:

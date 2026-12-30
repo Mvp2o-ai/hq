@@ -313,8 +313,8 @@ def cmd_orch_remove(args):
 
 
 def cmd_orch_end(args):
-    o = orch_mod.end(args.summary, args.orch)
-    print(f"ended {o.id}: {o.title}")
+    o, notes = verbs.end(args.summary, args.orch)
+    print(f"ended {o.id}: {o.title}{notes_text(notes)}")
 
 
 def cmd_orch_show(args):
@@ -515,8 +515,8 @@ def cmd_pause(args):
 
 
 def cmd_done(args):
-    o, ended = verbs.done(args.summary, args.force)
-    print(f"{o.id} finished at 100%." if ended else f"stood down from {o.id}.")
+    o, ended, tidy = verbs.done(args.summary, args.force)
+    print((f"{o.id} finished at 100%." if ended else f"stood down from {o.id}.") + (f"\n{tidy}" if tidy else ""))
 
 
 def cmd_review_pass(args):

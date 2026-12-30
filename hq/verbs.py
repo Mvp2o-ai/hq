@@ -125,8 +125,9 @@ def pause(reason: str, on: str | None) -> orch_mod.Orch:
     return o
 
 
-def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
-    """Stand down. The lead's done ends the orchestration at 100%, once every member is done."""
+def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool, str | None]:
+    """Stand down. The lead's done ends the orchestration at 100%, once every member is done. Returns the
+    orchestration, whether it ended, and what the agent is told about cleaning up its worktree."""
     me = addr.whoami()
     o = orch_mod.require(me)
     ending = me.address == o.lead
@@ -135,16 +136,69 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool]:
         if open_members and not force:
             raise HQError(f"still working: {', '.join(open_members)}. The lead stands down last; "
                           "pass --force to end the orchestration anyway.")
-    core.append({"kind": "done", "orch": o.id, "from": me.address, "summary": summary})
-    awake.release(me.address, "done")
-    if ending:
-        core.append({"kind": "progress", "orch": o.id, "from": me.address, "pct": 100, "note": summary})
-        core.append({"kind": "orch.end", "orch": o.id, "from": me.address, "summary": summary})
+    o, tidy, _ = stand_down(o.id, me.address, me.address, summary)
+    return o, ending, tidy
+
+
+def stand_down(oid: str, address: str, by: str, summary: str) -> tuple[orch_mod.Orch, str | None, list[str]]:
+    """A member is done, by its own `done` or the person's Done in the cockpit: one function for both. The member
+    cleans up after itself: it is told what its worktree still holds that nothing else has (the agent in what
+    its done returns; one the person marked done is rung with it). hq removes the worktree only once nothing
+    in it would be lost (launch.sweep_worktrees), never under work in flight. A lead's own done ends the
+    orchestration, and any member still on is rung the same way. Returns the orchestration, the cleanup note
+    and what was rung."""
+    from . import launch
+    o = orch_mod.get(oid)
+    m = o.members[address]
+    core.append({"kind": "done", "orch": o.id, "from": by, "summary": summary,
+                 **({} if by == address else {"for": address})})
+    awake.release(address, "done")
+    notes = []
+    if address == o.lead and by == address:
+        core.append({"kind": "progress", "orch": o.id, "from": address, "pct": 100, "note": summary})
+        core.append({"kind": "orch.end", "orch": o.id, "from": address, "summary": summary})
+        notes = _nudge_open(orch_mod.get(o.id), by)
     try:
-        review.fire(o.id, me.address)      # what it shipped gets reviewed; the done stands either way
+        review.fire(o.id, address)         # what it shipped gets reviewed; the done stands either way
     except (HQError, OSError):
         pass
-    return orch_mod.get(o.id), ending
+    tidy = launch.cleanup(m.cwd)
+    if tidy and by != address and m.session:
+        notes.append(_nudge(o, m, by, tidy, f"marked you ({m.address}) done in"))
+    return orch_mod.get(o.id), tidy, notes
+
+
+def end(summary: str, oid: str | None = None, by: str | None = None) -> tuple[orch_mod.Orch, list[str]]:
+    """End an orchestration (the lead's `hq orch end`, the person's Done on it). Members still on are not stood
+    down (a reopen brings them back as they were), but each is rung to clean up its worktree, as a member marked
+    done is."""
+    o = orch_mod.end(summary, oid, by)
+    return o, _nudge_open(o, by or addr.whoami().address)
+
+
+def _nudge_open(o: orch_mod.Orch, by: str) -> list[str]:
+    """Ring each member of an ended orchestration that never stood down and whose worktree holds work nothing
+    else has."""
+    from . import launch
+    notes = []
+    for m in o.members.values():
+        tidy = None if m.done or not m.session or m.address == by else launch.cleanup(m.cwd)
+        if tidy:
+            notes.append(_nudge(o, m, by, tidy, "ended the orchestration you are in,"))
+    return notes
+
+
+def _nudge(o: orch_mod.Orch, m: orch_mod.Member, by: str, tidy: str, what: str) -> str:
+    """Ring a member whose part someone else ended with what to clean up. Stood down or in an ended orchestration,
+    ordinary mail no longer wakes it: the notice goes to its session directly, once, and is kept as a message."""
+    who = addr.NAME if by == addr.HUMAN else by
+    rec = core.append({"kind": "message", "orch": o.id, "from": addr.HQ, "to": m.address,
+                       "title": "Clean up your worktree", "body": f"{who} {what} \"{o.title}\". {tidy}"})
+    how = doorbell.ring_session(m.harness or harness.default(), m.session, m.cwd,
+                                f"hq: {who} {what} \"{o.title}\" ({o.id}). {tidy} Then end your turn; you need not "
+                                f"run `done` (message {rec['seq']}).")
+    return (f"told {m.address} to clean up its worktree ({how} session {m.session[:8]})" if how else
+            f"{m.address}'s worktree holds unsaved work; its session could not be rung now (message {rec['seq']})")
 
 
 def _member(address: str, oid: str | None, by: str | None, verb: str):
