@@ -44,6 +44,9 @@ plugins = ["plugin", "list", "--json"] # with the hq plugin, setup leaves the sk
 # mode decide.
 env         = ["shell_environment_policy", "set"]
 env_exclude = ["shell_environment_policy", "exclude"]
+# Where MCP servers are configured. When the person has connected hq's (`codex mcp add hq -- hq mcp`), each thread
+# starts it with the thread's environment, so hq's tools speak as that thread's address.
+mcp_servers = ["mcp_servers"]
 
 [permission_modes]                     # hq's modes as Codex thread settings
 manual            = { sandbox = "workspace-write", approvalPolicy = "on-request", approvalsReviewer = "user" }

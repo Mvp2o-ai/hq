@@ -6,6 +6,7 @@ Run: python3 -m unittest discover -s tests
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -154,7 +155,7 @@ class AppServerHost(unittest.TestCase):
         self.env.start()
         sock = os.path.join(self.dir, "d.sock")
         self.daemon = FakeDaemon(sock)
-        self.a = appserver.AppServer({**PROFILE, "server": {"socket": sock, "client": "hq"}})
+        self.a = appserver.AppServer({**copy.deepcopy(PROFILE), "server": {"socket": sock, "client": "hq"}})
 
     def tearDown(self):
         self.daemon.close()
@@ -213,6 +214,16 @@ class AppServerHost(unittest.TestCase):
         # the daemon forgot the thread's settings: hq sends them again
         self.assertEqual((resume["config"]["shell"]["set"], resume["sandbox"]), ({"HQ_ADDRESS": "web/t1"}, "read-only"))
         self.assertEqual(self.calls("turn/start")[-1]["input"][0]["text"], "mail")
+
+    def test_hqs_mcp_server_when_connected_speaks_as_the_thread(self):
+        self.a.p["thread"]["mcp_servers"] = ["mcp"]
+        self.daemon.config = {"mcp": {"hq": {"command": "hq", "args": ["mcp"], "env": {"X": "1"}}, "other": {}}}
+        self.a.launch("/work", "studio", {"HQ_ADDRESS": "web/t1"}, "go")
+        [start] = self.calls("thread/start")
+        self.assertEqual(start["config"]["mcp"], {"hq": {"env": {"X": "1", "HQ_ADDRESS": "web/t1"}}})
+        self.daemon.config = {}                      # not connected: nothing is added for it
+        self.a.launch("/work", "studio", {"HQ_ADDRESS": "web/t2"}, "go")
+        self.assertNotIn("mcp", self.calls("thread/start")[-1]["config"])
 
     def test_an_idle_thread_the_daemon_let_go_meanwhile_is_resumed(self):
         self.a.launch("/work", "studio", {}, "go")
@@ -295,6 +306,8 @@ class CodexRollout(unittest.TestCase):
                                                       "content": [{"type": "input_text", "text": "rules"}]}},
                 {"type": "response_item", "payload": {"type": "message", "role": "user",
                                                       "content": [{"type": "input_text", "text": "<environment_context>"}]}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "# AGENTS.md instructions for /repo\n\n<INSTRUCTIONS>..."}]}},
                 {"type": "response_item", "payload": {"type": "message", "role": "user",
                                                       "content": [{"type": "input_text", "text": "Fix  the\nbug"}]}},
                 {"type": "response_item", "payload": {"type": "message", "role": "assistant", "id": "m1",

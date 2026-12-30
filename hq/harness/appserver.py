@@ -136,7 +136,14 @@ class AppServer(Base):
             out.update(copy.deepcopy(mode))
         config = out.setdefault("config", {})
         # the person's own config only: a repo's project layer is the repo's to set, through Codex's trust check
-        theirs = c.call("config/read", {}).get("config", {}) if spec.get("env") or spec.get("env_exclude") else {}
+        from ..setup import MCP_NAME
+        theirs = c.call("config/read", {}).get("config", {}) \
+            if spec.get("env") or spec.get("env_exclude") or spec.get("mcp_servers") else {}
+        server = (_get(theirs, spec["mcp_servers"]) or {}).get(MCP_NAME) if spec.get("mcp_servers") else None
+        if isinstance(server, dict) and env:
+            # hq's MCP server, when the person has connected it: started for this thread with its address, as
+            # its shell is (the daemon gives MCP servers no thread identity of their own)
+            _set(config, [*spec["mcp_servers"], MCP_NAME, "env"], {**(server.get("env") or {}), **env})
         if spec.get("env"):
             _set(config, spec["env"], {**(_get(theirs, spec["env"]) or {}), **env})
         if spec.get("env_exclude"):

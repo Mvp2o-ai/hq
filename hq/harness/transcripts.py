@@ -117,7 +117,8 @@ class CodexRollout:
     def first_prompt(self, path: Path) -> str:
         for line in _head(path):
             said = self._message(line, "user")
-            if said and not said[1].startswith("<"):         # <environment_context> and the like are Codex's own
+            # Codex's own: <environment_context> and the like, and the repo's AGENTS.md it hands over as a message
+            if said and not said[1].startswith(("<", "# AGENTS.md instructions")):
                 return " ".join(said[1].split())
         return ""
 
