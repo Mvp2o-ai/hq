@@ -123,6 +123,7 @@ function openTerm(wid,theme,big){
   T.fit=new FitAddon.FitAddon();T.term.loadAddon(T.fit);
   T.term.open(T.host);
   try{const gl=new WebglAddon.WebglAddon();gl.onContextLoss(()=>gl.dispose());T.term.loadAddon(gl)}catch(e){}
+  T.term.registerLinkProvider(termLinks);
   T.term.attachCustomKeyEventHandler(e=>!ourShortcut(e));
   T.term.onData(d=>send({t:"in",d}));
   T.term.onResize(({cols,rows})=>send({t:"resize",cols,rows}));
@@ -130,6 +131,11 @@ function openTerm(wid,theme,big){
   T.waiting=false;connectTerm();
   T.term.focus();
 }
+// Session ids in a window's text (Claude writes "claude attach 62ab5ab9") link like the page's own (linked).
+const termLinks={provideLinks(y,cb){
+  const line=T.term.buffer.active.getLine(y-1),text=line?line.translateToString(true):"",orch=S.view==="orch"?S.orch:null;
+  cb([...text.matchAll(SID)].map(x=>[x,sessionAt(x[0],orch)]).filter(([,t])=>t).map(([x,t])=>({text:x[0],
+    range:{start:{x:x.index+1,y},end:{x:x.index+x[0].length,y}},activate:()=>run(...goto(t))})))}};
 function send(m){if(T.ws&&T.ws.readyState===1)T.ws.send(JSON.stringify(m))}
 function fitTerm(){if(T.term&&T.host&&T.host.isConnected){try{T.fit.fit()}catch(e){}}}
 
