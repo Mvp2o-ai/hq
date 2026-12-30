@@ -213,11 +213,20 @@ class AppServerHost(unittest.TestCase):
 
     def test_stop_interrupts_the_turn_and_remove_archives_and_forgets(self):
         self.a.launch("/work", "studio", {}, "go")
-        self.a.stop(self.a.sessions()[0])
+        live = self.a.sessions()[0]
+        self.a.stop(live)
         self.assertEqual(self.calls("turn/interrupt"), [{"threadId": "thread-1", "turnId": "turn-1"}])
-        self.assertEqual(self.a.sessions()[0].process, "idle")
-        self.a.remove(self.a.sessions()[0])
+        self.assertEqual(self.a.sessions(), [])              # stopped: out of the list, as a CLI's stopped session
+        self.a.resume("thread-1", "back", None)
+        self.assertEqual([s.session for s in self.a.sessions()], ["thread-1"])
+        self.a.remove(live)
         self.assertEqual(self.calls("thread/archive"), [{"threadId": "thread-1"}])
+        self.assertEqual(self.a.sessions(), [])
+        self.assertEqual(self.a._threads(), {})
+
+    def test_a_thread_the_daemon_no_longer_has_is_not_listed(self):
+        self.a.launch("/work", "studio", {}, "go")
+        del self.daemon.threads["thread-1"]
         self.assertEqual(self.a.sessions(), [])
 
     def test_an_unknown_permission_mode_is_refused(self):

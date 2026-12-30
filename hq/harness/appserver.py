@@ -126,7 +126,9 @@ class AppServer(Base):
         return words.get(status.get("type") or "", "")
 
     def sessions(self) -> list[Session]:
-        """hq's threads (launched or resumed by hq), with what each is doing now. With the daemon down, none runs."""
+        """hq's threads (launched or resumed by hq), with what each is doing now. With the daemon down, none runs.
+        One hq stopped is left out until it runs again, as a CLI leaves out a stopped background session: mail
+        resumes it by id. One the daemon no longer has (archived or deleted outside hq) is left out too."""
         threads = self._threads()
         if not threads:
             return []
@@ -141,9 +143,11 @@ class AppServer(Base):
         found = []
         for tid, kept in threads.items():
             row = rows.get(tid, {})
-            if not row and os.path.exists(self.socket) and kept.get("archived"):
+            if not row and os.path.exists(self.socket):
                 continue
             process = self._process(row.get("status"))
+            if kept.get("stopped") and process not in ("busy", "waiting"):
+                continue
             found.append(Session(
                 harness=self.name, session=tid, handle=tid, cwd=row.get("cwd") or kept.get("cwd") or "",
                 name=row.get("name") or kept.get("name") or "", kind="background",
@@ -182,13 +186,12 @@ class AppServer(Base):
         if live is not None and live.process in ("busy", "waiting"):
             raise HQError(f"{session[:8]} is running a turn; ring it instead of resuming it.")
         where = cwd or kept.get("cwd")
+        settings = self._settings(where, kept.get("env") or {}, kept.get("permission_mode")) if where else {}
         with self.client(start=True) as c:
-            settings = self._settings(where, kept.get("env") or {}, kept.get("permission_mode")) if where else {}
-            settings.pop("cwd", None) if not where else None
             thread = c.call("thread/resume", {"threadId": session, "excludeTurns": True, **settings})["thread"]
             self._keep(session, cwd=thread.get("cwd") or where or "", name=kept.get("name") or thread.get("name") or "",
                        env=kept.get("env") or {}, permission_mode=kept.get("permission_mode"),
-                       started=kept.get("started") or thread.get("createdAt"))
+                       started=kept.get("started") or thread.get("createdAt"), stopped=False)
             if prompt:
                 c.call("turn/start", {"threadId": session, "input": _text(prompt)})
         return session
@@ -198,13 +201,14 @@ class AppServer(Base):
         return turns[0]["id"] if turns and turns[0].get("status") == "inProgress" else None
 
     def stop(self, session: Session) -> None:
-        """Interrupt its running turn. The thread stays, to be resumed or rung."""
-        if not os.path.exists(self.socket):
-            return
-        with self.client() as c:
-            turn = self._active_turn(c, session.session)
-            if turn:
-                c.call("turn/interrupt", {"threadId": session.session, "turnId": turn})
+        """Interrupt its running turn and leave it out of the list; it stays, to be resumed."""
+        if os.path.exists(self.socket):
+            with self.client() as c:
+                turn = self._active_turn(c, session.session)
+                if turn:
+                    c.call("turn/interrupt", {"threadId": session.session, "turnId": turn})
+        if session.session in self._threads():
+            self._keep(session.session, stopped=True)
 
     def remove(self, session: Session) -> None:
         """Stop it and archive the thread (its conversation is kept, out of the lists); hq forgets it."""
