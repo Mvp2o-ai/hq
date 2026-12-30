@@ -96,7 +96,56 @@ class ClaudeJsonl:
         return None
 
 
-READERS = {"claude-jsonl": ClaudeJsonl()}
+class CodexRollout:
+    """Codex's ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl: one {type, payload} per line. The
+    conversation is the `response_item` messages (role user / assistant); `event_msg` token_count lines carry
+    the token counts."""
+
+    @staticmethod
+    def _message(line: str | bytes, role: str) -> tuple[str, str] | None:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return None
+        p = row.get("payload") if isinstance(row, dict) and row.get("type") == "response_item" else None
+        if not isinstance(p, dict) or p.get("type") != "message" or p.get("role") != role:
+            return None
+        text = "\n".join(c.get("text", "") for c in p.get("content") or []
+                         if isinstance(c, dict) and c.get("type") in ("input_text", "output_text")).strip()
+        return (str(p.get("id") or ""), text) if text else None
+
+    def first_prompt(self, path: Path) -> str:
+        for line in _head(path):
+            said = self._message(line, "user")
+            if said and not said[1].startswith("<"):         # <environment_context> and the like are Codex's own
+                return " ".join(said[1].split())
+        return ""
+
+    def last_reply(self, path: Path) -> tuple[str, str] | None:
+        for line in reversed(_tail(path)):
+            if b'"assistant"' in line:
+                said = self._message(line, "assistant")
+                if said:
+                    return said
+        return None
+
+    def context_tokens(self, path: Path, spec: dict) -> int | None:
+        """The latest token_count's `spec["usage"]` object, summed over `spec["tokens"]`."""
+        if not spec.get("usage"):
+            return None
+        for line in reversed(_tail(path)):
+            if b'"token_count"' not in line:
+                continue
+            try:
+                usage = _dig(json.loads(line), spec["usage"])
+            except ValueError:
+                continue
+            if isinstance(usage, dict):
+                return sum(int(usage.get(k) or 0) for k in spec.get("tokens", []))
+        return None
+
+
+READERS = {"claude-jsonl": ClaudeJsonl(), "codex-rollout": CodexRollout()}
 
 
 def reader(name: str | None):

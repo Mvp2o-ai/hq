@@ -1,0 +1,57 @@
+# Codex as an hq harness. Its background sessions are threads in Codex's own app-server daemon
+# (`codex app-server daemon`), which hq speaks to over the daemon's socket (style "app-server",
+# hq/harness/appserver.py). Proven against codex-cli 0.179.0 with daemon 0.172.0 (plans/CODEX.md).
+name = "codex"
+title = "Codex"
+binary = "codex"
+style = "app-server"
+session_env = "CODEX_THREAD_ID"        # set in every thread's shell: who `hq whoami` is
+identity_env = ["CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID"]
+transcript = "~/.codex/sessions/*/*/*/rollout-*-{session}.jsonl"
+transcript_format = "codex-rollout"
+skills_dir = "~/.agents/skills"        # where `hq setup` puts hq's skills
+can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "attach", "worktree", "permission_mode"]
+
+[prompts]
+# A thread's turn ends when it answers, and a command left running would hold it, so its agents never run
+# `hq wait`: hq starts their next turn with the mail (ring), or steers it into the turn they are in.
+wait     = "`pause` and ending your turn (mail to you starts your next turn)"
+wait_how = "Never run `hq wait`: to wait for mail, `pause` and end your turn; mail to you starts your next turn."
+
+[server]
+socket = "~/.codex/app-server-control/app-server-control.sock"
+client = "hq"                          # the name hq gives itself to the daemon
+
+[commands]
+serve  = ["app-server", "daemon", "start"]          # starts the daemon when it is not running
+attach = ["resume", "--remote", "unix://", "{session}"]   # the TUI on the daemon's live thread
+
+[thread]
+# Sent with every thread/start and thread/resume (the daemon keeps a thread's conversation, not these).
+# The session's environment (HQ_ADDRESS) goes in the thread's shell environment, and every other harness's
+# identity is excluded from it: a thread's shell otherwise inherits the daemon's environment.
+env         = ["shell_environment_policy", "set"]
+env_exclude = ["shell_environment_policy", "exclude"]
+# hq's home is writable from the sandbox: `hq` itself (mail read marks, status) writes there. Nothing else is
+# widened; the person's own sandbox and approval settings apply unless a permission mode says otherwise.
+writable    = ["sandbox_workspace_write", "writable_roots"]
+
+[permission_modes]                     # hq's modes as Codex thread settings
+manual            = { sandbox = "workspace-write", approvalPolicy = "on-request", approvalsReviewer = "user" }
+acceptEdits       = { sandbox = "workspace-write", approvalPolicy = "on-request", approvalsReviewer = "user" }
+auto              = { sandbox = "workspace-write", approvalPolicy = "on-request", approvalsReviewer = "auto_review" }
+bypassPermissions = { sandbox = "danger-full-access", approvalPolicy = "never" }
+plan              = { sandbox = "read-only", approvalPolicy = "never" }
+
+[status]                               # a thread's status in the daemon as hq's process words
+active            = "busy"
+waitingOnApproval = "waiting"
+waitingOnUserInput = "waiting"
+idle              = "idle"
+notLoaded         = ""                 # nothing runs it: mail resumes it
+systemError       = ""
+
+[context]
+# The latest token_count event's last turn: its input tokens are the context in use.
+usage  = ["payload", "info", "last_token_usage"]
+tokens = ["input_tokens"]

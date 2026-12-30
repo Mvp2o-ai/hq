@@ -129,7 +129,8 @@ def _spawn(argv: list[str]) -> None:
     log = core.home() / "logs" / "review.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     # The reviewer is launched by hq, not as the author: drop the author's address and every harness's session id.
-    env = harness.child_env()
+    drop = {"HQ_ADDRESS", "HQ_SESSION_ID", *harness.session_envs().values()}
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     with open(log, "a") as out:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True, env=env)
 

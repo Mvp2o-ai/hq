@@ -26,10 +26,11 @@ from pathlib import Path
 from .. import config, core
 from ..core import HQError
 from .base import STATE_WORDS, Adapter, Base, Session, connector_key, fill  # noqa: F401
+from .appserver import AppServer  # noqa: F401
 from .managed import Managed  # noqa: F401
 from . import transcripts  # noqa: F401
 
-STYLES: dict[str, type] = {"managed": Managed}
+STYLES: dict[str, type] = {"managed": Managed, "app-server": AppServer}
 ADAPTERS: dict[str, Adapter] = {}      # adapters set in code; tests put fakes here
 HQ_IDENTITY = ("HQ_ADDRESS", "HQ_NO_RING", "HQ_SESSION_ID")    # hq's own: who a process speaks as
 
@@ -91,14 +92,18 @@ def identity_env() -> list[str]:
     found = [*HQ_IDENTITY]
     for p in profiles().values():
         found += [p["session_env"]] if p.get("session_env") else []
-        found += list(p.get("identity_env", []))
-    return found
+        more = p.get("identity_env", [])
+        found += [more] if isinstance(more, str) else list(more)
+    return [f for f in found if f.strip("*")]           # a bare "*" would take the whole environment
 
 
 def child_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """`env` (default: this process's) without any session's identity: what a process hq starts on nobody's
     behalf gets (a delivery, a cockpit window, a harness's daemon). Its identity, if any, is given to it."""
-    patterns = identity_env()
+    try:
+        patterns = identity_env()
+    except HQError:                                      # a broken profile: still drop hq's own identity
+        patterns = list(HQ_IDENTITY)
     return {k: v for k, v in (os.environ if env is None else env).items()
             if not any(fnmatch.fnmatchcase(k, p) for p in patterns)}
 
