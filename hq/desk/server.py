@@ -502,7 +502,7 @@ async def open_term(desk: Desk, wid: str):
             raise HQError("that session is not running. Resume it first.")
         if live.kind != "background":
             raise HQError("that session is open in a Terminal tab. Type /exit there and Bring it here.")
-        argv = harness.adapter(live.harness).command("attach", handle=live.handle, session=live.session)
+        argv = await asyncio.to_thread(harness.adapter(live.harness).attach, live)
         return desk.terms.attach(sid, argv, live.cwd, live.name)
     raise HQError(f"no window {wid!r}.")
 

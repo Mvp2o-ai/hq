@@ -249,17 +249,31 @@ class AppServer(Base):
                 c.call("turn/start", {"threadId": session, "input": _text(prompt)})
         return session
 
+    def attach(self, session: Session) -> list[str]:
+        """The TUI on the daemon's live thread. One nothing runs is loaded first, with hq's settings for it: the TUI
+        would load it with the person's own config, and it would then stay loaded without hq's."""
+        argv = self.command("attach", handle=session.handle, session=session.session)
+        if session.process == "":
+            self.resume(session.session, None, session.cwd or None)
+        return argv
+
     def _active_turn(self, c: Client, thread: str) -> str | None:
         turns = c.call("thread/turns/list", {"threadId": thread, "limit": 1}).get("data", [])
         return turns[0]["id"] if turns and turns[0].get("status") == "inProgress" else None
 
     def stop(self, session: Session) -> None:
-        """Interrupt its running turn and leave it out of the list; it stays, to be resumed."""
+        """Interrupt its running turn and leave it out of the list; it stays, to be resumed. With the daemon down
+        (or a socket left by one that died), no turn runs to interrupt."""
         if os.path.exists(self.socket):
-            with self.client() as c:
-                turn = self._active_turn(c, session.session)
-                if turn:
-                    c.call("turn/interrupt", {"threadId": session.session, "turnId": turn})
+            try:
+                c = self.client()
+            except HQError:
+                c = None
+            if c is not None:
+                with c:
+                    turn = self._active_turn(c, session.session)
+                    if turn:
+                        c.call("turn/interrupt", {"threadId": session.session, "turnId": turn})
         if session.session in self._threads():
             self._keep(session.session, stopped=True)
 

@@ -268,6 +268,35 @@ class AppServerHost(unittest.TestCase):
         self.assertEqual(self.a.sessions(), [])
         self.assertEqual(self.a._threads(), {})
 
+    def test_attaching_to_a_thread_nothing_runs_loads_it_with_hqs_settings_first(self):
+        self.a.can.add("attach")
+        self.a.p["commands"]["attach"] = ["resume", "--remote", "{session}"]
+        with mock.patch.object(harness, "identity_env", return_value=[]):
+            self.a.launch("/work", "studio", {"HQ_ADDRESS": "web/t1"}, "go", permission_mode="plan")
+            self.daemon.threads["thread-1"]["status"] = {"type": "notLoaded"}      # after a daemon restart
+            argv = self.a.attach(self.a.sessions()[0])
+        self.assertEqual(argv, ["box", "resume", "--remote", "thread-1"])
+        # the TUI would load it with the person's own config: hq loads it first, with its address and mode
+        [resume] = self.calls("thread/resume")
+        self.assertEqual((resume["config"]["shell"]["set"], resume["sandbox"]), ({"HQ_ADDRESS": "web/t1"}, "read-only"))
+        self.assertEqual(len(self.calls("turn/start")), 1)               # loaded only: no turn of its own
+        self.daemon.threads["thread-1"]["status"] = {"type": "idle"}
+        self.a.attach(self.a.sessions()[0])                              # loaded already: attached as it is
+        self.assertEqual(len(self.calls("thread/resume")), 1)
+
+    def test_stop_and_remove_with_a_dead_daemons_socket(self):
+        self.a.launch("/work", "studio", {}, "go")
+        live = self.a.sessions()[0]
+        self.daemon.close()                          # the socket file stays, nothing answers
+        self.a.stop(live)                            # no turn runs to interrupt
+        self.assertEqual(self.a.sessions(), [])
+        os.unlink(self.a.socket)
+        self.daemon = FakeDaemon(self.a.socket)      # remove starts the daemon to archive the thread
+        self.daemon.threads["thread-1"] = {"id": "thread-1", "status": {"type": "notLoaded"}}
+        with mock.patch.object(self.a, "_serve"):
+            self.a.remove(live)
+        self.assertEqual((self.calls("thread/archive"), self.a._threads()), ([{"threadId": "thread-1"}], {}))
+
     def test_a_thread_the_daemon_no_longer_has_is_not_listed(self):
         self.a.launch("/work", "studio", {}, "go")
         del self.daemon.threads["thread-1"]

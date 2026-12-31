@@ -63,6 +63,7 @@ class Adapter(Protocol):
     def transcript(self, session: str) -> Path | None: ...
     def run_turn(self, prompt: str, cwd: str, model: str | None, tools: list[str], env: dict[str, str]) -> str: ...
     def command(self, verb: str, **values) -> list[str]: ...
+    def attach(self, session: Session) -> list[str]: ...
 
 
 def fill(template: list[str], values: dict) -> list[str]:
@@ -123,6 +124,10 @@ class Base:
         if template is None or (verb not in self.can and verb.split("_", 1)[0] not in self.can):
             raise HQError(f"{self.name} cannot {verb}.")
         return [*self.binary, *fill(template, values)]
+
+    def attach(self, session: Session) -> list[str]:
+        """What a cockpit window runs to show a background session live (`commands.attach`)."""
+        return self.command("attach", handle=session.handle, session=session.session)
 
     def run(self, verb: str, cwd: str | None = None, timeout: float = 30, env: dict | None = None,
             **values) -> str:
