@@ -121,6 +121,9 @@ class AppServer(Base):
     def _forget(self, thread: str) -> None:
         self._change(lambda threads: threads.pop(thread, None))
 
+    def permission_mode(self, session: str) -> str | None:
+        return self._threads().get(session, {}).get("permission_mode")
+
     def _settings(self, c: Client, cwd: str, env: dict[str, str], permission_mode: str | None) -> dict:
         """thread/start's (and thread/resume's) settings: the profile's [thread] settings, the permission mode's,
         and the environment, which replaces any session identity the daemon itself carries. A thread's config
@@ -240,7 +243,9 @@ class AppServer(Base):
             raise HQError(f"{session[:8]} is running a turn; ring it instead of resuming it.")
         where = cwd or kept.get("cwd")
         with self.client(start=True) as c:
-            settings = self._settings(c, where, kept.get("env") or {}, kept.get("permission_mode")) if where else {}
+            settings = self._settings(c, where or "", kept.get("env") or {}, kept.get("permission_mode"))
+            if not where:
+                settings.pop("cwd")  # let the daemon recover the original folder
             thread = c.call("thread/resume", {"threadId": session, "excludeTurns": True, **settings})["thread"]
             self._keep(session, cwd=thread.get("cwd") or where or "", name=kept.get("name") or thread.get("name") or "",
                        env=kept.get("env") or {}, permission_mode=kept.get("permission_mode"),

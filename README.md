@@ -83,9 +83,22 @@ An ask that replaces an earlier one (a follow-up, a rewording, the one hq filed)
 `hq ask "<question>" --supersedes <id>`, or `hq withdraw <id> --by <new id>` afterwards. Every filed ask's
 reply lists the agent's other open asks and tells it to do this, so your list holds only live questions.
 
-Resume works on a session that ran in a Terminal tab you closed: Claude brings it back as a new background
-session with the whole conversation, and that session keeps the old one's address and seat. Resume refuses
-only when something is still running the old session.
+**Resume** reopens a stopped conversation with its original provider. Use `hq resume SESSION [PROMPT]`
+or specify `--harness` for an untracked conversation. Claude may give a closed Terminal session a new
+ID while keeping its history and seat. HQ refuses to resume a conversation already running.
+
+**Continue in new session** lets you choose Claude Code, Codex or Cursor. It starts a fresh conversation in
+the same folder and keeps the agent's address, mail and progress. The new agent gets the original provider,
+session ID, transcript path and reading instructions. HQ checks the transcript before launching and stops
+the previous background session after startup. The CLI equivalent is
+`hq orch transfer ADDRESS --orch ID --harness codex`. Use `hq transcript SESSION --json` to locate history.
+
+Cursor runs one background CLI turn at a time. The cockpit shows the latest reply. Resume verifies the
+saved checkpoint in the original workspace and makes the chat available for mail. Supply a prompt to
+start a turn immediately. This works for HQ-created Cursor chats and requires a signed-in CLI that
+supports `--new-session-id` and `--resume`. Cursor accepts its own defaults, Plan or Bypass permissions.
+Transfers keep explicit restrictions where supported and fail if the destination cannot honor them.
+A bypass grant stays with its original provider. Workspace trust and managed policy still apply.
 
 An ended orchestration's worktrees are removed only when nothing would be lost, and that counts git-ignored
 files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,

@@ -9,6 +9,7 @@ session_env = "CODEX_THREAD_ID"        # set in every thread's shell: who `hq wh
 identity_env = ["CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID"]
 transcript = "~/.codex/sessions/*/*/*/rollout-*-{session}.jsonl"
 transcript_format = "codex-rollout"
+transcript_hint = "Read response_item records whose payload.type is message. Use payload.role and payload.content[].text."
 skills_dir = "~/.agents/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "attach", "worktree", "permission_mode",
        "mcp", "plugins"]

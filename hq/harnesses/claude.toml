@@ -9,6 +9,7 @@ session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `h
 identity_env = ["CLAUDE_CODE_*", "CLAUDECODE", "CLAUDE_PID"]   # what else marks a process as one of its sessions
 transcript = "~/.claude/projects/*/{session}.jsonl"   # its conversation: a card shows the first prompt
 transcript_format = "claude-jsonl"     # how hq reads it (hq/harness/transcripts.py)
+transcript_hint = "Read user and assistant records. Use message.content strings or the text blocks in message.content."
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "attach", "logs", "headless", "worktree",
        "permission_mode", "connectors", "mcp", "plugins"]

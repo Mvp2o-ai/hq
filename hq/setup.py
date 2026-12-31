@@ -115,7 +115,7 @@ def skill_folders(skip: set[str] = frozenset()) -> list[tuple[str, Path]]:
         if folder and name not in skip:
             out.append((name, Path(folder).expanduser()))
     for name, r in SKILL_READERS.items():
-        if name in skip or name in harness.profiles() or not any(shutil.which(b) for b in r["binaries"]):
+        if name in skip or name in harness.enabled() or not any(shutil.which(b) for b in r["binaries"]):
             continue
         if {Path(f).expanduser() for f in r["also_reads"]} & {f for _, f in out}:
             continue

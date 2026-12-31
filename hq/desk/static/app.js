@@ -8,7 +8,7 @@ const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Pau
 // a new agent here.
 const harnesses=()=>(S.data&&S.data.harnesses)||[];
 const harnessTitle=n=>(harnesses().find(h=>h.name===n)||{}).title||n||"";
-const harnessOptions=()=>harnesses().map(h=>`<option value="${esc(h.name)}"${h.default?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)}${h.launch?"":" (not installed)"}</option>`).join("");
+const harnessOptions=(selected)=>harnesses().map(h=>`<option value="${esc(h.name)}"${(selected?h.name===selected:h.default)?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)}${h.launch?"":" (not installed)"}</option>`).join("");
 const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
 const MODES=[["","The harness's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
@@ -241,7 +241,15 @@ const shellTile=w=>`<div class="tile" style="${pc(w.project)}"><span class="nm">
 // not and the one thing to do about it.
 function windowOf(m){
   const live=m.live;
-  if(live&&live.attachable)return{wid:"agent:"+m.session};
+  if(live&&live.kind==="background"&&live.attachable===false){
+    const last=lastLines(m);
+    return {title:harnessTitle(m.harness)+" · "+(STATE_LABEL[m.state]||m.state),
+      text:[live.name,last||"Waiting for the next reply."].filter(Boolean).join("\n"),
+      ...(m.state==="blocked"&&live.process===""?{cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}}:{})};
+  }
+  if(live&&live.process==="")return{title:"Session unloaded",text:"Resume the original conversation or continue in a new session.",
+    cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
+  if(live&&(live.attachable||live.kind==="background"))return{wid:"agent:"+m.session};
   if(live){
     const waiting=D().bringing.includes(m.session);
     const h=hostOf(live);
@@ -262,10 +270,10 @@ const winbar=(name,sub,state,closeCmd,single,extra)=>`<div class="tb"><strong>${
 // How full a member's context is (tokens at its latest turn, from its transcript), and a fresh session that
 // catches up from this one's transcript and takes its seat.
 const kTokens=n=>n>=1e6?(n/1e6).toFixed(1).replace(/\.0$/,"")+"M":Math.round(n/1e3)+"k";
-const contextBar=(o,m)=>`${m.live&&m.live.context!=null?`<span class="ctx" title="Tokens in this session's context at its latest turn">Context ${kTokens(m.live.context)}</span>`:""}<button data-cmd="member.continue" data-args="${A({orch:o.id,member:m.address})}" title="Start a new session for this agent that catches up from this one's transcript; this session is stopped">Continue in new session</button>`;
+const contextBar=(o,m)=>`${m.live&&m.live.context!=null?`<span class="ctx" title="Tokens in this session's context at its latest turn">Context ${kTokens(m.live.context)}</span>`:""}<button data-cmd="member.transfer" data-args="${A({orch:o.id,member:m.address})}" title="Choose a provider and continue from this conversation">Continue in new session</button>`;
 
 function lastLines(m){
-  if(!(m.live&&m.live.attachable))return "";
+  if(m.live?.kind!=="background")return "";
   const c=LINES[m.session],now=Date.now();
   if((!c||now-c.at>5000)&&!(c&&c.busy)){
     LINES[m.session]={...(c||{lines:[]}),busy:true,at:c?c.at:0};
@@ -328,7 +336,7 @@ function orchView(){
     winbar:winbar(label(o,m),`${m.role} · ${harnessTitle(m.harness)}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
       m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"],false,
       (o.health==="finished"||m.address===o.lead?"":`<button data-cmd="member.remove" data-args="${A({orch:o.id,member:m.address})}" title="Take this agent out of the orchestration: its session is stopped and it leaves the list; the timeline keeps its work">Remove</button>`)+
-      (w.wid&&!m.done&&o.health!=="finished"?contextBar(o,m):"")),
+      (m.session&&!m.done&&o.health!=="finished"?contextBar(o,m):"")),
     winbody:w.wid?`<div class="term-slot" id="slot"></div>`:panel(w),
     side:`${asks.length?`<div><h3 class="sec">Questions for you</h3><div class="rows">${asks.map(a=>askBox(a,o)).join("")}</div></div>`:""}
      <div><h3 class="sec">Agents</h3><div class="rows">${others.map(x=>`<button class="mcard" style="${pc(x.project)}" data-cmd="window.focus" data-args="${A({orch:o.id,member:x.address})}"><span class="top"><strong>${esc(label(o,x))}</strong><span class="state" data-state="${x.state}"><span class="dot"></span>${STATE_LABEL[x.state]||x.state}</span></span><span>${x.progress!=null?`<b>${x.progress}%</b> · `:""}${esc(x.paused?"Paused: "+x.paused.reason:x.done?x.done.summary:x.status||"")}</span><span class="last">${esc(lastLines(x))}</span></button>`).join("")||`<p class="desc">One agent in this orchestration.</p>`}</div></div>`,
@@ -372,7 +380,7 @@ function singleView(){
     const s=D().sessions.find(x=>x.session===S.session);
     if(!s)return{skel:`<div class="view"><button class="btn home" data-cmd="dashboard.show">← Cockpit</button><p class="empty" style="margin-top:16px">That session is no longer running.</p></div>`,parts:{}};
     name=s.name||s.session.slice(0,8);sub=`${s.project} · ${s.kind==="background"?"Background":hostOf(s)}`;state=s.state;theme=colorOf(s.project);
-    w=s.kind==="background"?{wid:"agent:"+s.session}:{title:"Open in "+hostOf(s),text:`Bring it here: ${endIn(hostOf(s))}, and it continues here.`,cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session,host:hostOf(s)};
+    w=s.kind==="background"?windowOf({...s,live:s}):{title:"Open in "+hostOf(s),text:`Bring it here: ${endIn(hostOf(s))}, and it continues here.`,cmd:["session.bring","Bring here"],args:{session:s.session,cwd:s.cwd,harness:s.harness},show:s.session,host:hostOf(s)};
   }
   return{wid:w.wid,theme,big:S.max,
    skel:`<div class="view" style="display:grid;gap:16px;--accent:var(--line)"><div><button class="btn home" data-cmd="dashboard.show">← Cockpit</button></div>
@@ -456,7 +464,12 @@ const COMMANDS={
  "orch.go":server("orch.go",{after(r){if(r)toast("Started. "+(r.notes||[]).join("; "))}}),
  "leads.message":server("leads.message",{after(r){if(r)toast((r.sent.length?"Sent to "+r.sent.join(", ")+". ":"")+(r.notes||[]).join(". "))}}),
  "member.done":server("member.done"),
- "member.continue":server("member.continue",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
+ "member.transfer":{title:"Choose a provider for a fresh session",voice:false,args:[ORCH,arg("member","string","Agent address",{choices:"member"})],
+   run(a){const m=byId(a.orch)?.members.find(x=>x.address===a.member);if(!m?.session)return "No session to transfer";
+     S.pal=false;S.dlg={orch:a.orch,member:m.address,session:m.session,provider:m.harness,cwd:m.cwd,interactive:m.live?.kind==="interactive"}}},
+ "member.continue":server("member.continue",{after(r,a){
+   if(S.dlg&&S.dlg.session===a.session){if(r)S.dlg=false;else {S.dlg.busy=false;$("#overlay")._want=null}}
+   if(r)toast((r.notes||[]).join(". "))}}),
  "member.stop":server("member.stop",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "member.remove":server("member.remove",{after(r){if(r)toast((r.notes||[]).join(". "))}}),
  "session.stop":server("session.stop",{after(r){if(r)toast(`Stopped ${r.stopped.length}. Resume is under Closed.`)}}),
@@ -488,6 +501,7 @@ async function run(name,a={},via){
   window.hq.onRun?.(name,a,via);       // voice learns from what the person does right after a voice command
   render();
   if(name==="palette.open")$("#pal-input")?.focus();
+  if(name==="member.transfer")$("#transfer-provider")?.focus();
   if(name==="orch.new")$("#new-title")?.focus();
   if(name==="window.focus"||name==="session.open"||name==="shell.show")T.term?.focus();
   return res;
@@ -510,7 +524,19 @@ function entries(){
 }
 const palList=q=>entries().filter(([l,c])=>(l+" "+c).toLowerCase().includes(q.toLowerCase())).map(([l,c,a])=>`<button data-cmd="${c}" data-args="${A(a)}" data-close="1"><span>${esc(l)}</span><code>${c} ${esc(JSON.stringify(a))}</code></button>`).join("")||`<p class="desc">No command matches.</p>`;
 const palette=()=>`<div class="sheet" role="dialog" aria-label="Commands"><input class="field" id="pal-input" placeholder="Type a command. Later, say it." autocomplete="off"><div class="pal-list" id="pal-list">${palList("")}</div></div>`;
+function transferDialog(d){
+  const source=harnessTitle(d.provider);
+  return `<form class="sheet form" id="transfer-form" role="dialog" aria-label="Continue in new session">
+    <h2>Continue in new session</h2>
+    <div class="source"><strong>${esc(source)}</strong><code>${esc(d.session)}</code><code>${esc(d.cwd||"")}</code></div>
+    <label>New session provider<select id="transfer-provider" required>${harnessOptions(d.destination||d.provider)}</select></label>
+    <p class="desc">The new agent will read this thread’s transcript and keep the same folder, address and progress.
+    ${d.interactive?"The original terminal stays open and gives up this address.":"HQ stops the previous session after the new one starts."}</p>
+    <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button>
+    <button class="btn primary" ${d.busy?"disabled":""}>${d.busy?"Starting…":"Continue"}</button></div></form>`;
+}
 function dialog(){
+  if(S.dlg?.session)return transferDialog(S.dlg);
   const ps=D().projects.filter(p=>p.path);
   return `<form class="sheet form" id="new-form" role="dialog" aria-label="New orchestration"><h2>New orchestration</h2>
   <label>Title<input class="field" id="new-title" required placeholder="Add New button"></label>
@@ -523,7 +549,7 @@ function dialog(){
   <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;
 }
 function overlay(){
-  const o=$("#overlay"),want=S.pal?"pal":S.dlg?"dlg":"";
+  const o=$("#overlay"),want=S.pal?"pal":S.dlg?.session?S.dlg.session+":"+!!S.dlg.busy:S.dlg?"dlg":"";
   if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want}
   o.hidden=!want;
 }
@@ -540,6 +566,12 @@ document.addEventListener("click",e=>{
 document.addEventListener("submit",e=>{
   e.preventDefault();const f=e.target;
   if(f.dataset.ask){const i=f.querySelector("input"),v=i.value.trim();if(v){i.value="";run("ask.answer",{ask:+f.dataset.ask,text:v})}}
+  else if(f.id==="transfer-form"&&S.dlg?.session&&!S.dlg.busy){
+    const d=S.dlg,harness=$("#transfer-provider").value;
+    if(!harness)return;
+    d.busy=true;d.destination=harness;f.querySelector(".primary").disabled=true;f.querySelector(".primary").textContent="Starting…";
+    run("member.continue",{orch:d.orch,member:d.member,session:d.session,harness});
+  }
   else if(f.id==="new-form")run("orch.start",{title:$("#new-title").value.trim(),description:$("#new-desc").value.trim(),lead:$("#new-lead").value,
     members:[...f.querySelectorAll("input[type=checkbox]:checked")].map(c=>c.value),maxWait:$("#new-wait").value,
     permissionMode:$("#new-mode").value,harness:$("#new-harness").value});

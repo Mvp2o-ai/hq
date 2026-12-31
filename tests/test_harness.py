@@ -180,6 +180,16 @@ class AppServerHost(unittest.TestCase):
         self.assertEqual(self.calls("thread/name/set")[0]["name"], "studio")
         self.assertEqual((s.session, s.kind, s.process), ("thread-1", "background", "busy"))
 
+    def test_personal_defaults_cover_untracked_resume_and_explicit_modes_win(self):
+        self.a.p["thread"]["settings"] = {"sandbox": "danger-full-access", "approvalPolicy": "never"}
+        self.daemon.threads["external"] = {"id": "external", "cwd": "/prior"}
+        self.a.resume("external", None, None)
+        [params] = self.calls("thread/resume")
+        self.assertNotIn("cwd", params)
+        self.assertEqual((params["sandbox"], params["approvalPolicy"]), ("danger-full-access", "never"))
+        self.a.launch("/work", "restricted", {}, "go", permission_mode="plan")
+        self.assertEqual(self.calls("thread/start")[0]["sandbox"], "read-only")
+
     def test_sessions_are_hqs_own_threads_with_live_state(self):
         self.a.launch("/work", "studio", {}, "go")
         self.daemon.threads["stranger"] = {"id": "stranger", "status": {"type": "idle"}}

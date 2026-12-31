@@ -280,6 +280,9 @@ class DeskTest(HQTest):
         self.keyed()
         r = self.act("member.seat", {"orch": oid, "session": "loose-a", "replace": ""})[1]["result"]
         self.assertEqual(r["member"], f"tmp/{oid}")
+        source = Path(self.tmp.name, "loose-a.jsonl")
+        source.write_text('{"type":"user"}')
+        self.fake.transcripts["loose-a"] = source
         r = self.act("member.seat", {"orch": oid, "session": "loose-b", "replace": f"tmp/{oid}"})[1]["result"]
         self.assertIn("stopped the replaced session loose-a", " ".join(r["notes"]))
         data = self.get_json("/api/state")

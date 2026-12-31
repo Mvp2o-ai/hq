@@ -132,6 +132,8 @@ class Desk:
             o["lead_project"] = addr.split(o["lead"])[0]
         for s in data["sessions"]:
             s["project"] = projects.of_folder(s["cwd"])
+            if s["kind"] == "background" and "attach" not in harness.adapter(s["harness"]).can:
+                s["attachable"] = False
             if s["kind"] != "background":
                 s["host"] = terminal.host_name(s["handle"])
         data["colors"] = {}
@@ -229,7 +231,7 @@ def _live_json(live: harness.Session | None) -> dict | None:
     adapter = harness.adapter(live.harness)
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name, "process": live.process,
             "context": adapter.context_tokens(live.session) if hasattr(adapter, "context_tokens") else None,
-            "prompt": harness.first_prompt(live), "attachable": live.kind == "background",
+            "prompt": harness.first_prompt(live), "attachable": live.kind == "background" and "attach" in adapter.can,
             "host": None if live.kind == "background" else terminal.host_name(live.handle)}
 
 

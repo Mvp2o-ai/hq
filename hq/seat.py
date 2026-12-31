@@ -6,6 +6,8 @@ and the cockpit's actions all call these, so none of them carries rules of its o
 """
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import os
 
 from . import address as addr
@@ -41,6 +43,36 @@ def running(s: harness.Session) -> bool:
     return bool(s.process) if s.process is not None else True
 
 
+def locate(session: str, harness_name: str | None = None) -> tuple[str, str | None]:
+    """A stopped conversation still belongs to its original provider, even after a transfer."""
+    if not session or "/" in session or "\x00" in session:
+        raise HQError("give a session id.")
+    rows = [e for e in reversed(core.events()) if e.get("session") == session
+            and e.get("kind") in ("orch.member", "session.hidden", "session.bring") and e.get("harness")]
+    owners = {e["harness"] for e in rows}
+    if harness_name and owners and harness_name not in owners:
+        raise HQError(f"{session} belongs to {', '.join(sorted(owners))}, not {harness_name}.")
+    if not owners and not harness_name:
+        for name in harness.enabled():
+            adapter = harness.adapter(name)
+            if hasattr(adapter, "transcript") and adapter.transcript(session):
+                owners.add(name)
+    if not harness_name and len(owners) > 1:
+        raise HQError(f"{session} matches several providers. Specify --harness.")
+    name = harness_name or next(iter(owners), harness.default())
+    return name, next((e["cwd"] for e in rows if e["harness"] == name and e.get("cwd")), None)
+
+
+def history(session: str, provider: str, cwd: str | None) -> dict:
+    """Give the successor the source provider's actual file, never the newest file in a project."""
+    source = harness.adapter(provider)
+    path = source.transcript(session)
+    if not path or not path.is_file() or not os.access(path, os.R_OK) or not path.stat().st_size:
+        raise HQError(f"No readable transcript for {provider} session {session}. Resume it first.")
+    return {"session": session, "harness": provider, "cwd": cwd, "path": str(path.resolve()),
+            "format": source.p.get("transcript_format", "jsonl"), "hint": source.p.get("transcript_hint", "")}
+
+
 # ----- Resume -----------------------------------------------------------------
 
 def resume(session: str, prompt: str | None = None, cwd: str | None = None, harness_name: str | None = None,
@@ -52,6 +84,11 @@ def resume(session: str, prompt: str | None = None, cwd: str | None = None, harn
     session = (session or "").strip()
     if not session:
         raise HQError("resume needs a session id.")
+    if not live and not harness_name:
+        harness_name, folder = locate(session)
+        cwd = cwd or folder
+    if live and harness_name and live.harness != harness_name:
+        raise HQError(f"{session} is running under {live.harness}, not {harness_name}.")
     if cwd and not os.path.isdir(cwd):
         raise HQError(f"{session[:8]} would resume in {cwd}, which does not exist.")
     adapter = harness.adapter(harness_name or (live.harness if live else None))
@@ -82,7 +119,8 @@ def _moved(old: str, new: str, harness_name: str, cwd: str | None) -> None:
         for m in o.members.values():
             if m.session == old:
                 core.append({"kind": "orch.member", "orch": o.id, "from": m.address, "address": m.address,
-                             "role": m.role, "harness": harness_name, "session": new, "cwd": cwd or m.cwd})
+                             "role": m.role, "harness": harness_name, "session": new, "cwd": cwd or m.cwd,
+                             "permission_mode": m.permission_mode})
 
 
 # ----- Seat -------------------------------------------------------------------
@@ -106,15 +144,17 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     live = find(session, sessions)
     if live is None:
         # Claude drops a stopped session from its list; its conversation is still there to resume.
-        adapter = harness.adapter()
-        if adapter.p.get("transcript") if hasattr(adapter, "p") else False:
+        owner, folder = locate(session)
+        adapter = harness.adapter(owner)
+        cwd = cwd or folder
+        if getattr(adapter, "p", {}).get("transcript"):
             if adapter.transcript(session) is None:
                 raise HQError(f"no session {session}: not in `hq sessions`, and {adapter.name} has no such "
                               "conversation. Give the full id of a stopped one.")
         sid, where, harness_name = session, cwd, adapter.name
     else:
         sid, where, harness_name = live.session, cwd or live.cwd, live.harness
-    old = None
+    old = previous = None
     if replace:
         if replace not in o.members:
             raise HQError(f"{replace} is not in {o.id}; its members: {', '.join(o.members)}.")
@@ -132,6 +172,8 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     if held:
         raise HQError(f"{sid[:8]} is already {held} in {o.id}.")
     orch_mod.check_free([] if replace else [address], [sid], o.id)
+    if old:
+        previous = history(old, m.harness or locate(old)[0], m.cwd or where)
 
     core.append({"kind": "orch.member", "orch": o.id, "from": by, "address": address, "role": role,
                  "harness": harness_name, "session": sid, "cwd": where, "base": review.head(where)})
@@ -145,6 +187,11 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
         f"You lead the orchestration \"{o.title}\" ({o.id}) as {address}, taken over from another session. "
         "Read it with hq's `orch_show` and `msg_read` tools (the CLI: `hq orch show`, `hq msg read`), then carry "
         "on leading it with the orchestrate skill.")
+    if previous:
+        kickoff = launch.continue_kickoff(o, m, previous)
+    kickoff = launch.for_harness(kickoff, harness_name)
+    if previous and (sid == me.session or live is None):
+        notes.append(kickoff)
     if sid == me.session:
         notes.append(f"that is you: you are now {address}. Run `hq msg read` for its mail.")
     elif live is None:
@@ -161,36 +208,60 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     return o, m, notes
 
 
-def continue_member(oid: str, address: str, by: str | None = None) -> tuple[harness.Session, list[str]]:
-    """A member carries on in a new session, as the person would in a terminal when the context is full: a
-    fresh session in the member's own folder, told to catch up from the old one's transcript, takes the seat
-    (same address: mail, status and progress carry on), and the old session is stopped."""
+def continue_member(oid: str, address: str, by: str | None = None, target: str | None = None,
+                    expected: str | None = None) -> tuple[harness.Session, list[str]]:
+    """Only one replacement may launch for a seat. A stale picker must not transfer the successor."""
+    key = hashlib.sha256(address.encode()).hexdigest()
+    with (core.home() / f"transfer-{key}.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise HQError(f"{address} is already transferring.") from None
+        return _transfer(oid, address, by or addr.HUMAN, target, expected)
+
+
+def _transfer(oid: str, address: str, by: str, target: str | None, expected: str | None):
     o = orch_mod.get(oid)
     if not o.active:
         raise HQError(f"{o.id} has ended.")
     m = o.members.get(address)
-    if m is None:
-        raise HQError(f"{address} is not in {o.id}.")
-    sessions, _ = harness.all_sessions()
-    was = next((s for s in sessions if s.session == m.session), None) if m.session else None
+    if m is None or m.done:
+        raise HQError(f"{address} is not an active member of {o.id}.")
+    if by not in (addr.HUMAN, o.lead, address):
+        raise HQError(f"Only {addr.NAME}, the lead or {address} may transfer this session.")
+    if expected and expected != m.session:
+        raise HQError("This session has changed. Open the provider picker again.")
+    sessions, errors = harness.all_sessions()
+    old = m.session
+    was = next((s for s in sessions if s.session == old), None) if old else None
     cwd = m.cwd or (was.cwd if was else None)
-    if not m.session or not cwd or not os.path.isdir(cwd):
+    if not old or not cwd or not os.path.isdir(cwd):
         raise HQError(f"{address} has no session and folder to continue from.")
-    adapter = harness.adapter(m.harness)
-    path = adapter.transcript(m.session) if hasattr(adapter, "transcript") else None
-    old, project = m.session, m.project
-    live = launch.launch_member(o, m, cwd, m.harness, worktree=False,
-                                prompt=launch.continue_kickoff(o, m, old, str(path) if path else None))
-    core.append({"kind": "member.continued", "orch": o.id, "from": by or addr.HUMAN, "address": address,
-                 "session": live.session, "previous": old})
-    return live, [f"{address} continues in session {live.session[:8]}", _vacate(old, project, sessions)]
+    provider = m.harness or (was.harness if was else locate(old)[0])
+    if provider in errors:
+        raise HQError(f"Cannot check the previous session: {errors[provider]}")
+    target = target or provider
+    if target not in harness.enabled() or "launch" not in harness.adapter(target).can:
+        raise HQError(f"{target} is not enabled for launch.")
+    previous = history(old, provider, cwd)
+    source = harness.adapter(provider)
+    mode = m.permission_mode
+    if not mode and hasattr(source, "permission_mode"):
+        mode = source.permission_mode(old)
+    if provider != target and mode == "bypassPermissions":
+        mode = None  # an elevated grant belongs only to its provider
+    live = launch.launch_member(o, m, cwd, target, permission_mode=mode, worktree=False,
+                                prompt=launch.continue_kickoff(o, m, previous))
+    core.append({"kind": "member.continued", "orch": o.id, "from": by, "address": address,
+                 "session": live.session, "previous": old, "source": provider, "harness": target})
+    return live, [f"{address} continues in {target} session {live.session[:8]}", _vacate(old, m.project, sessions)]
 
 
 def _vacate(old: str, project: str, sessions: list[harness.Session]) -> str:
     """The replaced session gives up the address (its launch-time HQ_ADDRESS no longer counts) and stops."""
     addr.bind_session(old, project)
     live = next((s for s in sessions if s.session == old), None)
-    if live is None or not running(live):
+    if live is None or (not running(live) and live.kind != "background"):
         return f"the replaced session {old[:8]} was not running"
     if live.kind != "background":
         from . import terminal

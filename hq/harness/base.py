@@ -155,7 +155,7 @@ class Base:
         """The file the CLI keeps the conversation in, when its profile says where."""
         import glob
         pattern = self.p.get("transcript")
-        if not pattern or not session:
+        if not pattern or not session or "/" in session or "\x00" in session:
             return None
         found = glob.glob(os.path.expanduser(pattern.replace("{session}", glob.escape(session))))
         return Path(found[0]) if found else None

@@ -219,3 +219,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .vpop .field{flex:none;width:100%;box-sizing:border-box}
 .verr{color:var(--bad);font-size:13px;margin:8px 0}
 .vactions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+
+#transfer-form .source{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
+#transfer-form .source code{font:13px/1.4 var(--mono)}
+#transfer-form .btn:disabled{opacity:.65;cursor:wait}
