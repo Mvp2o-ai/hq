@@ -1,0 +1,26 @@
+# One background CLI invocation per turn. Only chats hq created are listed and resumed.
+name = "cursor"
+title = "Cursor"
+binary = "cursor-agent"
+style = "one-turn"
+session_env = "HQ_CURSOR_SESSION_ID"
+identity_env = ["CURSOR_AGENT_CHAT_ID"]
+skills_dir = "~/.cursor/skills"
+can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "worktree", "permission_mode"]
+# Cursor stream-json user and assistant messages share the same content format.
+transcript_format = "cursor-stream-json"
+transcript_hint = "JSONL in chronological order. Read user and assistant message.content text blocks, tool_call events and final result text."
+history = "cursor-sqlite"
+
+[prompts]
+wait = "`pause` and ending your turn (mail to you starts your next turn)"
+wait_how = "Never run `hq wait`: to wait for mail, `pause` and end your turn; mail to you starts your next turn."
+
+[commands]
+launch = ["--print", "--output-format", "stream-json", "--new-session-id", "{session}", "{options...}", "--", "{prompt}"]
+resume = ["--print", "--output-format", "stream-json", "--resume", "{session}", "{options...}", "--", "{prompt}"]
+
+# With no explicit mode, leave sandbox, approvals, trust and deny rules to the CLI.
+[permission_modes]
+plan = ["--mode", "plan"]
+bypassPermissions = ["--force", "--sandbox", "disabled"]

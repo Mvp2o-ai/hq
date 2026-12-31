@@ -6,7 +6,7 @@ Code included, goes through the same parts:
 
 - a session host, the profile's `style`: how its sessions run and are listed (STYLES). "managed" is a CLI that
   keeps its own background sessions (base.py, managed.py); "app-server" is a daemon speaking the app-server
-  JSON-RPC protocol (appserver.py).
+  JSON-RPC protocol (appserver.py). "one-turn" runs a CLI once per prompt (oneturn.py).
 - a transcript reader, `transcript_format` (transcripts.py): first prompt, last reply, context tokens.
 - identity, `session_env` and `identity_env`: the variables that say which session a process is, read by
   `hq whoami` and kept out of every process hq starts (child_env).
@@ -28,9 +28,12 @@ from ..core import HQError
 from .base import STATE_WORDS, Adapter, Base, Session, connector_key, fill  # noqa: F401
 from .appserver import AppServer  # noqa: F401
 from .managed import Managed  # noqa: F401
+from .oneturn import OneTurn
 from . import transcripts  # noqa: F401
 
-STYLES: dict[str, type] = {"managed": Managed, "app-server": AppServer}
+transcripts.READERS["cursor-stream-json"] = transcripts.READERS["claude-jsonl"]
+
+STYLES: dict[str, type] = {"managed": Managed, "app-server": AppServer, "one-turn": OneTurn}
 ADAPTERS: dict[str, Adapter] = {}      # adapters set in code; tests put fakes here
 HQ_IDENTITY = ("HQ_ADDRESS", "HQ_NO_RING", "HQ_SESSION_ID")    # hq's own: who a process speaks as
 

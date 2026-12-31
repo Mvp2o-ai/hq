@@ -1,0 +1,255 @@
+"""One-turn lifecycle through a fake cursor-agent executable, a real worker and isolated git worktree."""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from hq import harness, launch
+from hq.core import HQError
+
+
+FAKE = r'''
+import hashlib, json, os, signal, sqlite3, sys, time, uuid
+from pathlib import Path
+
+root = Path(os.environ["HQ_HOME"])
+args = sys.argv[1:]
+assert args[:3] == ["--print", "--output-format", "stream-json"]
+assert args[-2] == "--"
+sid, prompt = args[4], args[-1]
+workspace = hashlib.md5(os.getcwd().encode(), usedforsecurity=False).hexdigest()
+store = root / ".cursor" / "chats" / workspace / sid / "store.db"
+if args[3] == "--new-session-id":
+    assert uuid.UUID(sid).version == 4
+    store.parent.mkdir(parents=True)
+    db = sqlite3.connect(store)
+    db.execute("CREATE TABLE meta (key TEXT, value TEXT)")
+    db.execute("CREATE TABLE blobs (id TEXT, data BLOB)")
+    meta = json.dumps(dict(agentId=sid, latestRootBlobId="aa")).encode().hex()
+    db.execute("INSERT INTO meta VALUES ('0', ?)", (meta,))
+    db.execute("INSERT INTO blobs VALUES ('aa', X'01')")
+    db.commit()
+    db.close()
+else:
+    assert args[3] == "--resume" and store.is_file()
+def log(event):
+    with (root / "calls").open("a") as out:
+        print(json.dumps(dict(event=event, sid=sid, prompt=prompt, pid=os.getpid(), options=args[5:-2],
+                              address=os.getenv("HQ_ADDRESS"), session=os.getenv("HQ_CURSOR_SESSION_ID"),
+                              parent=os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
+                              or os.getenv("HQ_SESSION_ID") or os.getenv("HQ_NO_RING"))), file=out)
+def emit(kind, **row):
+    print(json.dumps(dict(type=kind, session_id=sid, **row)), flush=True)
+def message(role, text):
+    emit(role, message={"role": role, "content": [{"type": "text", "text": text}]})
+def stopped(*args):
+    log("stopped")
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stopped)
+log("start")
+if prompt == "auth":
+    sys.exit("Authentication required")
+if prompt == "wrong":
+    sid = "a-different-chat"
+if prompt == "hang":
+    time.sleep(20)
+emit("system", subtype="init")
+if prompt != "no echo":
+    message("user", prompt)
+if prompt == "hold":
+    while not (root / "release").exists():
+        time.sleep(.03)
+if prompt == "late error":
+    sys.exit("Request failed")
+message("assistant", "reply " + prompt)
+emit("result", subtype="success", is_error=False, result="reply " + prompt)
+log("finish")
+'''
+
+
+class CursorTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="hq-cursor-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        cli = self.home / "cursor-agent"
+        cli.write_text(f"#!{sys.executable}\n" + FAKE)
+        cli.chmod(0o700)
+        env = patch.dict(os.environ, HQ_HOME=str(self.home), HOME=str(self.home),
+                         CURSOR_CONFIG_DIR=str(self.home / ".cursor"), PATH=f"{self.home}:{os.environ['PATH']}",
+                         HQ_ADDRESS="other/session",
+                         CODEX_THREAD_ID="parent", CLAUDE_CODE_SESSION_ID="parent", HQ_SESSION_ID="parent",
+                         HQ_NO_RING="1")
+        env.start()
+        self.addCleanup(env.stop)
+        self.agent = harness.adapter("cursor")
+        self.assertEqual(self.agent.binary, ["cursor-agent"])
+        self.addCleanup(self.cleanup)
+        self.env = {"HQ_ADDRESS": "test/orch.cursor", "HQ_HOME": str(self.home)}
+
+    def cleanup(self):
+        for session in self.agent.sessions():
+            self.agent.stop(session)
+
+    def calls(self):
+        return [json.loads(line) for line in (self.home / "calls").read_text().splitlines()]
+
+    def start(self, prompt="hello", **kwargs):
+        return self.agent.launch(str(self.home), "name", self.env, prompt, **kwargs)
+
+    def idle(self):
+        until = time.monotonic() + 8
+        while time.monotonic() < until:
+            session, = self.agent.sessions()
+            if session.process == "":
+                return session
+            time.sleep(.03)
+        self.fail("turn never ended")
+
+    def test_launch_ring_stop_and_resume(self):
+        prompt = "--force\na prompt, not a flag"
+        first = self.start(prompt)
+        self.assertEqual(first.state, "working")
+        session = self.idle()
+        self.assertEqual(session.state, "idle")
+        sid = session.session
+        self.assertIsNone(self.agent.permission_mode(sid))
+        self.assertEqual(self.agent.first_prompt(sid), " ".join(prompt.split()))
+        previous = self.agent.last_reply(sid)
+        self.assertEqual(previous[1], "reply " + prompt)
+        self.assertEqual(self.agent.ring(session, "second"), "resumed")
+        self.agent.stop(self.idle())
+        self.assertEqual(self.agent.sessions(), [])
+        self.assertEqual(self.agent.resume(sid, None, None), sid)
+        self.assertEqual(self.idle().session, sid)
+        self.assertEqual(self.agent.resume(sid, "third", None), sid)
+        self.idle()
+        transcript = self.agent.transcript(sid)
+        self.assertIn("reply second", transcript.read_text())
+        self.assertNotEqual(previous[0], self.agent.last_reply(sid)[0])
+        self.assertEqual(self.agent.last_reply(sid)[1], "reply third")
+        calls = [c for c in self.calls() if c["event"] == "start"]
+        self.assertEqual([c["prompt"] for c in calls], [prompt, "second", "third"])
+        for call in calls:
+            self.assertEqual(call["options"], [])
+            self.assertEqual(call["session"], sid)
+            self.assertEqual(call["address"], self.env["HQ_ADDRESS"])
+            self.assertIsNone(call["parent"])
+        self.agent.remove(session)
+        self.assertEqual(self.agent.sessions(), [])
+        self.assertTrue(transcript.exists())
+        with self.assertRaisesRegex(HQError, "no hq conversation"):
+            self.agent.resume(sid, "hello", None)
+
+    def test_busy_turn_serializes_rings_and_refuses_duplicate_resume(self):
+        session = self.start("hold")
+        self.assertTrue(self.agent.delivers(session))
+        with self.assertRaisesRegex(HQError, "running a turn"):
+            self.agent.resume(session.session, "duplicate", None)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(lambda x: self.agent.ring(session, x), ["A", "B"])), ["queued"] * 2)
+        self.assertEqual(len(self.calls()), 1)
+        (self.home / "release").touch()
+        self.idle()
+        calls = self.calls()
+        self.assertEqual([c["event"] for c in calls], ["start", "finish"] * 3)
+        self.assertCountEqual([c["prompt"] for c in calls[::2]], ["hold", "A", "B"])
+
+    def test_stop_interrupts_only_this_child_and_clears_queue(self):
+        a, b = self.start("hold"), self.start("hold")
+        first, second = self.calls()
+        os.kill(first["pid"], 0)
+        os.kill(second["pid"], 0)
+        self.assertEqual(self.agent.ring(a, "discard"), "queued")
+        self.agent.stop(a)
+        self.assertEqual(self.calls()[-1]["event"], "stopped")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(first["pid"], 0)
+        os.kill(second["pid"], 0)
+        self.assertEqual([s.session for s in self.agent.sessions()], [b.session])
+        self.agent.stop(b)
+        self.agent.resume(a.session, "continue", None)
+        self.idle()
+        self.assertNotIn("discard", [c["prompt"] for c in self.calls()])
+
+    def test_worktree_and_modes(self):
+        git = ["git", "-C", str(self.home)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                        "commit", "--allow-empty", "-qm", "root"], check=True)
+        a = self.start(worktree="hq-cursor-test", permission_mode="plan")
+        self.assertEqual(Path(a.cwd), self.home / ".claude/worktrees/hq-cursor-test")
+        self.assertEqual(self.agent.permission_mode(a.session), "plan")
+        self.idle()
+        with self.assertRaisesRegex(HQError, "keeps this chat"):
+            self.agent.resume(a.session, "wrong cwd", str(self.home))
+        self.agent.resume(a.session, "more", a.cwd)
+        self.idle()
+        self.assertEqual([c["options"] for c in self.calls()], [["--mode", "plan"]] * 4)
+        self.assertEqual(self.agent._options("bypassPermissions"), ["--force", "--sandbox", "disabled"])
+        for mode in ("manual", "acceptEdits", "auto", "unsupported"):
+            with self.assertRaisesRegex(HQError, "permission mode"):
+                self.start(permission_mode=mode)
+        self.assertIn("Never run `hq wait`", launch.for_harness(launch.TOOLS, "cursor"))
+
+    def test_resume_requires_original_chat_and_checkpoint(self):
+        sid = self.start("no echo").session
+        self.idle()
+        self.assertEqual(self.agent.first_prompt(sid), "no echo")
+        store, = self.home.glob(".cursor/chats/*/*/store.db")
+        with closing(sqlite3.connect(store)) as db:
+            db.execute("DELETE FROM blobs")
+            db.commit()
+            with self.assertRaisesRegex(HQError, "checkpoint"):
+                self.agent.resume(sid, "next", None)
+            db.execute("UPDATE meta SET value = ?", (json.dumps(dict(agentId="other")).encode().hex(),))
+            db.commit()
+            with self.assertRaisesRegex(HQError, "identity mismatch"):
+                self.agent.resume(sid, "next", None)
+        store.unlink()
+        for prompt in (None, "more"):
+            with self.assertRaisesRegex(HQError, "no native chat"):
+                self.agent.resume(sid, prompt, None)
+        self.assertFalse(store.exists())
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_queued_prompt_rechecks_history(self):
+        session = self.start("hold")
+        self.assertEqual(self.agent.ring(session, "next"), "queued")
+        store, = self.home.glob(".cursor/chats/*/*/store.db")
+        store.unlink()
+        (self.home / "release").touch()
+        failed = self.idle()
+        self.assertEqual(failed.state, "blocked")
+        self.assertIn("no native chat", failed.name)
+        self.assertEqual([c["prompt"] for c in self.calls()], ["hold", "hold"])
+        self.assertFalse(store.exists())
+
+    def test_failures(self):
+        self.agent.p["start_timeout"] = 1
+        for prompt, problem in [("auth", "Authentication required"), ("wrong", "different chat"),
+                                ("hang", "timed out")]:
+            with self.assertRaisesRegex(HQError, problem):
+                self.start(prompt)
+            self.assertEqual(self.agent.sessions(), [])
+        self.assertEqual(list((self.home / "harness-state").rglob("*.jsonl")), [])
+        a = self.start("late error")
+        failed = self.idle()
+        self.assertEqual(failed.state, "blocked")
+        self.assertIn("Request failed", failed.name)
+        self.agent.stop(a)
+        with self.assertRaisesRegex(HQError, "Authentication required"):
+            self.agent.resume(a.session, "auth", None)
+        self.assertEqual(self.agent.sessions(), [])
+        with self.assertRaisesRegex(HQError, "invalid"):
+            self.agent.resume("../elsewhere", None, None)
