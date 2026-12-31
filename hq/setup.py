@@ -97,7 +97,7 @@ def plugin_harnesses() -> set[str]:
     return out
 
 
-# Agent CLIs that read skills but that hq runs no sessions for (no harness profile): the commands that
+# Agent CLIs that read skills, for when hq runs no sessions for them (not enabled): the commands that
 # mean one is installed, its skills folder, and the folders it also reads (no second copy needed there).
 SKILL_READERS = {
     "codex": {"binaries": ["codex"], "skills_dir": "~/.agents/skills", "also_reads": []},

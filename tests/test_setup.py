@@ -189,6 +189,20 @@ class Plugin(SetupTest):
         self.assertFalse((self.skills / "hq").exists())
         self.assertEqual(core.installed(), {})
 
+    def test_an_installed_cli_with_a_profile_but_not_enabled_still_gets_the_skills(self):
+        # An install from before Codex had a profile says enabled = ["claude"]: Codex is still a reader.
+        profiles = Path(self.tmp.name, "harnesses")
+        (profiles / "reader.toml").write_text(f'name = "reader"\nbinary = {json.dumps(sys.executable)}\n'
+                                              'can = ["list"]\n')
+        folder = Path(self.out.name, "reader-skills")
+        setup.SKILL_READERS = {"reader": {"binaries": [sys.executable], "skills_dir": str(folder), "also_reads": []}}
+        Path(self.tmp.name, "config.toml").write_text('[harnesses]\nenabled = ["cli"]\n')
+        self.plugin()
+        self.hq("setup", "--yes")
+        self.assertFalse(self.skills.exists())
+        self.assertTrue((folder / "hq" / "SKILL.md").is_file())
+        self.assertTrue(Path(self.tmp.name, "skills", "hq").is_dir(), "~/.hq/skills is kept")
+
     def test_a_turned_off_plugin_does_not_count(self):
         self.plugin(enabled=False)
         self.hq("setup", "--yes")
