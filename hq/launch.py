@@ -120,22 +120,29 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
 
 def sweep_worktrees(events: list[dict] | None = None) -> list[str]:
     """Remove the worktrees hq made for members of ended orchestrations (hq-<task> under .claude/worktrees),
-    when nothing would be lost: no session runs in it, nothing in it is uncommitted, and its commit is on
-    another branch (pushed or merged). Anything else is kept for a person or agent to decide. Returns the
-    folders removed. hq makes one per member, so without this every orchestration leaves a repo copy behind."""
+    when nothing would be lost: no session runs in it, no member of an active orchestration works there (a
+    session can carry its folder into a new one, and a stopped member is resumed there), no other session that
+    could be resumed is listed there, nothing in it is uncommitted, and its commit is on another branch (pushed or
+    merged). Anything else is kept for a person or agent to decide. Returns the folders removed. hq makes one per
+    member, so without this every orchestration leaves a repo copy behind."""
     sessions, errors = harness.all_sessions()
     if errors:
         return []                          # a harness that can't answer may have a session running in one
+    orchs = orch_mod.fold(events if events is not None else core.events()).values()
     busy = [s.cwd.rstrip("/") for s in sessions if s.process != ""]     # unknown (None) counts as running
+    active = [(m.cwd or "").rstrip("/") for o in orchs if o.active for m in o.members.values() if m.cwd]
+    listed = [(s.session, (s.cwd or "").rstrip("/")) for s in sessions]
     removed = []
-    for o in orch_mod.fold(events if events is not None else core.events()).values():
+    for o in orchs:
         if not o.ended:
             continue
         for m in o.members.values():
             tree = (m.cwd or "").rstrip("/")
             if "/.claude/worktrees/hq-" not in tree or not os.path.isdir(tree):
                 continue
-            if any(c == tree or c.startswith(tree + "/") for c in busy) or not _saved(tree):
+            inside = lambda c: c == tree or c.startswith(tree + "/")
+            others = [c for sid, c in listed if sid != m.session]       # its own stopped session may still list
+            if any(inside(c) for c in busy + active + others) or not _saved(tree):
                 continue
             main = tree.split("/.claude/worktrees/")[0]
             branch = _git(tree, "symbolic-ref", "--quiet", "--short", "HEAD")

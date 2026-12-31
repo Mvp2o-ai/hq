@@ -35,6 +35,8 @@ def member_done(oid: str, address: str, summary: str = "") -> tuple[orch_mod.Orc
         raise HQError(f"{address} is not in {oid}.")
     if not o.active:
         raise HQError(f"{oid} has ended.")
+    if o.members[address].done:
+        raise HQError(f"{address} is already done.")
     o, _, notes = verbs.stand_down(oid, address, addr.HUMAN, summary.strip() or f"marked done by {addr.NAME}")
     return o, notes
 

@@ -64,7 +64,7 @@ def ring_session(adapter_name: str, session: str, cwd: str | None, prompt: str) 
     live = next((s for s in sessions if s.session == session), None)
     try:
         return _deliver(adapter_name, session, cwd, prompt, live)
-    except HQError:
+    except (HQError, OSError):             # a resume that can't start (its folder gone) is not delivered
         return None
 
 

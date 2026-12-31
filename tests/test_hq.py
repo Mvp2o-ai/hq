@@ -446,6 +446,54 @@ class Orchestrations(HQTest):
         with mock.patch.object(harness, "all_sessions", return_value=([], {"claude": "no answer"})):
             self.assertEqual(launch.sweep_worktrees(), [], "a harness that can't answer may have one running")
 
+    def test_a_worktree_an_active_orchestration_works_in_is_never_swept(self):
+        from hq import launch
+        repo = Path(os.path.realpath(self.tmp.name)) / "repo"
+        git = lambda *a, cwd=repo: subprocess.run(["git", "-C", str(cwd), *a], check=True, capture_output=True)
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        (repo / ".gitignore").write_text(".claude/\n")
+        git("add", ".gitignore")
+        git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "base")
+        old, loose = repo / ".claude/worktrees/hq-old", repo / ".claude/worktrees/hq-loose"
+        for tree in (old, loose):
+            git("worktree", "add", "-q", "-b", f"worktree-{tree.name}", str(tree))
+        first = self.start_orch()
+        core.append(orch_mod._member_event(first, "hub/" + first, f"studio/{first}", "member", "claude", "s-1", str(old)))
+        core.append(orch_mod._member_event(first, "hub/" + first, f"other/{first}", "member", "claude", "s-2", str(loose)))
+        with self.agent("hub", "lead-s"):
+            self.hq("orch", "end", "shipped")
+        second = self.start_orch("roadtrip", "amr-s", "Other work")       # s-1 carried its folder into this one
+        core.append(orch_mod._member_event(second, "roadtrip/" + second, f"studio/{second}", "member", "claude",
+                                           "s-1", str(old / "sub")))
+        stopped = [harness.Session("claude", "s-1", "s-1", str(old), "", "background", "idle", process=""),
+                   harness.Session("claude", "s-9", "s-9", str(loose), "", "background", "idle", process="")]
+        with mock.patch.object(harness, "all_sessions", return_value=(stopped, {})):
+            self.assertEqual(launch.sweep_worktrees(), [], "a stopped member of an active one resumes there; "
+                                                           "another stopped session may be resumed there")
+            self.assertTrue(old.exists() and loose.exists())
+            with self.agent("roadtrip", "amr-s"):
+                self.hq("orch", "end", "shipped")
+            self.assertEqual(launch.sweep_worktrees(), [str(old)], "its own stopped session listed holds nothing")
+
+    def test_a_member_already_done_is_not_marked_done_again(self):
+        from hq import actions
+        with mock.patch.object(review, "_spawn", lambda argv: None):
+            oid = self.start_orch()
+            with self.agent("hub", "lead-s"):
+                self.hq("orch", "add", "studio", "--session", "cf-s")
+            actions.run("member.done", {"orch": oid, "member": f"studio/{oid}"})
+            with self.assertRaises(HQError):
+                actions.run("member.done", {"orch": oid, "member": f"studio/{oid}"})
+        done = [e for e in core.events() if e.get("kind") == "done" and e.get("for") == f"studio/{oid}"]
+        self.assertEqual(len(done), 1, "a second Done appends nothing and fires no second review")
+
+    def test_a_ring_whose_resume_cannot_start_is_not_delivered(self):
+        from hq import doorbell
+        with mock.patch.object(harness, "all_sessions", return_value=([], {})), \
+                mock.patch.object(seat, "resume", side_effect=FileNotFoundError("gone")):
+            self.assertIsNone(doorbell.ring_session("claude", "s-gone", "/nowhere", "hq: clean up"))
+
     def test_a_member_standing_down_is_told_to_clean_up_its_worktree_by_every_done(self):
         from unittest import mock
         from hq import actions, review
