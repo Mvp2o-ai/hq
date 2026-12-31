@@ -34,6 +34,7 @@ def stream(proc: subprocess.Popen, path: Path, first: bool, timeout: float):
     start = time.monotonic()
     check = start
     ready = False
+    init = None
     pending = bytearray()
     while True:
         now = time.monotonic()
@@ -60,8 +61,23 @@ def stream(proc: subprocess.Popen, path: Path, first: bool, timeout: float):
                 raise HQError("the CLI started a different chat")
             if row.get("is_error") or row.get("type") == "error":
                 raise HQError(str(row.get("result") or row.get("error") or "turn failed")[:400])
-            if row.get("type") == "system" and row.get("subtype") == "init" and row.get("session_id"):
+            if row.get("type") == "system" and row.get("subtype") == "init":
+                if init or not row.get("session_id"):
+                    raise HQError("invalid chat initialization")
+                init = row
+                continue
+            if not ready:
+                # Cursor echoes system/init and the user before sending the request. A rejected
+                # token can still fail at that point. Publish neither the prompt nor the seat yet.
+                kind, subtype = row.get("type"), row.get("subtype")
+                if kind != "assistant" and (kind, subtype) not in (
+                    ("thinking", "delta"), ("tool_call", "started"), ("result", "success")
+                ):
+                    continue
+                if not init or row.get("session_id") != path.stem:
+                    raise HQError("the CLI did not confirm the chat id")
                 ready = True
+                yield init
             yield row
     if pending.strip():
         raise HQError("incomplete stream-json message")
@@ -74,12 +90,12 @@ def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout
         success = False
         try:
             for row in stream(proc, path, not sys.stdout.closed, timeout):
-                if row.get("type") == "user":
-                    continue                       # the original prompt is recorded even without a CLI echo
+                if row.get("type") in ("user", "thinking"):
+                    continue                       # record the prompt once, exclude internal reasoning
                 if row.get("type") == "assistant":
                     row.setdefault("uuid", str(uuid.uuid4()))     # stable id for the last-reply reader
                 history.write(json.dumps(row) + "\n")
-                if row.get("type") == "system" and row.get("subtype") == "init" and row.get("session_id"):
+                if row.get("type") == "system" and row.get("subtype") == "init":
                     message = {"role": "user", "content": [{"type": "text", "text": prompt}]}
                     history.write(json.dumps({"type": "user", "session_id": path.stem, "message": message}) + "\n")
                     if not sys.stdout.closed:
@@ -87,6 +103,14 @@ def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout
                         sys.stdout.close()
                         with locked(path):
                             read(path)                           # wait until the launcher published it
+                    else:
+                        # Only consume queued mail once the CLI has actually started that turn.
+                        with locked(path):
+                            record = read(path)
+                            if record.get("stopped"):
+                                return
+                            record["queue"].pop(0)
+                            save(path, record)
                 if row.get("type") == "result" and row.get("subtype") == "success":
                     success = True
             if not success or proc.wait(timeout=5):
@@ -122,8 +146,7 @@ def run(lease: int) -> None:
             if record.get("stopped") or error or not record.get("queue"):
                 os.close(lease)                      # a simultaneous ring must see idle or be in our queue
                 return
-            prompt = record["queue"].pop(0)
-            save(path, record)
+            prompt = record["queue"][0]
 
 
 if __name__ == "__main__":

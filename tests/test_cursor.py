@@ -59,6 +59,8 @@ signal.signal(signal.SIGTERM, stopped)
 log("start")
 if prompt == "auth":
     sys.exit("Authentication required")
+if prompt == "untrusted":
+    sys.exit("Workspace Trust Required")
 if prompt == "wrong":
     sid = "a-different-chat"
 if prompt == "hang":
@@ -66,10 +68,17 @@ if prompt == "hang":
 emit("system", subtype="init")
 if prompt != "no echo":
     message("user", prompt)
-if prompt == "hold":
+if prompt == "rejected":
+    emit("connection", subtype="reconnecting")
+    sys.exit("Unauthenticated token")
+if prompt == "init only":
+    time.sleep(20)
+if prompt in ("hold", "hold then fail"):
+    emit("tool_call", subtype="started", call_id="a")
     while not (root / "release").exists():
         time.sleep(.03)
-if prompt == "late error":
+if prompt in ("late error", "hold then fail"):
+    emit("thinking", subtype="delta")
     sys.exit("Request failed")
 message("assistant", "reply " + prompt)
 emit("result", subtype="success", is_error=False, result="reply " + prompt)
@@ -223,22 +232,78 @@ class CursorTest(unittest.TestCase):
         self.assertFalse(store.exists())
         self.assertEqual(len(self.calls()), 2)
 
+    def test_preflight_validates_without_resuming(self):
+        session = self.start("hold")
+        sid = session.session
+        with self.assertRaisesRegex(HQError, "running a turn"):
+            self.agent.verify_resume(sid, None)
+        self.agent.stop(session)
+        record = self.home / "harness-state" / "cursor" / (sid + ".json")
+        before = record.read_bytes()
+        self.agent.verify_resume(sid, session.cwd)
+        with self.assertRaisesRegex(HQError, "keeps this chat"):
+            self.agent.verify_resume(sid, str(self.home.parent))
+        with self.assertRaisesRegex(HQError, "no hq conversation"):
+            self.agent.verify_resume("unknown", None)
+        store, = self.home.glob(".cursor/chats/*/*/store.db")
+        store.unlink()
+        with self.assertRaisesRegex(HQError, "no native chat"):
+            self.agent.verify_resume(sid, None)
+        self.assertFalse(store.exists())
+        self.assertEqual(record.read_bytes(), before)
+        self.assertEqual(self.agent.sessions(), [])
+        self.assertEqual([c["event"] for c in self.calls()], ["start", "stopped"])
+
+    def test_rejection_does_not_publish_prompt_or_file_stale_reply(self):
+        sid = self.start().session
+        self.idle()
+        history = self.agent.transcript(sid)
+        before = history.read_bytes()
+        self.assertEqual(self.agent.last_reply(sid)[1], "reply hello")
+        with self.assertRaisesRegex(HQError, "Unauthenticated token"):
+            self.agent.resume(sid, "rejected", None)
+        self.assertEqual(history.read_bytes(), before)
+        self.agent.resume(sid, "late error", None)
+        failed = self.idle()
+        self.assertEqual(failed.state, "blocked")
+        self.assertIsNone(harness.last_reply(failed))
+        self.agent.resume(sid, "retry", None)
+        self.assertEqual(harness.last_reply(self.idle())[1], "reply retry")
+
     def test_queued_prompt_rechecks_history(self):
         session = self.start("hold")
         self.assertEqual(self.agent.ring(session, "next"), "queued")
         store, = self.home.glob(".cursor/chats/*/*/store.db")
-        store.unlink()
+        backup = store.rename(store.with_suffix(".bak"))
         (self.home / "release").touch()
         failed = self.idle()
         self.assertEqual(failed.state, "blocked")
         self.assertIn("no native chat", failed.name)
         self.assertEqual([c["prompt"] for c in self.calls()], ["hold", "hold"])
         self.assertFalse(store.exists())
+        backup.rename(store)
+        self.agent.resume(session.session, "recover", None)
+        self.assertEqual(self.idle().state, "idle")
+        self.assertEqual([c["prompt"] for c in self.calls()[::2]], ["hold", "recover", "next"])
+
+    def test_prompted_resume_drains_mail_after_a_late_failure(self):
+        session = self.start("hold then fail")
+        for notice in ("a", "b"):
+            self.assertEqual(self.agent.ring(session, notice), "queued")
+        (self.home / "release").touch()
+        self.assertEqual(self.idle().state, "blocked")
+        self.assertEqual([c["prompt"] for c in self.calls()], ["hold then fail"])
+        self.agent.resume(session.session, "recover", None)
+        self.assertEqual(self.idle().state, "idle")
+        self.assertEqual([c["prompt"] for c in self.calls() if c["event"] == "start"],
+                         ["hold then fail", "recover", "a", "b"])
+        self.assertEqual(self.agent.last_reply(session.session)[1], "reply b")
 
     def test_failures(self):
         self.agent.p["start_timeout"] = 1
         for prompt, problem in [("auth", "Authentication required"), ("wrong", "different chat"),
-                                ("hang", "timed out")]:
+                                ("untrusted", "Workspace Trust Required"), ("rejected", "Unauthenticated token"),
+                                ("hang", "timed out"), ("init only", "timed out")]:
             with self.assertRaisesRegex(HQError, problem):
                 self.start(prompt)
             self.assertEqual(self.agent.sessions(), [])

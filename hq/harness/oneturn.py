@@ -82,6 +82,15 @@ class OneTurn(Base):
     def permission_mode(self, session: str) -> str | None:
         return read(self._path(session))["permission_mode"]
 
+    def last_reply(self, session: str) -> tuple[str, str] | None:
+        # A blocked worker needs attention. It did not ask the question that the sweep looks for.
+        try:
+            if read(self._path(session)).get("error"):
+                return None
+        except HQError:
+            return None
+        return super().last_reply(session)
+
     def _session(self, path: Path, record: dict) -> Session:
         process = "busy" if busy(path) else ""
         error = record.get("error")
@@ -135,8 +144,27 @@ class OneTurn(Base):
             from . import cursor_store
             cursor_store.verify(cwd, sid)
 
+    def _record(self, path: Path, cwd: str | None) -> dict:
+        record = read(path)
+        where = record["cwd"]
+        if not isinstance(where, str) or not os.path.isdir(where) or os.path.realpath(where) != where:
+            raise HQError(f"the original workspace for {path.stem} is missing or has moved.")
+        if cwd and os.path.realpath(cwd) != where:
+            raise HQError(f"{self.name} keeps this chat in {where}; resume it there.")
+        self._options(record["permission_mode"])
+        return record
+
+    def verify_resume(self, session: str, cwd: str | None) -> None:
+        """Preflight a stopped destination before moving a seat. Leave the chat stopped."""
+        path = self._path(session)
+        with locked(path):
+            record = self._record(path, cwd)
+            if busy(path):
+                raise HQError(f"{session[:8]} is running a turn.")
+            self.verify_history(record["cwd"], session)
+
     def _start(self, path: Path, record: dict, prompt: str, fresh: bool = False) -> None:
-        """Under the record lock. Publish only once the CLI confirms this exact chat."""
+        """Under the record lock. Publish only after model activity in this exact chat."""
         from . import child_env
         options = self._options(record["permission_mode"])
         env = {**child_env(), **record["env"], self.p["session_env"]: path.stem}
@@ -159,11 +187,7 @@ class OneTurn(Base):
     def _resume(self, sid: str, prompt: str | None, cwd: str | None, queue: bool) -> str:
         path = self._path(sid)
         with locked(path):
-            record = read(path)
-            if not os.path.isdir(record["cwd"]) or os.path.realpath(record["cwd"]) != record["cwd"]:
-                raise HQError(f"the original workspace for {sid} is missing or has moved.")
-            if cwd and os.path.realpath(cwd) != record["cwd"]:
-                raise HQError(f"{self.name} keeps this chat in {record['cwd']}; resume it there.")
+            record = self._record(path, cwd)
             if busy(path):
                 if not queue or record.get("stopped"):
                     raise HQError(f"{sid[:8]} is running a turn; ring it instead of resuming it.")
