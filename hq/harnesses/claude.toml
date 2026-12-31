@@ -31,6 +31,9 @@ mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when connected (`hq doctor` say
 plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves the skills to it
 plugins_update = ["plugin", "update", "hq@hq"]   # `hq update` brings the plugin up to the release
 
+[permission_aliases]
+manual = "default"
+
 [options]
 worktree        = ["-w", "{worktree}"]
 permission_mode = ["--permission-mode", "{permission_mode}"]

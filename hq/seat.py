@@ -67,7 +67,13 @@ def history(session: str, provider: str, cwd: str | None) -> dict:
     """Give the successor the source provider's actual file, never the newest file in a project."""
     source = harness.adapter(provider)
     path = source.transcript(session)
-    if not path or not path.is_file() or not os.access(path, os.R_OK) or not path.stat().st_size:
+    try:
+        if not path or not path.is_file():
+            raise FileNotFoundError
+        with path.open("rb") as stream:
+            if not stream.read(1):
+                raise EOFError
+    except (OSError, EOFError):
         raise HQError(f"No readable transcript for {provider} session {session}. Resume it first.")
     return {"session": session, "harness": provider, "cwd": cwd, "path": str(path.resolve()),
             "format": source.p.get("transcript_format", "jsonl"), "hint": source.p.get("transcript_hint", "")}
@@ -140,13 +146,15 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     o = orch_mod.get(oid, events) if oid else orch_mod.require(me, events)
     if not o.active:
         raise HQError(f"{o.id} has ended.")
-    sessions, _ = harness.all_sessions()
+    sessions, errors = harness.all_sessions()
     live = find(session, sessions)
     if live is None:
-        # Claude drops a stopped session from its list; its conversation is still there to resume.
+        # A stopped session may be missing from its provider’s live list.
         owner, folder = locate(session)
         adapter = harness.adapter(owner)
         cwd = cwd or folder
+        if hasattr(adapter, "verify_resume"):
+            adapter.verify_resume(session, cwd)
         if getattr(adapter, "p", {}).get("transcript"):
             if adapter.transcript(session) is None:
                 raise HQError(f"no session {session}: not in `hq sessions`, and {adapter.name} has no such "
@@ -173,7 +181,14 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
         raise HQError(f"{sid[:8]} is already {held} in {o.id}.")
     orch_mod.check_free([] if replace else [address], [sid], o.id)
     if old:
-        previous = history(old, m.harness or locate(old)[0], m.cwd or where)
+        provider = m.harness or locate(old)[0]
+        _check_source(provider, errors)
+        if live is None:
+            raise HQError(f"Resume {sid} first so it can receive the previous thread.")
+        destination = harness.adapter(harness_name)
+        if not running(live) and hasattr(destination, "verify_resume"):
+            destination.verify_resume(sid, where)
+        previous = history(old, provider, m.cwd or where)
 
     core.append({"kind": "orch.member", "orch": o.id, "from": by, "address": address, "role": role,
                  "harness": harness_name, "session": sid, "cwd": where, "base": review.head(where)})
@@ -190,7 +205,7 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     if previous:
         kickoff = launch.continue_kickoff(o, m, previous)
     kickoff = launch.for_harness(kickoff, harness_name)
-    if previous and (sid == me.session or live is None):
+    if previous and sid == me.session:
         notes.append(kickoff)
     if sid == me.session:
         notes.append(f"that is you: you are now {address}. Run `hq msg read` for its mail.")
@@ -199,12 +214,17 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     elif live.kind != "background":
         notes.append(bring(sid, kickoff, by=by, sessions=sessions))
     else:
+        how = None
         try:
             how = harness.adapter(live.harness).ring(live, kickoff)
             notes.append(f"{how} {sid[:8]} with its kickoff" if how else
                          f"{sid[:8]} is busy; it learns its address with its next `hq whoami` or when rung.")
         except HQError as exc:
             notes.append(f"could not ring {sid[:8]}: {exc}")
+        if previous and not how:
+            core.append({"kind": "message", "orch": o.id, "from": by, "to": address,
+                         "title": "Catch up on the previous session", "body": kickoff})
+            notes.append("Saved the handoff in the agent's inbox.")
     return o, m, notes
 
 
@@ -218,6 +238,13 @@ def continue_member(oid: str, address: str, by: str | None = None, target: str |
         except BlockingIOError:
             raise HQError(f"{address} is already transferring.") from None
         return _transfer(oid, address, by or addr.HUMAN, target, expected)
+
+
+def _check_source(provider: str, errors: dict[str, str]) -> None:
+    if provider not in harness.enabled():
+        raise HQError(f"Enable {provider} before transferring its session.")
+    if provider in errors:
+        raise HQError(f"Cannot check the previous session: {errors[provider]}")
 
 
 def _transfer(oid: str, address: str, by: str, target: str | None, expected: str | None):
@@ -238,8 +265,7 @@ def _transfer(oid: str, address: str, by: str, target: str | None, expected: str
     if not old or not cwd or not os.path.isdir(cwd):
         raise HQError(f"{address} has no session and folder to continue from.")
     provider = m.harness or (was.harness if was else locate(old)[0])
-    if provider in errors:
-        raise HQError(f"Cannot check the previous session: {errors[provider]}")
+    _check_source(provider, errors)
     target = target or provider
     if target not in harness.enabled() or "launch" not in harness.adapter(target).can:
         raise HQError(f"{target} is not enabled for launch.")

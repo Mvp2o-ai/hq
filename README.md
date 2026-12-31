@@ -98,7 +98,9 @@ saved checkpoint in the original workspace and makes the chat available for mail
 start a turn immediately. This works for HQ-created Cursor chats and requires a signed-in CLI that
 supports `--new-session-id` and `--resume`. Cursor accepts its own defaults, Plan or Bypass permissions.
 Transfers keep explicit restrictions where supported and fail if the destination cannot honor them.
-A bypass grant stays with its original provider. Workspace trust and managed policy still apply.
+A bypass grant stays with its original provider. Cursor’s explicit Bypass permissions passes
+`--force --sandbox disabled`, which can skip workspace trust. The default passes neither flag.
+Managed policy still applies.
 
 An ended orchestration's worktrees are removed only when nothing would be lost, and that counts git-ignored
 files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,

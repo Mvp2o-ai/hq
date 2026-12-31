@@ -138,7 +138,7 @@ def _sleep(a):
 
 def _resume(a):
     from . import seat
-    return {"resumed": seat.resume(a["session"], None, a.get("cwd"), a.get("harness"))}
+    return {"resumed": seat.resume(a["session"], a.get("prompt"), a.get("cwd"), a.get("harness"))}
 
 
 def _bring(a):
@@ -309,7 +309,7 @@ ACTIONS: list[Action] = [
     Action("member.seat", "Put a session into an orchestration, or in place of one of its agents (that agent's session "
            "is stopped)", _seat, ("orch", "seat"), [Arg("orch", kind="orch", optional=False), _SESSION,
                                                    Arg("replace", kind="member")], spoken=False),
-    Action("session.resume", "Resume a stopped session", _resume, ("resume",), [_SESSION, Arg("harness"), Arg("cwd")]),
+    Action("session.resume", "Resume a stopped session", _resume, ("resume",), [_SESSION, Arg("harness"), Arg("cwd"), Arg("prompt")]),
     Action("session.bring", "Bring a session open in another app here", _bring, ("bring",), [_SESSION]),
     Action("session.bring.cancel", "Stop waiting to bring a session here", _bring_cancel, ("bring",), [_SESSION]),
     Action("session.stop", "Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",

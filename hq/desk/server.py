@@ -53,7 +53,7 @@ PUSH_EVERY = 2.0
 SWEEP_EVERY = 30.0          # how often members left hanging get their ask filed (hq/sweep.py)
 STALL_EVERY = 60.0          # how often stalled orchestrations' leads may be reminded (hq/stall.py)
 TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.remove",
-                  "orch.end", "orch.go", "stall"}
+                  "orch.end", "orch.go", "stall", "member.continued"}
 
 
 def desk_file() -> Path:
@@ -134,6 +134,7 @@ class Desk:
             s["project"] = projects.of_folder(s["cwd"])
             if s["kind"] == "background" and "attach" not in harness.adapter(s["harness"]).can:
                 s["attachable"] = False
+                s["failed"] = s["raw_state"] == "blocked"
             if s["kind"] != "background":
                 s["host"] = terminal.host_name(s["handle"])
         data["colors"] = {}
@@ -221,6 +222,7 @@ def _harnesses() -> list[dict]:
         except HQError:
             continue
         out.append({"name": name, "title": harness.title(name), "default": name == harness.default(),
+                    "modes": list(getattr(a, "p", {}).get("permission_modes", {})),
                     "launch": "launch" in a.can and bool(shutil.which(getattr(a, "binary", [name])[0]))})
     return out
 
@@ -230,6 +232,7 @@ def _live_json(live: harness.Session | None) -> dict | None:
         return None
     adapter = harness.adapter(live.harness)
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name, "process": live.process,
+            "failed": live.raw_state == "blocked",
             "context": adapter.context_tokens(live.session) if hasattr(adapter, "context_tokens") else None,
             "prompt": harness.first_prompt(live), "attachable": live.kind == "background" and "attach" in adapter.can,
             "host": None if live.kind == "background" else terminal.host_name(live.handle)}
@@ -253,6 +256,10 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
             label, text = "PROGRESS", f"{e['pct']}% · {e.get('note') or ''}"
         elif kind == "orch.member":
             label, text = "JOINED", f"{e['address']} ({e.get('role')})"
+        elif kind == "member.continued":
+            label = "TRANSFER"
+            text = (f"{e['address']} · {e.get('source', '')} {e['previous']} → "
+                    f"{e.get('harness', '')} {e['session']}")
         elif kind == "orch.remove":
             label, text = "REMOVED", f"{e['address']}: {e.get('summary', '')}"
         elif kind == "orch.end":

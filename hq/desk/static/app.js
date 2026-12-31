@@ -245,7 +245,8 @@ function windowOf(m){
     const last=lastLines(m);
     return {title:harnessTitle(m.harness)+" · "+(STATE_LABEL[m.state]||m.state),
       text:[live.name,last||"Waiting for the next reply."].filter(Boolean).join("\n"),
-      ...(m.state==="blocked"&&live.process===""?{cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}}:{})};
+      ...(live.failed&&live.process===""?{cmd:["session.resume","Resume and check mail"],
+        args:{session:m.session,cwd:m.cwd,harness:m.harness,prompt:"Recover from the previous failed turn. Check unread HQ mail and the worktree before continuing."}}:{})};
   }
   if(live&&live.process==="")return{title:"Session unloaded",text:"Resume the original conversation or continue in a new session.",
     cmd:["session.resume","Resume"],args:{session:m.session,cwd:m.cwd,harness:m.harness}};
@@ -457,7 +458,7 @@ const COMMANDS={
  "orch.start":server("orch.start",{before:a=>toast("Starting the lead in "+a.lead+"…"),after(r){if(!r)return"failed";S.dlg=false;S.view="orch";S.orch=r.orch;S.focus=r.lead;S.max=false}}),
  "orch.wake":server("orch.wake"),
  "orch.closeout":server("orch.closeout"),
- "session.resume":server("session.resume",{after(r){if(r)toast("Resuming… it opens here in a few seconds.")}}),
+ "session.resume":server("session.resume",{after(r){if(r)toast("Session resumed.")}}),
  "session.bring":server("session.bring",{after(r){if(r)toast(r.note||"End it where it is open; it continues here once it has ended.")}}),
  "orch.done":server("orch.done",{after(r){if(r)toast("Marked done. Reopen is on its row under Finished.")}}),
  "orch.reopen":server("orch.reopen"),
@@ -548,9 +549,16 @@ function dialog(){
   <label>Max wait for a reply<select id="new-wait"><option>1h</option><option>30m</option><option>2h</option></select></label>
   <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;
 }
+function updateModeChoices(){
+  const modes=harnesses().find(h=>h.name===$("#new-harness").value)?.modes;
+  const select=$("#new-mode");
+  for(const option of select.options)option.disabled=!!(option.value&&modes?.length&&!modes.includes(option.value));
+  if(select.selectedOptions[0]?.disabled)select.value="";
+}
+document.addEventListener("change",e=>{if(e.target.id==="new-harness")updateModeChoices()});
 function overlay(){
   const o=$("#overlay"),want=S.pal?"pal":S.dlg?.session?S.dlg.session+":"+!!S.dlg.busy:S.dlg?"dlg":"";
-  if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want}
+  if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want;if($("#new-harness"))updateModeChoices()}
   o.hidden=!want;
 }
 

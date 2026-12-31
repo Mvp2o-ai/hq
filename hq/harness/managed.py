@@ -53,6 +53,8 @@ class Managed(Base):
         """Start a background session. `worktree` names the git worktree the CLI makes for it; the
         returned session's cwd is that worktree."""
         options: list[str] = []
+        if permission_mode:
+            permission_mode = self.p.get("permission_aliases", {}).get(permission_mode, permission_mode)
         for key, value in (("worktree", worktree), ("permission_mode", permission_mode)):
             if value:
                 if key not in self.can:

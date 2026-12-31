@@ -110,3 +110,40 @@ class Transfer(HQTest):
         with self.assertRaisesRegex(HQError, "several providers"):
             seat.locate("same")
         self.assertEqual(seat.locate("same", "cursor"), ("cursor", None))
+
+    def test_disabled_source_cannot_be_silently_left_running(self):
+        self.source("codex", "old")
+        with patch.object(harness, "enabled", return_value=["claude"]):
+            with self.assertRaisesRegex(HQError, "Enable codex"):
+                seat.continue_member(self.oid, self.addr, target="claude")
+        self.assertFalse(self.fake.launched)
+
+    def test_removed_cursor_history_cannot_replace_a_live_member(self):
+        self.source("claude", "old")
+        self.fake.live["old"] = "busy"
+        del harness.ADAPTERS["cursor"]
+        cursor = harness.adapter("cursor")
+        sid = "b" * 36
+        cursor._path(sid).with_suffix(".jsonl").write_text('{"type":"user"}')
+        with self.assertRaisesRegex(HQError, "no hq conversation|Resume .* first"):
+            seat.seat(sid, self.oid, replace=self.addr)
+        self.assertEqual(orch.get(self.oid).members[self.addr].session, "old")
+        self.assertFalse(self.fake.stopped)
+
+    def test_claude_explicit_manual_uses_default_without_changing_normal_launch(self):
+        adapter = harness.Managed(harness.profiles()["claude"])
+        with patch.object(adapter, "_run_argv", return_value="backgrounded · abcdef") as run, \
+                patch.object(adapter, "sessions", return_value=[harness.Session(
+                    "claude", "session", "abcdef", "/tmp", "test", "background", "busy")]):
+            adapter.launch("/tmp", "test", {}, "go", permission_mode="manual")
+            args = run.call_args.args[1]
+            self.assertEqual(args[args.index("--permission-mode") + 1], "default")
+            adapter.launch("/tmp", "test", {}, "go")
+            self.assertNotIn("--permission-mode", run.call_args.args[1])
+
+    def test_busy_replacement_receives_history_in_inbox(self):
+        path = self.source("claude", "old")
+        self.fake.live.update({"old": "idle", "new": "busy"})
+        seat.seat("new", self.oid, replace=self.addr, by=address.HUMAN)
+        messages = [e for e in core.events() if e["kind"] == "message" and e["to"] == self.addr]
+        self.assertIn(str(path.resolve()), messages[-1]["body"])
