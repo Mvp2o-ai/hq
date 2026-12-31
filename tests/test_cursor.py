@@ -19,7 +19,7 @@ from hq.core import HQError
 
 
 FAKE = r'''
-import hashlib, json, os, signal, sqlite3, sys, time, uuid
+import hashlib, json, os, signal, sqlite3, subprocess, sys, time, uuid
 from pathlib import Path
 
 root = Path(os.environ["HQ_HOME"])
@@ -77,6 +77,12 @@ if prompt in ("hold", "hold then fail"):
     emit("tool_call", subtype="started", call_id="a")
     while not (root / "release").exists():
         time.sleep(.03)
+if prompt == "straggler":
+    # cursor-agent is node: what it spawns inherits every fd it has, as with close_fds=False.
+    child = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, close_fds=False)
+    with (root / "straggler").open("w") as out:
+        print(child.pid, file=out)
 if prompt in ("late error", "hold then fail"):
     emit("thinking", subtype="delta")
     sys.exit("Request failed")
@@ -173,6 +179,19 @@ class CursorTest(unittest.TestCase):
         calls = self.calls()
         self.assertEqual([c["event"] for c in calls], ["start", "finish"] * 3)
         self.assertCountEqual([c["prompt"] for c in calls[::2]], ["hold", "A", "B"])
+
+    def test_a_child_the_cli_leaves_running_does_not_keep_the_chat_busy(self):
+        session = self.start("straggler")
+        self.idle()
+        child = int((self.home / "straggler").read_text())
+        until = time.monotonic() + 3
+        while subprocess.run(["ps", "-o", "stat=", "-p", str(child)], capture_output=True,
+                             text=True).stdout.strip()[:1] not in ("", "Z"):
+            self.assertLess(time.monotonic(), until, "the CLI's child outlived the turn")
+            time.sleep(.03)
+        self.assertEqual(self.agent.ring(session, "next"), "resumed")
+        self.idle()
+        self.assertEqual([c["prompt"] for c in self.calls() if c["event"] == "finish"], ["straggler", "next"])
 
     def test_stop_interrupts_only_this_child_and_clears_queue(self):
         a, b = self.start("hold"), self.start("hold")

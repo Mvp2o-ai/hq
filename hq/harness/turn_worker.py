@@ -18,14 +18,17 @@ from .oneturn import OneTurn, locked, read, save
 
 
 def interrupt(proc: subprocess.Popen) -> None:
-    # Only signal our own unreaped child, in its own process group.
-    if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
+    # Signal our own child's process group, even once the leader exited: what it started dies with the turn.
+    # Reap first: macOS refuses (EPERM) to signal a group whose leader is an unreaped zombie.
+    running = proc.poll() is None
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    if running:
         try:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
 
 
@@ -85,8 +88,9 @@ def stream(proc: subprocess.Popen, path: Path, first: bool, timeout: float):
 
 def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout: float) -> None:
     with tempfile.TemporaryFile() as errors, path.with_suffix(".jsonl").open("a", buffering=1) as history:
+        # The lease stays with the worker: the CLI's own children would inherit it and keep the chat busy.
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=errors, start_new_session=True, pass_fds=(lease,))
+                                stderr=errors, start_new_session=True)
         success = False
         try:
             for row in stream(proc, path, not sys.stdout.closed, timeout):
@@ -122,6 +126,7 @@ def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout
 
 
 def run(lease: int) -> None:
+    os.set_inheritable(lease, False)
     profile, filename, cwd, prompt, options, fresh = json.load(sys.stdin)
     host, path = OneTurn(profile), Path(filename)
     while True:
