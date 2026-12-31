@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_hq import FakeHarness, HQTest
-from hq import actions, address, core, harness, orch, seat
+from hq import actions, address, bus, core, harness, orch, seat
 from hq.core import HQError
 
 
@@ -145,5 +145,14 @@ class Transfer(HQTest):
         path = self.source("claude", "old")
         self.fake.live.update({"old": "idle", "new": "busy"})
         seat.seat("new", self.oid, replace=self.addr, by=address.HUMAN)
-        messages = [e for e in core.events() if e["kind"] == "message" and e["to"] == self.addr]
-        self.assertIn(str(path.resolve()), messages[-1]["body"])
+        with self.agent("studio", "new"):
+            self.assertIn(str(path.resolve()), bus.unread(address.whoami())[-1]["body"])
+
+    def test_busy_successor_can_read_a_handoff_from_its_own_predecessor(self):
+        path = self.source("claude", "old")
+        self.fake.live.update({"old": "idle", "new": "busy"})
+        with self.agent("studio", "old"):
+            seat.seat("new", self.oid, replace=self.addr)
+        with self.agent("studio", "new"):
+            self.assertEqual(address.whoami().address, self.addr)
+            self.assertIn(str(path.resolve()), bus.unread(address.whoami())[-1]["body"])

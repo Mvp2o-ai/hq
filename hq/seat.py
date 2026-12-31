@@ -222,7 +222,9 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
         except HQError as exc:
             notes.append(f"could not ring {sid[:8]}: {exc}")
         if previous and not how:
-            core.append({"kind": "message", "orch": o.id, "from": by, "to": address,
+            # The inbox follows the address, so the successor cannot see mail sent by its own seat.
+            sender = "hq/handoff" if by == address else by
+            core.append({"kind": "message", "orch": o.id, "from": sender, "to": address,
                          "title": "Catch up on the previous session", "body": kickoff})
             notes.append("Saved the handoff in the agent's inbox.")
     return o, m, notes
