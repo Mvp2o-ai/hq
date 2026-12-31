@@ -9,7 +9,7 @@ const V={on:false,ws:null,rec:null,audio:null,settings:null,mode:"dictate",words
   offer:null,typed:{},lastView:"",pop:false,popErr:"",lag:null,ringKey:"",ringAt:0,actx:null};
 
 const liveTerm=()=>!!(T.term&&T.ws&&T.ws.readyState===1&&S.view!=="wall"&&T.wid);
-const isShell=()=>!!T.wid&&!T.wid.startsWith("claude:");
+const isShell=()=>!!T.wid&&!T.wid.startsWith("agent:");
 const where=()=>{if(!liveTerm())return"";if(isShell())return"shell";
   const o=S.view==="orch"&&byId(S.orch),m=o&&o.members.find(x=>x.address===S.focus);return m?label(o,m)+" · "+o.id:"this session"};
 

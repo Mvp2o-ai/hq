@@ -1,0 +1,243 @@
+"""A session host for CLIs that create a chat, then run one stream-json turn per invocation.
+
+Each conversation has a private record and transcript in harness-state. A short lock serializes changes
+to the record. A separate lock, handed to a detached worker, stays held while it drains the queue.
+The worker is the only process that ever signals its child. No pid from disk is trusted.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from .. import core
+from ..core import HQError
+from .appserver import make_worktree
+from .base import Base, Session
+
+
+@contextlib.contextmanager
+def locked(path: Path):
+    try:
+        with path.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield
+    except OSError as exc:
+        raise HQError(f"cannot run session {path.stem}: {exc}") from exc
+
+
+def busy(path: Path) -> bool:
+    with path.with_suffix(".running").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+
+
+def read(path: Path) -> dict:
+    try:
+        record = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise HQError(f"no hq conversation {path.stem}.") from None
+    except (ValueError, OSError) as exc:
+        raise HQError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(record, dict) or not {"cwd", "started", "name", "env", "permission_mode"} <= record.keys():
+        raise HQError(f"invalid conversation record {path}.")
+    return record
+
+
+def save(path: Path, record: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(record))
+    os.replace(tmp, path)
+
+
+class OneTurn(Base):
+    def _folder(self) -> Path:
+        folder = core.home() / "harness-state" / self.name
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return folder
+
+    def _path(self, sid: str) -> Path:
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", sid):
+            raise HQError(f"invalid {self.name} conversation id.")
+        return self._folder() / f"{sid}.json"
+
+    def transcript(self, session: str) -> Path | None:
+        try:
+            path = self._path(session).with_suffix(".jsonl")
+        except HQError:
+            return None                     # discovery also probes other providers' session ids
+        return path if path.is_file() else None
+
+    def permission_mode(self, session: str) -> str | None:
+        return read(self._path(session))["permission_mode"]
+
+    def last_reply(self, session: str) -> tuple[str, str] | None:
+        # A blocked worker needs attention. It did not ask the question that the sweep looks for.
+        try:
+            if read(self._path(session)).get("error"):
+                return None
+        except HQError:
+            return None
+        return super().last_reply(session)
+
+    def _session(self, path: Path, record: dict) -> Session:
+        process = "busy" if busy(path) else ""
+        error = record.get("error")
+        name = record["name"] + (f" · {error}" if error else "")
+        return Session(self.name, path.stem, path.stem, record["cwd"], name, "background",
+                       process or ("blocked" if error else "idle"), record["started"], process)
+
+    def sessions(self) -> list[Session]:
+        found = []
+        for path in self._folder().glob("*.json"):
+            try:
+                record = read(path)
+            except HQError:
+                if not path.exists():                 # removed during listing
+                    continue
+                raise
+            if not record.get("stopped"):
+                found.append(self._session(path, record))
+        return found
+
+    def _options(self, mode: str | None) -> list[str]:
+        if not mode:
+            return []
+        modes = self.p.get("permission_modes", {})
+        if "permission_mode" not in self.can or mode not in modes:
+            raise HQError(f"{self.name} has no permission mode {mode!r}; it has: {', '.join(modes)}.")
+        return modes[mode]
+
+    def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
+               worktree: str | None = None, permission_mode: str | None = None) -> Session:
+        self._options(permission_mode)
+        if worktree:
+            if "worktree" not in self.can:
+                raise HQError(f"{self.name} cannot take a worktree.")
+            cwd = make_worktree(cwd, worktree)
+        cwd = os.path.realpath(cwd)
+        path = self._path(str(uuid.uuid4()))
+        record = dict(cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
+        with locked(path):
+            if path.exists() or path.with_suffix(".jsonl").exists():
+                raise HQError(f"{self.name} returned an existing chat id.")
+            try:
+                self._start(path, record, prompt, fresh=True)
+            except (HQError, OSError):
+                path.with_suffix(".jsonl").unlink(missing_ok=True)
+                raise
+            return self._session(path, record)
+
+    def verify_history(self, cwd: str, sid: str) -> None:
+        if self.p.get("history") == "cursor-sqlite":
+            from . import cursor_store
+            cursor_store.verify(cwd, sid)
+
+    def _record(self, path: Path, cwd: str | None) -> dict:
+        record = read(path)
+        where = record["cwd"]
+        if not isinstance(where, str) or not os.path.isdir(where) or os.path.realpath(where) != where:
+            raise HQError(f"the original workspace for {path.stem} is missing or has moved.")
+        if cwd and os.path.realpath(cwd) != where:
+            raise HQError(f"{self.name} keeps this chat in {where}; resume it there.")
+        self._options(record["permission_mode"])
+        return record
+
+    def verify_resume(self, session: str, cwd: str | None) -> None:
+        """Preflight a stopped destination before moving a seat. Leave the chat stopped."""
+        path = self._path(session)
+        with locked(path):
+            record = self._record(path, cwd)
+            if busy(path):
+                raise HQError(f"{session[:8]} is running a turn.")
+            self.verify_history(record["cwd"], session)
+
+    def _start(self, path: Path, record: dict, prompt: str, fresh: bool = False) -> None:
+        """Under the record lock. Publish only after model activity in this exact chat."""
+        from . import child_env
+        options = self._options(record["permission_mode"])
+        env = {**child_env(), **record["env"], self.p["session_env"]: path.stem}
+        with path.with_suffix(".running").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = subprocess.Popen([sys.executable, "-m", "hq.harness.turn_worker", str(lock.fileno())],
+                                    cwd=Path(__file__).resolve().parents[2], env=env, start_new_session=True,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    pass_fds=(lock.fileno(),), text=True)
+            threading.Thread(target=proc.wait, daemon=True).start()
+            with proc.stdin, proc.stdout:
+                json.dump([self.p, str(path.resolve()), record["cwd"], prompt, options, fresh], proc.stdin)
+                proc.stdin.close()
+                result = proc.stdout.readline().strip()
+                if result != "ready":
+                    raise HQError(f"{self.name}: {result or 'turn worker failed to start'}")
+            record.update(stopped=False, error=None)
+            save(path, record)
+
+    def _resume(self, sid: str, prompt: str | None, cwd: str | None, queue: bool) -> str:
+        path = self._path(sid)
+        with locked(path):
+            record = self._record(path, cwd)
+            if busy(path):
+                if not queue or record.get("stopped"):
+                    raise HQError(f"{sid[:8]} is running a turn; ring it instead of resuming it.")
+                record.setdefault("queue", []).append(prompt)
+                save(path, record)
+                return "queued"
+            if prompt:
+                self._start(path, record, prompt)
+            else:
+                self.verify_history(record["cwd"], sid)
+                record["stopped"] = False              # ready for mail, no CLI call until there is a prompt
+                save(path, record)
+            return "resumed"
+
+    def resume(self, session: str, prompt: str | None, cwd: str | None) -> str:
+        self._resume(session, prompt, cwd, queue=False)
+        return session
+
+    def delivers(self, session: Session) -> bool:
+        return "deliver" in self.can and session.process == "busy"
+
+    def restarts(self, session: Session) -> bool:
+        return False
+
+    def restart(self, session: Session, prompt: str) -> None:
+        self._resume(session.session, prompt, None, queue=False)
+
+    def ring(self, session: Session, prompt: str) -> str | None:
+        if "ring" not in self.can:
+            return None
+        return self._resume(session.session, prompt, None, queue="deliver" in self.can)
+
+    def stop(self, session: Session) -> None:
+        """The worker interrupts its own process group and drops its lock after the turn exits."""
+        path = self._path(session.session)
+        with locked(path):
+            record = read(path)
+            record.update(stopped=True, queue=[])
+            save(path, record)
+        until = time.monotonic() + 10
+        while busy(path):
+            if time.monotonic() >= until:
+                raise HQError(f"{self.name} did not stop {path.stem[:8]} within 10s.")
+            time.sleep(0.05)
+
+    def remove(self, session: Session) -> None:
+        """Forget hq's record. Keep its transcript for handoffs and leave the CLI's history alone."""
+        self.stop(session)
+        path = self._path(session.session)
+        with locked(path):
+            if not read(path).get("stopped") or busy(path):
+                raise HQError(f"{path.stem[:8]} was resumed; not removed.")
+            path.unlink()

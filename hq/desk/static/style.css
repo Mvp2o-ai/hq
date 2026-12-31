@@ -144,7 +144,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .term-msg{position:absolute;inset:auto 12px 12px auto;background:var(--ground);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px 12px;display:flex;gap:10px;align-items:center;font:13px var(--body)}
 .panel{height:clamp(240px,40vh,520px);display:grid;place-content:center;gap:12px;padding:24px;text-align:center;background:var(--pbg);color:var(--pfg)}
 .panel h4{margin:0;font:700 26px/1.1 var(--display)}
-.panel p{margin:0;opacity:.85;max-width:52ch}
+.panel p{margin:0;opacity:.85;max-width:52ch;overflow-wrap:anywhere;white-space:pre-wrap;max-height:24vh;overflow:auto}
 .panel .btn{justify-self:center;background:var(--pfg);color:var(--pbg);border-color:var(--pfg)}
 .side{display:grid;gap:18px;min-width:0}
 .mcard{all:unset;box-sizing:border-box;width:100%;cursor:pointer;background:var(--pbg);color:var(--pfg);border-radius:4px;padding:10px 12px;display:grid;gap:6px}
@@ -219,3 +219,7 @@ main{display:grid;gap:30px;padding-block:22px 84px}
 .vpop .field{flex:none;width:100%;box-sizing:border-box}
 .verr{color:var(--bad);font-size:13px;margin:8px 0}
 .vactions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+
+#transfer-form .source{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
+#transfer-form .source code{font:13px/1.4 var(--mono)}
+#transfer-form .btn:disabled{opacity:.65;cursor:wait}

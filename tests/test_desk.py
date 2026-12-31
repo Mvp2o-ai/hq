@@ -280,6 +280,9 @@ class DeskTest(HQTest):
         self.keyed()
         r = self.act("member.seat", {"orch": oid, "session": "loose-a", "replace": ""})[1]["result"]
         self.assertEqual(r["member"], f"tmp/{oid}")
+        source = Path(self.tmp.name, "loose-a.jsonl")
+        source.write_text('{"type":"user"}')
+        self.fake.transcripts["loose-a"] = source
         r = self.act("member.seat", {"orch": oid, "session": "loose-b", "replace": f"tmp/{oid}"})[1]["result"]
         self.assertIn("stopped the replaced session loose-a", " ".join(r["notes"]))
         data = self.get_json("/api/state")
@@ -331,7 +334,7 @@ class DeskTest(HQTest):
         self.keyed()
 
         async def go():
-            ws = await self.client.ws_connect("/ws/term?window=claude:gone", headers={"Origin": self.origin})
+            ws = await self.client.ws_connect("/ws/term?window=agent:gone", headers={"Origin": self.origin})
             msg = await asyncio.wait_for(ws.receive_json(), 5)
             await ws.close()
             return msg

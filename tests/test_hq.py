@@ -36,7 +36,7 @@ IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "HQ_SESSIO
 
 class FakeHarness:
     name = "claude"
-    can = {"list", "launch", "resume", "stop", "remove", "ring"}
+    can = {"list", "launch", "resume", "stop", "remove", "ring", "attach"}
     p: dict = {}                             # no profile: no transcript for seat.resume to check
 
     def __init__(self):
@@ -82,6 +82,10 @@ class FakeHarness:
     def transcript(self, session):
         return self.transcripts.get(session)
 
+    def last_reply(self, session):
+        path = self.transcripts.get(session)
+        return harness.transcripts.reader("claude-jsonl").last_reply(path) if path else None
+
     def restarts(self, session):
         return self.restart_ring and not self.queues and session.process != ""
 
@@ -90,6 +94,8 @@ class FakeHarness:
         self.live[session.session] = "busy"
 
     def ring(self, session, prompt):
+        if session.kind == "interactive":
+            return None                      # as Claude Code's profile: a person is at its keyboard
         if self.queues and self.queue_fails:
             raise HQError("the queue did not take it")
         if self.queues:
@@ -973,6 +979,30 @@ class Stalled(HQTest):
         self.assertEqual(len(self.pings()), 2)
         self.assertIn(f"hq/stall  stall: hub/{self.oid}: quiet", self.hq("orch", "show", self.oid))
 
+    def test_a_lead_the_ring_cannot_reach_is_asked_about_instead(self):
+        """A lead in an open Terminal tab is never rung: the person is asked to reach it, once."""
+        self.fake.kinds["lead-s"] = "interactive"
+        notes = self.ping(16)
+        self.assertEqual(self.fake.rung, [], "an interactive session is not rung")
+        [a] = self.as_json("asks")
+        self.assertEqual(a["from"], f"hub/{self.oid}")
+        self.assertIn("could not wake its lead", a["question"])
+        self.assertIn("hq bring lead-s", a["question"])
+        self.assertTrue(any("asked" in n for n in notes), notes)
+        self.assertEqual(self.ping(40), [], "the open ask holds it: not asked again")
+        self.assertEqual(len(self.as_json("asks")), 1)
+
+    def test_a_lead_with_no_session_is_asked_about(self):
+        core.append({"kind": "orch.start", "orch": "rev-1", "title": "Review: x", "description": "",
+                     "accent": "#5cc8ff", "lead": "api/rev-1"})
+        core.append({"kind": "orch.member", "orch": "rev-1", "address": "api/rev-1", "role": "lead",
+                     "harness": None, "session": None})
+        self.fake.live["lead-s"] = "busy"            # the other orchestration is at work
+        self.ping(16)
+        [a] = [a for a in self.as_json("asks") if a["from"] == "api/rev-1"]
+        self.assertIn("it has no session", a["question"])
+        self.assertEqual(self.fake.resumed, [])
+
     def test_the_once_per_stall_rule_is_in_the_log(self):
         """A restarted cockpit reads the same log: the ping it already sent stays sent."""
         self.ping(16)
@@ -1273,14 +1303,14 @@ class Doorbell(HQTest):
         from hq import actions, orch as orch_mod
         oid = self.setup_member()
         old = Path(self.tmp.name, "cf-s.jsonl")
-        old.write_text("")
+        old.write_text('{"type":"user"}\n')
         self.fake.transcripts["cf-s"] = old
         out = actions.BY_NAME["member.continue"].run({"orch": oid, "member": f"studio/{oid}"})
         new = out["session"]
         launched = self.fake.launched[-1]
         self.assertEqual((launched["cwd"], launched["worktree"]), (os.path.realpath("/tmp"), None), "its own folder")
         self.assertEqual(launched["env"]["HQ_ADDRESS"], f"studio/{oid}")
-        self.assertIn(f"catch up on the previous thread, session cf-s (its transcript: {old})", launched["prompt"])
+        self.assertIn(f"catch up on the previous thread, session cf-s (its transcript: {old.resolve()})", launched["prompt"])
         self.assertEqual(orch_mod.get(oid).members[f"studio/{oid}"].session, new, "same address, new session")
         self.assertEqual(self.fake.stopped, ["cf-s"], "the old session is stopped")
         with self.agent("studio", new):
@@ -2106,7 +2136,11 @@ class Seats(HQTest):
         with self.agent("hub", "lead-s"):
             self.hq("orch", "add", "studio", "--session", "old-s")
         self.fake.live.update({"old-s": "idle", "new-s": "idle"})
+        path = Path(self.tmp.name, "old-s.jsonl")
+        path.write_text('{"type":"user"}')
+        self.fake.transcripts["old-s"] = path
         out = self.seat("new-s", "--replace", f"studio/{oid}")
+        self.assertIn(str(path.resolve()), self.fake.rung[-1][1])
         self.assertIn("stopped the replaced session old-s", out)
         self.assertEqual(self.fake.stopped, ["old-s"])
         member = next(m for m in self.as_json("orch", "show", oid)["members"] if m["address"] == f"studio/{oid}")

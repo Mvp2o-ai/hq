@@ -1,11 +1,15 @@
 # Claude Code as an hq harness. A profile is the CLI's commands as argument templates, how to read its
-# session list, and what it can do (hq/harness.py). ~/.hq/harnesses/<name>.toml adds a harness or
+# session list, and what it can do (hq/harness/). ~/.hq/harnesses/<name>.toml adds a harness or
 # replaces a shipped one.
 name = "claude"
+title = "Claude Code"
 binary = "claude"
 style = "managed"                      # the CLI runs and lists its own background sessions
 session_env = "CLAUDE_CODE_SESSION_ID" # set inside each of its sessions: who `hq whoami` is
+identity_env = ["CLAUDE_CODE_*", "CLAUDECODE", "CLAUDE_PID"]   # what else marks a process as one of its sessions
 transcript = "~/.claude/projects/*/{session}.jsonl"   # its conversation: a card shows the first prompt
+transcript_format = "claude-jsonl"     # how hq reads it (hq/harness/transcripts.py)
+transcript_hint = "Read user and assistant records. Use message.content strings or the text blocks in message.content."
 skills_dir = "~/.claude/skills"        # where `hq setup` puts hq's skills
 can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "attach", "logs", "headless", "worktree",
        "permission_mode", "connectors", "mcp", "plugins"]
@@ -25,6 +29,10 @@ connectors = ["mcp", "list"]           # the MCP servers its turns can reach (`h
 mcp_remove = ["mcp", "remove", "--scope", "user", "{name}"]   # takes back a registration an older hq setup made
 mcp_get    = ["mcp", "get", "{name}"]  # exits 0 when connected (`hq doctor` says whether hq's is)
 plugins    = ["plugin", "list", "--json"]  # with the hq plugin, setup leaves the skills to it
+plugins_update = ["plugin", "update", "hq@hq"]   # `hq update` brings the plugin up to the release
+
+[permission_aliases]
+manual = "default"
 
 [options]
 worktree        = ["-w", "{worktree}"]

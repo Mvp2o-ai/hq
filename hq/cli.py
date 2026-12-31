@@ -219,11 +219,26 @@ def cmd_bring(args):
         print(seat.bring(args.session))
 
 
+def cmd_orch_transfer(args):
+    me = addr.whoami()
+    oid = args.orch or orch_mod.require(me).id
+    by = addr.HUMAN if not me.session and typed_at_a_terminal() else me.address
+    live, notes = seat.continue_member(oid, args.address, by, args.harness, args.session)
+    out(args, {"session": live.session, "harness": live.harness, "notes": notes}, "\n".join(notes))
+
+
+def cmd_transcript(args):
+    name, cwd = seat.locate(args.session, args.harness)
+    info = seat.history(args.session, name, cwd)
+    out(args, info, f"{name} {args.session} ({info['format']})\n{info['path']}\n{info['hint']}".strip())
+
+
 def cmd_resume(args):
     live = seat.find(args.session)
     if live is None and len(args.session) < 32:
         raise HQError(f"{args.session} is not listed; give the full session id to resume a stopped one.")
-    sid = seat.resume(live.session if live else args.session, args.prompt, args.cwd, live=live)
+    name, folder = (args.harness, None) if live else seat.locate(args.session, args.harness)
+    sid = seat.resume(live.session if live else args.session, args.prompt, args.cwd or folder, name, live=live)
     print(f"resumed {sid[:8]} in the background")
 
 
@@ -743,7 +758,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief-file")
     sp.add_argument("--harness", choices=harness.names(), help="with --lead; default: harnesses.default in config.toml")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
-                    help="with --lead; default: Claude Code's own setting")
+                    help="with --lead; default: the harness's own setting")
     sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
     sp.add_argument("project")
     sp.add_argument("--role", default="member")
@@ -759,7 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-worktree", action="store_true",
                     help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
-                    help="default: Claude Code's own setting")
+                    help="default: the harness's own setting")
     sp = cmd(orch, "seat", cmd_orch_seat, "put an existing session into an orchestration, yourself included, as a "
              "new member or in place of one (--replace; the old session is stopped). A Terminal session moves to "
              "the cockpit once the person types /exit there", True)
@@ -769,6 +784,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--name", help="a short name for a second agent from the same project (review)")
     sp.add_argument("--replace", metavar="ADDRESS", help="the member it takes over from")
     sp.add_argument("--role", default="member")
+    sp = cmd(orch, "transfer", cmd_orch_transfer, "continue a member in a fresh session with the previous "
+             "transcript, keeping its address and worktree. Stops the old background session", True)
+    sp.add_argument("address", help="the member's full address")
+    sp.add_argument("--orch", help="default: your orchestration")
+    sp.add_argument("--harness", choices=harness.names(), help="destination provider, default: current provider")
+    sp.add_argument("--session", help="only transfer if this is still the previous session id")
     sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
@@ -843,11 +864,15 @@ def build_parser() -> argparse.ArgumentParser:
              "/exit there and it continues in the background")
     sp.add_argument("session", help="its id, handle or id prefix")
     sp.add_argument("--cancel", action="store_true", help="stop waiting for it")
+    sp = cmd(sub, "transcript", cmd_transcript, "locate a previous thread by full id and show how to read it", True)
+    sp.add_argument("session")
+    sp.add_argument("--harness", choices=harness.names(), help="source provider, otherwise detected")
     sp = cmd(sub, "resume", cmd_resume, "continue a stopped session in the background, checked first (never "
              "`claude --bg --resume` by hand: a running session would be copied)")
     sp.add_argument("session", help="its id, handle or id prefix")
     sp.add_argument("prompt", nargs="?", help="what to tell it")
     sp.add_argument("--cwd", help="default: the folder it last ran in")
+    sp.add_argument("--harness", choices=harness.names(), help="source provider, otherwise detected")
 
     sp = cmd(sub, "progress", cmd_progress, "your own progress (0-100; it may go down); the orchestration's is the members' average")
     sp.add_argument("pct", type=int)

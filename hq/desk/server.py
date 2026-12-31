@@ -32,6 +32,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import time
@@ -52,7 +53,7 @@ PUSH_EVERY = 2.0
 SWEEP_EVERY = 30.0          # how often members left hanging get their ask filed (hq/sweep.py)
 STALL_EVERY = 60.0          # how often stalled orchestrations' leads may be reminded (hq/stall.py)
 TIMELINE_KINDS = {"message", "progress", "status", "ask", "pause", "wake", "done", "orch.member", "orch.remove",
-                  "orch.end", "orch.go", "stall"}
+                  "orch.end", "orch.go", "stall", "member.continued"}
 
 
 def desk_file() -> Path:
@@ -131,6 +132,9 @@ class Desk:
             o["lead_project"] = addr.split(o["lead"])[0]
         for s in data["sessions"]:
             s["project"] = projects.of_folder(s["cwd"])
+            if s["kind"] == "background" and "attach" not in harness.adapter(s["harness"]).can:
+                s["attachable"] = False
+                s["failed"] = s["raw_state"] == "blocked"
             if s["kind"] != "background":
                 s["host"] = terminal.host_name(s["handle"])
         data["colors"] = {}
@@ -138,6 +142,7 @@ class Desk:
             if s["project"] and s["project"] not in data["colors"]:
                 c = projects.color(s["project"])
                 data["colors"][s["project"]] = {"bg": c["bg"], "fg": c["fg"], "cursor": c["cursor"]}
+        data["harnesses"] = _harnesses()
         data["projects"] = projects.known()
         for p in data["projects"]:
             data["colors"].setdefault(p["repo"], {"bg": p["bg"], "fg": p["fg"], "cursor": p["cursor"]})
@@ -183,9 +188,14 @@ class Desk:
         lines: list[str] = []
         if live is not None and live.kind == "background":
             try:
-                argv = harness.adapter(live.harness).command("logs", handle=live.handle, session=live.session)
-                raw = subprocess.run(argv, capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
-                lines = _screen_lines(raw, count)
+                adapter = harness.adapter(live.harness)
+                if "logs" in adapter.can:
+                    argv = adapter.command("logs", handle=live.handle, session=live.session)
+                    raw = subprocess.run(argv, capture_output=True, timeout=10, stdin=subprocess.DEVNULL).stdout
+                    lines = _screen_lines(raw, count)
+                else:                       # no screen to read: its last words instead
+                    said = harness.last_reply(live)
+                    lines = [l for l in (said[1] if said else "").splitlines() if l.strip()][-count:]
             except (OSError, subprocess.SubprocessError, HQError):
                 pass
         self.lines[session_id] = (time.monotonic(), lines)
@@ -203,13 +213,28 @@ class Desk:
         return actions.run(name, a)
 
 
+def _harnesses() -> list[dict]:
+    """The harnesses hq lists, what people call them, and whether one can be launched here (its CLI installed)."""
+    out = []
+    for name in harness.enabled():
+        try:
+            a = harness.adapter(name)
+        except HQError:
+            continue
+        out.append({"name": name, "title": harness.title(name), "default": name == harness.default(),
+                    "modes": list(getattr(a, "p", {}).get("permission_modes", {})),
+                    "launch": "launch" in a.can and bool(shutil.which(getattr(a, "binary", [name])[0]))})
+    return out
+
+
 def _live_json(live: harness.Session | None) -> dict | None:
     if live is None:
         return None
     adapter = harness.adapter(live.harness)
     return {"kind": live.kind, "handle": live.handle, "cwd": live.cwd, "name": live.name, "process": live.process,
+            "failed": live.raw_state == "blocked",
             "context": adapter.context_tokens(live.session) if hasattr(adapter, "context_tokens") else None,
-            "prompt": harness.first_prompt(live), "attachable": live.kind == "background",
+            "prompt": harness.first_prompt(live), "attachable": live.kind == "background" and "attach" in adapter.can,
             "host": None if live.kind == "background" else terminal.host_name(live.handle)}
 
 
@@ -231,6 +256,10 @@ def _timeline(events: list[dict], oid: str, limit: int = 80) -> list[dict]:
             label, text = "PROGRESS", f"{e['pct']}% · {e.get('note') or ''}"
         elif kind == "orch.member":
             label, text = "JOINED", f"{e['address']} ({e.get('role')})"
+        elif kind == "member.continued":
+            label = "TRANSFER"
+            text = (f"{e['address']} · {e.get('source', '')} {e['previous']} → "
+                    f"{e.get('harness', '')} {e['session']}")
         elif kind == "orch.remove":
             label, text = "REMOVED", f"{e['address']}: {e.get('summary', '')}"
         elif kind == "orch.end":
@@ -363,7 +392,7 @@ def make_app(desk: Desk) -> web.Application:
         if not term.alive:
             await ws.send_json({"t": "exit", "code": term.exit_code})
         term.viewers.add(ws)
-        session = wid.removeprefix("claude:") if wid.startswith("claude:") else None
+        session = wid.removeprefix("agent:") if wid.startswith("agent:") else None
         marked = 0.0
         try:
             async for msg in ws:
@@ -474,15 +503,15 @@ async def open_term(desk: Desk, wid: str):
     term = desk.terms.get(wid)
     if term is not None and (term.alive or term.kind == "shell"):
         return term
-    if wid.startswith("claude:"):
-        sid = wid.removeprefix("claude:")
+    if wid.startswith("agent:"):
+        sid = wid.removeprefix("agent:")
         sessions, _ = await asyncio.to_thread(harness.all_sessions)
         live = next((s for s in sessions if s.session == sid), None)
         if live is None:
             raise HQError("that session is not running. Resume it first.")
         if live.kind != "background":
             raise HQError("that session is open in a Terminal tab. Type /exit there and Bring it here.")
-        argv = harness.adapter(live.harness).command("attach", handle=live.handle, session=live.session)
+        argv = await asyncio.to_thread(harness.adapter(live.harness).attach, live)
         return desk.terms.attach(sid, argv, live.cwd, live.name)
     raise HQError(f"no window {wid!r}.")
 

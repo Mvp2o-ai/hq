@@ -138,7 +138,7 @@ def _sleep(a):
 
 def _resume(a):
     from . import seat
-    return {"resumed": seat.resume(a["session"], None, a.get("cwd"), a.get("harness"))}
+    return {"resumed": seat.resume(a["session"], a.get("prompt"), a.get("cwd"), a.get("harness"))}
 
 
 def _bring(a):
@@ -187,7 +187,7 @@ def _member_done(a):
 
 def _member_continue(a):
     from . import address as addr, seat
-    live, notes = seat.continue_member(a["orch"], a["member"], by=addr.HUMAN)
+    live, notes = seat.continue_member(a["orch"], a["member"], addr.HUMAN, a.get("harness"), a.get("session"))
     return {"session": live.session, "notes": notes}
 
 
@@ -303,13 +303,13 @@ ACTIONS: list[Action] = [
            [Arg("orch", kind="orch"), Arg("member", cli="address", kind="member")],
            voice=Voice("remove_agent", "Remove an agent from an orchestration: it is stopped and taken off the "
                                        "orchestration's list of agents"), ask_first=True),
-    Action("member.continue", "Continue an agent in a new session (it catches up from the old one's transcript; the "
-           "old session is stopped)", _member_continue, None, [_own("orch", "orch", "string"),
-                                                              _own("member", "member", "string")], spoken=False),
+    Action("member.continue", "Continue an agent in a new session on the same or another provider",
+           _member_continue, ("orch", "transfer"), [Arg("orch", kind="orch", optional=False),
+           Arg("member", cli="address", kind="member"), Arg("harness"), Arg("session")], spoken=False),
     Action("member.seat", "Put a session into an orchestration, or in place of one of its agents (that agent's session "
            "is stopped)", _seat, ("orch", "seat"), [Arg("orch", kind="orch", optional=False), _SESSION,
                                                    Arg("replace", kind="member")], spoken=False),
-    Action("session.resume", "Resume a stopped session", _resume, ("resume",), [_SESSION]),
+    Action("session.resume", "Resume a stopped session", _resume, ("resume",), [_SESSION, Arg("harness"), Arg("cwd"), Arg("prompt")]),
     Action("session.bring", "Bring a session open in another app here", _bring, ("bring",), [_SESSION]),
     Action("session.bring.cancel", "Stop waiting to bring a session here", _bring_cancel, ("bring",), [_SESSION]),
     Action("session.stop", "Stop one or more sessions (a loose one moves to Closed, where Resume brings it back)",

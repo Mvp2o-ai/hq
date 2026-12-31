@@ -83,9 +83,24 @@ An ask that replaces an earlier one (a follow-up, a rewording, the one hq filed)
 `hq ask "<question>" --supersedes <id>`, or `hq withdraw <id> --by <new id>` afterwards. Every filed ask's
 reply lists the agent's other open asks and tells it to do this, so your list holds only live questions.
 
-Resume works on a session that ran in a Terminal tab you closed: Claude brings it back as a new background
-session with the whole conversation, and that session keeps the old one's address and seat. Resume refuses
-only when something is still running the old session.
+**Resume** reopens a stopped conversation with its original provider. Use `hq resume SESSION [PROMPT]`
+or specify `--harness` for an untracked conversation. Claude may give a closed Terminal session a new
+ID while keeping its history and seat. HQ refuses to resume a conversation already running.
+
+**Continue in new session** lets you choose Claude Code, Codex or Cursor. It starts a fresh conversation in
+the same folder and keeps the agent's address, mail and progress. The new agent gets the original provider,
+session ID, transcript path and reading instructions. HQ checks the transcript before launching and stops
+the previous background session after startup. The CLI equivalent is
+`hq orch transfer ADDRESS --orch ID --harness codex`. Use `hq transcript SESSION --json` to locate history.
+
+Cursor runs one background CLI turn at a time. The cockpit shows the latest reply. Resume verifies the
+saved checkpoint in the original workspace and makes the chat available for mail. Supply a prompt to
+start a turn immediately. This works for HQ-created Cursor chats and requires a signed-in CLI that
+supports `--new-session-id` and `--resume`. Cursor accepts its own defaults, Plan or Bypass permissions.
+Transfers keep explicit restrictions where supported and fail if the destination cannot honor them.
+A bypass grant stays with its original provider. Cursor’s explicit Bypass permissions passes
+`--force --sandbox disabled`, which can skip workspace trust. The default passes neither flag.
+Managed policy still applies.
 
 An ended orchestration's worktrees are removed only when nothing would be lost, and that counts git-ignored
 files too: notes in an ignored `plans/` folder keep the worktree. Only rebuilt folders (`node_modules`, `dist`,
@@ -191,6 +206,8 @@ steps; `{{key}}` in it is filled from `[listeners.<name>]` in your config. Then:
   question, nobody paused on you). Its lead alone is woken with a fixed reminder: make sure every member
   ended its turn properly, with a current status and an `ask` if it needs you, and stand down the finished
   ones. Once per stall: nothing again until it moves and goes quiet again. The timeline shows each ping.
+  A lead hq cannot wake (open in a Terminal tab, which hq never rings, or left without a session by a
+  launch that did not finish) is not left sitting there: you get a question saying so and how to reach it.
 - **Housekeeping** (on with the cockpit, at most one model turn an hour). Every `housekeep.every` (1h) one
   headless turn of your default agent CLI, with no tools, reads every active orchestration's title,
   description, members and statuses (never transcripts or code) and names possible conflicts, overlap or

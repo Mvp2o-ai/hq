@@ -115,7 +115,7 @@ def skill_folders(skip: set[str] = frozenset()) -> list[tuple[str, Path]]:
         if folder and name not in skip:
             out.append((name, Path(folder).expanduser()))
     for name, r in SKILL_READERS.items():
-        if name in skip or name in harness.profiles() or not any(shutil.which(b) for b in r["binaries"]):
+        if name in skip or name in harness.enabled() or not any(shutil.which(b) for b in r["binaries"]):
             continue
         if {Path(f).expanduser() for f in r["also_reads"]} & {f for _, f in out}:
             continue
@@ -314,18 +314,29 @@ def update(ref: str | None = None) -> None:
         print(line)
 
 
-# The hq plugin in each agent CLI that has one, brought up to the release: (CLI, command). Codex refreshes
-# its marketplaces on start by itself.
+# The hq plugin in each agent CLI that has one, brought up to the release. A harness says how in its profile
+# (`commands.plugins_update`; Codex refreshes its marketplaces on start by itself, so it has none); these are
+# the CLIs hq runs no sessions for.
 PLUGIN_UPDATES = {
-    "claude": ["claude", "plugin", "update", "hq@hq"],
     "cursor": ["cursor-agent", "plugin", "marketplace", "update", "https://github.com/Mvp2o-ai/hq"],
 }
 
 
+def _plugin_updates() -> list[tuple[str, list[str]]]:
+    out = []
+    served = plugin_harnesses()
+    for name in sorted(served):
+        try:
+            out.append((name, harness.adapter(name).command("plugins_update")))
+        except HQError:
+            continue                        # nothing to run: it updates by itself, or cannot
+    return out + [(n, argv) for n, argv in PLUGIN_UPDATES.items() if n not in harness.profiles()]
+
+
 def update_plugins() -> list[str]:
     notes = []
-    for name, argv in PLUGIN_UPDATES.items():
-        if not shutil.which(argv[0]) or (name == "claude" and name not in plugin_harnesses()):
+    for name, argv in _plugin_updates():
+        if not shutil.which(argv[0]):
             continue
         try:
             ok = subprocess.run(argv, capture_output=True, text=True, timeout=90,

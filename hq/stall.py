@@ -14,6 +14,11 @@ Its lead alone is handed a fixed reminder, through the same ring as mail (doorbe
 recorded as a `stall` event: once per stall, then nothing until the orchestration shows new activity and goes
 quiet again. The ping and the wake it causes are not activity. Members are never pinged.
 
+A lead the ring cannot reach would sit there unseen: one in a session its harness does not ring (Claude Code's
+open Terminal tab), or one whose launch never gave it a session. Then the person is asked instead, on the
+lead's behalf (marked `auto`), so the orchestration shows as needing them; the open ask keeps it from being
+pinged again, and answering it reaches the lead like any answer.
+
 Cheap when nothing is stalled: the log alone rules an orchestration out; the harness's session list is asked
 only for one the log says is quiet.
 """
@@ -29,6 +34,8 @@ PROMPT = ("hq: your orchestration has been quiet for {quiet}, and nothing in it 
           f"{addr.NAME}. As its lead ({{address}}), make sure every member has ended its turn properly: a "
           f"current `status`, and an `ask` if it needs {addr.NAME}. Stand down members that are finished "
           "(`done`), and end with `status` and `ask` (or `pause`) yourself. This reminder comes once per stall.")
+UNREACHABLE = ("{title} has been quiet for {quiet}: nothing in it is working or waiting on you, and hq could not "
+               "wake its lead, {lead}: {why}. {fix}")
 
 
 def quiet_for() -> float:
@@ -118,10 +125,36 @@ def ping(events: list[dict] | None = None) -> list[str]:
             if _pinged_since(log, oid, seq):
                 raise HQError("already pinged")
         try:
-            core.append({"kind": "stall", "orch": o.id, "from": SENDER, "to": o.lead,
-                         "note": f"quiet {core.fmt_duration(at - ts)}: reminded the lead"}, once)
+            pinged = core.append({"kind": "stall", "orch": o.id, "from": SENDER, "to": o.lead,
+                                  "note": f"quiet {core.fmt_duration(at - ts)}: reminded the lead"}, once)
         except HQError:
             continue
         text = PROMPT.format(quiet=core.fmt_duration(at - ts), address="{address}")
-        notes += [f"{o.id} stalled: " + n for n in doorbell.wake(snap, [(o, lead)], SENDER, text)]
+        rang = doorbell.wake(snap, [(o, lead)], SENDER, text)
+        notes += [f"{o.id} stalled: " + n for n in rang]
+        if not _woken(o.lead, pinged["seq"]):
+            notes.append(f"{o.id} stalled: " + _ask(o, lead, live, at - ts, rang, pinged["seq"]))
     return notes
+
+
+def _woken(lead: str, since: int) -> bool:
+    return any(e.get("kind") == "wake" and e.get("from") == SENDER and e.get("to") == lead and e["seq"] > since
+               for e in core.events())
+
+
+def _ask(o: orch_mod.Orch, lead: orch_mod.Member, live, quiet: float, rang: list[str], seq: int) -> str:
+    """Ask the person to reach a lead the ring could not: the orchestration would otherwise wait unseen."""
+    if not lead.session:
+        why, fix = ("it has no session (its launch did not finish)",
+                    "Remove it and launch it again, or end the orchestration.")
+    elif live is not None and live.kind == "interactive":
+        why = f"it runs in an open {live.kind} session ({lead.session[:8]}), which hq never rings"
+        fix = (f"Type in that session to carry on, or move it to the cockpit (`hq bring {lead.session[:8]}`, "
+               "then /exit there), where mail wakes it.")
+    else:
+        why = "; ".join(r.removeprefix(f"{lead.address} ") for r in rang) or "its harness did not take the ring"
+        fix = "Open its session, or end the orchestration."
+    question = UNREACHABLE.format(title=o.title, quiet=core.fmt_duration(quiet), lead=lead.address, why=why, fix=fix)
+    core.append({"kind": "ask", "from": lead.address, "to": addr.HUMAN, "orch": o.id, "question": question,
+                 "choices": [], "blocking": False, "auto": f"stall:{seq}"})
+    return f"asked {addr.NAME} to reach {lead.address}: {why}"

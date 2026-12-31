@@ -32,11 +32,7 @@ def hanging(snap: state.Snapshot | None = None) -> list[dict]:
             live = snap.session(m.session)
             if live is None or live.state != "blocked" or live.process in ("busy", "waiting"):
                 continue                     # waiting: a permission prompt, which the cockpit shows as it is
-            try:
-                path = harness.adapter(live.harness).transcript(live.session)
-            except HQError:
-                continue
-            said = harness.last_reply(path) if path else None
+            said = harness.last_reply(live)
             if not said:
                 continue
             key = f"{live.session}:{said[0]}"

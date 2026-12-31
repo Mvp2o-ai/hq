@@ -32,6 +32,7 @@ class Member:
     paused: dict | None = None         # {"reason", "on", "ts", "seq"} while paused
     done: dict | None = None           # {"summary", "ts"} once stood down
     base: str | None = None            # the commit it joined on: what it shipped is base..its head (hq/review.py)
+    permission_mode: str | None = None
     last_ts: float = 0.0
 
     @property
@@ -95,6 +96,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             sender.last_ts = max(sender.last_ts, ts)
         if kind == "orch.member":
             m = o.members.get(e["address"]) or Member(e["address"], e.get("role", "member"))
+            if e.get("session") and e["session"] != m.session:
+                m.permission_mode = e.get("permission_mode")
             for key in ("role", "harness", "session", "cwd"):
                 if e.get(key):
                     setattr(m, key, e[key])
@@ -260,11 +263,14 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
 
 
 def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | None = None,
-                base: str | None = None) -> None:
+                base: str | None = None, permission_mode: str | None = None) -> None:
     """Record the session a member runs in, the folder it really runs in (its worktree), and the commit it
     started from."""
     m = o.members[address]
-    core.append(_member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd, base))
+    event = _member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd, base)
+    if permission_mode:
+        event["permission_mode"] = permission_mode
+    core.append(event)
     addr.bind_session(session, address)
 
 
