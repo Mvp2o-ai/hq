@@ -30,8 +30,10 @@ NOT_FOUND = "Failed to retrieve task: Task not found"
 
 def declared(params: dict) -> bool:
     """Whether the request's client declared the Tasks extension (every request carries its capabilities)."""
-    caps = (params.get("_meta") or {}).get("io.modelcontextprotocol/clientCapabilities") or {}
-    return isinstance(caps, dict) and EXTENSION in (caps.get("extensions") or {})
+    meta = params.get("_meta")
+    caps = meta.get("io.modelcontextprotocol/clientCapabilities") if isinstance(meta, dict) else None
+    extensions = caps.get("extensions") if isinstance(caps, dict) else None
+    return isinstance(extensions, dict) and isinstance(extensions.get(EXTENSION), dict)
 
 
 def missing_capability() -> tuple[int, str, dict]:
@@ -58,12 +60,14 @@ def _end(task: dict, events: list[dict]) -> tuple[dict, dict | None] | None:
     ref = next(e for e in events if e["seq"] == task["ref"])
     later = [e for e in events if e["seq"] > ref["seq"]]
     if ref.get("kind") == "ask":
-        closed = next((e for e in later if e.get("kind") == "ask.closed" and e.get("ref") == ref["seq"]), None)
-        if closed is None:
-            return None
-        key = "answers" if closed.get("answers") else "dismisses" if closed.get("dismisses") else None
-        message = next((e for e in later if e.get("kind") == "message" and key and e.get(key) == ref["seq"]), None)
-        return closed, message
+        # An answer or dismissal is its message then its ask.closed: the message, once written, is the end,
+        # even when a withdrawal lands between the two
+        for e in later:
+            if e.get("kind") == "message" and ref["seq"] in (e.get("answers"), e.get("dismisses")):
+                return e, e
+            if e.get("kind") == "ask.closed" and e.get("ref") == ref["seq"]:
+                return e, None
+        return None
     for e in later:
         if e.get("kind") == "task.cancelled" and e.get("task") == task["task"]:
             return e, None
@@ -86,8 +90,8 @@ def view(task: dict, events: list[dict]) -> dict:
     what = f"question {ref['seq']}" if ref.get("kind") == "ask" else f"message {ref['seq']}"
     ended = _end(task, events)
     if ended is None:
-        waiting = "an answer" if ref.get("kind") == "ask" else "the first reply"
-        return {**out, "status": "working", "statusMessage": f"Waiting for {ref['to']}'s {waiting} to {what}."}
+        verb = "answer" if ref.get("kind") == "ask" else "reply to"
+        return {**out, "status": "working", "statusMessage": f"Waiting for {ref['to']} to {verb} {what}."}
     end, message = ended
     out["lastUpdatedAt"] = end["ts"]
     if message is None:
@@ -99,6 +103,7 @@ def view(task: dict, events: list[dict]) -> dict:
             "replied": f"{message['from']} replied to {what}"}[outcome]
     result = mcp.message_call(message, f"{said}: {message.get('title', '')}\n\n{message.get('body', '')}")
     result["structuredContent"] = {**result["structuredContent"], "outcome": outcome, "ref": ref["seq"]}
+    result["resultType"] = "complete"          # a 2026-07-28 tool result carries its resultType, inline or here
     return {**out, "status": "completed", "statusMessage": said + ".", "result": result}
 
 
