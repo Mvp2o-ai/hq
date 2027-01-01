@@ -11,6 +11,14 @@ can = ["list", "launch", "resume", "stop", "remove", "ring", "deliver", "worktre
 transcript_format = "cursor-stream-json"
 transcript_hint = "JSONL in chronological order. Read user and assistant message.content text blocks, tool_call events and final result text."
 history = "cursor-sqlite"
+resume_timeout = 120                   # seconds to the first model activity on --resume (a long chat loads first)
+
+# What decides the binary and the account is fixed at launch: every turn of a chat runs with these as they were
+# then, whoever rings it. An API key is never taken from anyone's environment: launch with the key file's path
+# in HQ_CURSOR_API_KEY_FILE, and each turn reads the file.
+[env]
+pin = ["PATH", "HOME", "CURSOR_CONFIG_DIR", "XDG_CONFIG_HOME"]
+key_files = { CURSOR_API_KEY = "HQ_CURSOR_API_KEY_FILE" }
 
 [prompts]
 wait = "`pause` and ending your turn (mail to you starts your next turn)"

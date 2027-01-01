@@ -47,7 +47,9 @@ def log(event):
         print(json.dumps(dict(event=event, sid=sid, prompt=prompt, pid=os.getpid(), options=args[5:-2],
                               address=os.getenv("HQ_ADDRESS"), session=os.getenv("HQ_CURSOR_SESSION_ID"),
                               parent=os.getenv("CODEX_THREAD_ID") or os.getenv("CLAUDE_CODE_SESSION_ID")
-                              or os.getenv("HQ_SESSION_ID") or os.getenv("HQ_NO_RING"))), file=out)
+                              or os.getenv("HQ_SESSION_ID") or os.getenv("HQ_NO_RING"),
+                              key=os.getenv("CURSOR_API_KEY"),
+                              binary=sys.argv[0])), file=out)
 def emit(kind, **row):
     print(json.dumps(dict(type=kind, session_id=sid, **row)), flush=True)
 def message(role, text):
@@ -337,3 +339,90 @@ class CursorTest(unittest.TestCase):
         self.assertEqual(self.agent.sessions(), [])
         with self.assertRaisesRegex(HQError, "invalid"):
             self.agent.resume("../elsewhere", None, None)
+
+    def test_every_turn_keeps_the_launchs_binary_and_account(self):
+        key = self.home / "key"
+        key.write_text("launch-key\n")
+        with patch.dict(os.environ, HQ_CURSOR_API_KEY_FILE=str(key)):
+            session = self.start("hold")
+        other = self.home / "other"
+        other.mkdir()
+        impostor = other / "cursor-agent"
+        impostor.write_text(f"#!/bin/sh\ntouch {self.home}/impostor\nexit 3\n")
+        impostor.chmod(0o700)
+        ringer = patch.dict(os.environ, PATH=f"{other}:/usr/bin:/bin", CURSOR_API_KEY="ringer-key",
+                            CURSOR_CONFIG_DIR=str(other))
+        with ringer:
+            self.assertEqual(self.agent.ring(session, "queued"), "queued")
+        key.write_text("rotated-key\n")          # read at each turn, never kept
+        (self.home / "release").touch()
+        self.idle()
+        with ringer:
+            self.assertEqual(self.agent.ring(session, "rung"), "resumed")
+        self.idle()
+        self.assertFalse((self.home / "impostor").exists())
+        starts = [c for c in self.calls() if c["event"] == "start"]
+        self.assertEqual([c["prompt"] for c in starts], ["hold", "queued", "rung"])
+        self.assertEqual({c["binary"] for c in starts}, {str(self.home / "cursor-agent")})
+        # each turn, queued ones too, reads the file as it is then
+        self.assertEqual([c["key"] for c in starts], ["launch-key", "rotated-key", "rotated-key"])
+        kept = (self.home / "harness-state" / "cursor" / f"{session.session}.json").read_text()
+        for secret in ("launch-key", "rotated-key", "ringer-key"):
+            self.assertNotIn(secret, kept)
+            self.assertNotIn(secret, self.agent.transcript(session.session).read_text())
+        key.unlink()
+        with self.assertRaisesRegex(HQError, "cannot read HQ_CURSOR_API_KEY_FILE"):
+            self.agent.ring(self.idle(), "no key")
+        blocked, = self.agent.sessions()
+        self.assertEqual(blocked.state, "blocked")
+        self.assertIn("cannot read HQ_CURSOR_API_KEY_FILE", blocked.name)
+
+    def test_a_key_in_the_environment_is_refused_at_launch(self):
+        with patch.dict(os.environ, CURSOR_API_KEY="plain"), \
+                self.assertRaisesRegex(HQError, "HQ_CURSOR_API_KEY_FILE"):
+            self.start("hello")
+        self.assertEqual(self.agent.sessions(), [])
+
+    def test_a_ring_that_cannot_start_shows_why_until_a_turn_starts(self):
+        session = self.start("hello")
+        self.idle()
+        with self.assertRaisesRegex(HQError, "Authentication required"):
+            self.agent.ring(session, "auth")
+        blocked, = self.agent.sessions()
+        self.assertEqual(blocked.state, "blocked")
+        self.assertIn("Authentication required", blocked.name)
+        self.assertIsNone(self.agent.last_reply(session.session))
+        self.assertEqual(self.agent.ring(blocked, "again"), "resumed")
+        self.assertEqual(self.idle().state, "idle")
+        self.assertEqual(self.agent.last_reply(session.session)[1], "reply again")
+
+    def test_an_unreadable_record_is_one_blocked_chat(self):
+        good = self.start("hello")
+        self.idle()
+        broken = self.home / "harness-state" / "cursor" / "broken.json"
+        broken.write_text("{")
+        self.addCleanup(broken.unlink)
+        found = {s.session: s for s in self.agent.sessions()}
+        self.assertEqual(found[good.session].state, "idle")
+        self.assertEqual(found["broken"].state, "blocked")
+        self.assertEqual(found["broken"].name, "unreadable record")
+
+    def test_remove_leaves_no_lock_files(self):
+        session = self.start("hello")
+        self.idle()
+        self.agent.remove(session)
+        folder = self.home / "harness-state" / "cursor"
+        self.assertEqual(sorted(p.suffix for p in folder.iterdir()), [".jsonl"])
+
+    def test_a_one_turn_session_is_told_not_to_wait(self):
+        import io
+        from hq import cli
+        self.assertIsNone(harness.wait_refusal("claude"))
+        self.assertIsNone(harness.wait_refusal("codex"))
+        self.assertIn("pause", harness.wait_refusal("cursor"))
+        with patch.dict(os.environ, HQ_CURSOR_SESSION_ID="abc", CLAUDE_CODE_SESSION_ID="", CODEX_THREAD_ID="",
+                        HQ_SESSION_ID=""), patch.object(cli.bus, "wait") as wait, \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            cli.cmd_wait(type("Args", (), {"max": None, "interval": "2"})())
+        wait.assert_not_called()
+        self.assertIn("Never run `hq wait`", out.getvalue())

@@ -104,9 +104,10 @@ class OneTurn(Base):
             try:
                 record = read(path)
             except HQError:
-                if not path.exists():                 # removed during listing
-                    continue
-                raise
+                if path.exists():                     # one bad record must not hide every other chat
+                    found.append(Session(self.name, path.stem, path.stem, "", "unreadable record", "background",
+                                         "blocked", path.stat().st_mtime, ""))
+                continue
             if not record.get("stopped"):
                 found.append(self._session(path, record))
         return found
@@ -128,7 +129,8 @@ class OneTurn(Base):
             cwd = make_worktree(cwd, worktree)
         cwd = os.path.realpath(cwd)
         path = self._path(str(uuid.uuid4()))
-        record = dict(cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
+        record = dict(cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time(),
+                      pinned=self._pin())
         with locked(path):
             if path.exists() or path.with_suffix(".jsonl").exists():
                 raise HQError(f"{self.name} returned an existing chat id.")
@@ -138,6 +140,40 @@ class OneTurn(Base):
                 path.with_suffix(".jsonl").unlink(missing_ok=True)
                 raise
             return self._session(path, record)
+
+    def _pin(self) -> dict[str, str | None]:
+        """What decides the binary and the account, as it is now: the profile's [env] pin and key files' paths."""
+        spec = self.p.get("env", {})
+        for key, file_var in spec.get("key_files", {}).items():
+            if os.environ.get(key) and not os.environ.get(file_var):
+                raise HQError(f"{key} is set; hq does not keep keys. Put it in a file (mode 600) and launch "
+                              f"with {file_var}=<its path>.")
+        names = [*spec.get("pin", []), *spec.get("key_files", {}).values()]
+        return {name: os.environ.get(name) for name in names}
+
+    def _env(self, record: dict, sid: str) -> dict[str, str]:
+        """A turn's environment: hq's without any session's identity, the launch's pinned values in place of
+        whoever rings, keys read from their files, then the session's own."""
+        from . import child_env
+        spec = self.p.get("env", {})
+        env = child_env()
+        for key in spec.get("key_files", {}):
+            env.pop(key, None)
+        for name, value in record.get("pinned", {}).items():
+            env.pop(name, None)
+            if value is not None:
+                env[name] = value
+        return self.with_keys({**env, **record["env"], self.p["session_env"]: sid})
+
+    def with_keys(self, env: dict[str, str]) -> dict[str, str]:
+        """`env` with each key read from its file now (the worker reads them again before every turn)."""
+        for key, file_var in self.p.get("env", {}).get("key_files", {}).items():
+            if env.get(file_var):
+                try:
+                    env = {**env, key: Path(env[file_var]).expanduser().read_text().strip()}
+                except OSError as exc:
+                    raise HQError(f"cannot read {file_var} ({env[file_var]}): {exc.strerror}") from exc
+        return env
 
     def verify_history(self, cwd: str, sid: str) -> None:
         if self.p.get("history") == "cursor-sqlite":
@@ -165,9 +201,12 @@ class OneTurn(Base):
 
     def _start(self, path: Path, record: dict, prompt: str, fresh: bool = False) -> None:
         """Under the record lock. Publish only after model activity in this exact chat."""
-        from . import child_env
         options = self._options(record["permission_mode"])
-        env = {**child_env(), **record["env"], self.p["session_env"]: path.stem}
+        try:
+            env = self._env(record, path.stem)
+        except HQError as exc:
+            self._failed(path, record, fresh, str(exc))
+            raise
         with path.with_suffix(".running").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             proc = subprocess.Popen([sys.executable, "-m", "hq.harness.turn_worker", str(lock.fileno())],
@@ -180,8 +219,17 @@ class OneTurn(Base):
                 proc.stdin.close()
                 result = proc.stdout.readline().strip()
                 if result != "ready":
-                    raise HQError(f"{self.name}: {result or 'turn worker failed to start'}")
+                    reason = result.removeprefix("start failed:").strip() or "turn worker failed to start"
+                    self._failed(path, record, fresh, reason)
+                    raise HQError(f"{self.name}: {reason}")
             record.update(stopped=False, error=None)
+            save(path, record)
+
+    def _failed(self, path: Path, record: dict, fresh: bool, reason: str) -> None:
+        """A chat that was running and could not start its next turn shows why on its card. A new one is not
+        published at all: its launcher gets the error."""
+        if not fresh:
+            record["error"] = " ".join(reason.split())[:400]
             save(path, record)
 
     def _resume(self, sid: str, prompt: str | None, cwd: str | None, queue: bool) -> str:
@@ -241,3 +289,5 @@ class OneTurn(Base):
             if not read(path).get("stopped") or busy(path):
                 raise HQError(f"{path.stem[:8]} was resumed; not removed.")
             path.unlink()
+            path.with_suffix(".running").unlink(missing_ok=True)
+        path.with_suffix(".lock").unlink(missing_ok=True)

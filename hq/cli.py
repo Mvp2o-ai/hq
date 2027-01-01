@@ -437,8 +437,9 @@ def cmd_status(args):
 def cmd_ask(args):
     rec, notes, others = verbs.ask(args.question, args.blocking, args.choice or [], args.to, args.supersedes or [])
     seq = rec["seq"]
+    how = harness.wait_refusal(addr.whoami().harness) or "wait with `hq wait`."
     print(f"asked {seq} → {rec['to']}{' (blocking)' if args.blocking else ''}. "
-          f"The answer arrives as a message: wait with `hq wait`.{notes_text(notes)}")
+          f"The answer arrives as a message: {how}{notes_text(notes)}")
     if args.supersedes:
         print(f"withdrew {', '.join(map(str, args.supersedes))}: superseded by {seq}.")
     print(f"\nCheck that ask {seq} does not collide with an ask already open. If it supersedes a previous ask "
@@ -556,6 +557,10 @@ def cmd_wake(args):
 
 def cmd_wait(args):
     me = addr.whoami()
+    refusal = harness.wait_refusal(me.harness)
+    if refusal:
+        print(f"[wait] not waiting: {refusal}")
+        return
     o = orch_mod.of(me)
     max_seconds = parse_duration(args.max) if args.max else (o.max_wait if o else 3600.0)
     mail = bus.wait(max_seconds, float(args.interval))

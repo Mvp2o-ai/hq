@@ -84,6 +84,15 @@ def title(name: str) -> str:
     return (profiles().get(name) or {}).get("title") or name
 
 
+def wait_refusal(name: str | None) -> str | None:
+    """Why a session of this harness must not block in `hq wait` (its words for waiting), or None when it may:
+    a one-turn CLI's turn stays open, and its mail queues, for as long as the wait runs."""
+    profile = profiles().get(name or "") or {}
+    if profile.get("style") != "one-turn":
+        return None
+    return profile.get("prompts", {}).get("wait_how") or "Never run `hq wait`: `pause` and end your turn."
+
+
 def session_envs() -> dict[str, str]:
     """harness -> the environment variable that carries its session id inside a session."""
     return {name: p["session_env"] for name, p in profiles().items() if p.get("session_env")}

@@ -86,10 +86,11 @@ def stream(proc: subprocess.Popen, path: Path, first: bool, timeout: float):
         raise HQError("incomplete stream-json message")
 
 
-def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout: float) -> None:
+def turn(argv: list[str], prompt: str, cwd: str, path: Path, lease: int, timeout: float,
+         env: dict[str, str] | None = None) -> None:
     with tempfile.TemporaryFile() as errors, path.with_suffix(".jsonl").open("a", buffering=1) as history:
         # The lease stays with the worker: the CLI's own children would inherit it and keep the chat busy.
-        proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=errors, start_new_session=True)
         success = False
         try:
@@ -134,9 +135,11 @@ def run(lease: int) -> None:
         try:
             if not fresh:
                 host.verify_history(cwd, path.stem)
+            launching = fresh
             argv = host.command("launch" if fresh else "resume", prompt=prompt, session=path.stem, options=options)
             fresh = False
-            turn(argv, prompt, cwd, path, lease, profile.get("start_timeout", 30))
+            timeout = profile.get("start_timeout", 30) if launching else profile.get("resume_timeout", 120)
+            turn(argv, prompt, cwd, path, lease, timeout, host.with_keys(dict(os.environ)))
         except (HQError, OSError, ValueError, subprocess.SubprocessError) as exc:
             error = " ".join(str(exc).split())[:400] or "turn failed"
         if not sys.stdout.closed:
