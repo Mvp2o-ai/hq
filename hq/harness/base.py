@@ -52,7 +52,8 @@ class Adapter(Protocol):
 
     def sessions(self) -> list[Session]: ...
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
-               worktree: str | None = None, permission_mode: str | None = None) -> Session: ...
+               worktree: str | None = None, permission_mode: str | None = None,
+               model: str | None = None) -> Session: ...
     def resume(self, session: str, prompt: str | None, cwd: str | None) -> str | None: ...
     def stop(self, session: Session) -> None: ...
     def remove(self, session: Session) -> None: ...
@@ -117,6 +118,16 @@ class Base:
     def title(self) -> str:
         """What people call it ("Claude Code")."""
         return self.p.get("title") or self.name
+
+    def model_options(self, model: str | None) -> list[str]:
+        """A replacement profile must actually forward an explicit choice, including on resume."""
+        if not model:
+            return []
+        option = self.p.get("options", {}).get("model", [])
+        commands = self.p.get("commands", {})
+        if "{model}" not in option or any("{options...}" not in commands.get(k, []) for k in ("launch", "resume")):
+            raise HQError(f"{self.name} cannot pin a model on launch and resume.")
+        return fill(option, {"model": model})
 
     def command(self, verb: str, **values) -> list[str]:
         template = self.p.get("commands", {}).get(verb)

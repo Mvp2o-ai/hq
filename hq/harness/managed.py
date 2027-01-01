@@ -49,10 +49,11 @@ class Managed(Base):
         return found
 
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
-               worktree: str | None = None, permission_mode: str | None = None) -> Session:
+               worktree: str | None = None, permission_mode: str | None = None,
+               model: str | None = None) -> Session:
         """Start a background session. `worktree` names the git worktree the CLI makes for it; the
         returned session's cwd is that worktree."""
-        options: list[str] = []
+        options = self.model_options(model)
         if permission_mode:
             permission_mode = self.p.get("permission_aliases", {}).get(permission_mode, permission_mode)
         for key, value in (("worktree", worktree), ("permission_mode", permission_mode)):
@@ -75,7 +76,9 @@ class Managed(Base):
         A session that ran outside the background (a Terminal tab, now closed) also comes back under a new
         id, with its whole conversation: nothing runs the old one, so that is the session, and its id is
         returned."""
-        out = self._run("resume", cwd=cwd, session=session, prompt=prompt or "")
+        from ..models import stored
+        model = stored(self.name, session)
+        out = self._run("resume", cwd=cwd, session=session, prompt=prompt or "", options=self.model_options(model))
         match = re.search(self.p.get("launch", {}).get("handle_regex", r"$^"), out)
         if not match or session.startswith(match.group(1)):
             return session if match else None

@@ -5,6 +5,9 @@ description: Lead a feature that spans more than one repo. Writes the plan, star
 
 # Orchestrate (multi-repo feature lead)
 
+Read HQ's `worker-selection` skill at setup and again before each staffing decision. Use it to choose
+the harness, model, task_type and rationale for each `orch_add` launch, including later additions.
+
 You own getting the agreed job built, tested, and released across every participating project. Each project's agent owns the engineering judgment for its codebase: its principles, existing patterns, data model, tests, and release practices. Treat them as engineers with local expertise, and make that ownership explicit in every kickoff.
 
 Ask each agent: do you agree with the proposed fix, and what approach do you recommend based on your own codebase? They must check the proposal against actual code and their own project's principles and best practices. If a detail does not fit, they should push back, explain why, and recommend a concrete alternative that achieves the intended outcome. Your plan supplies the problem, outcome, constraints, and proposed contract; repository-specific implementation choices belong to its owner.

@@ -16,6 +16,7 @@ from pathlib import Path
 from . import __version__
 from . import address as addr
 from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, review, seat, service, state, sweep, verbs
+from . import models, outcomes
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -157,7 +158,7 @@ def cmd_orch_start(args):
     if args.lead:
         _start_with_lead(args)
         return
-    for flag in ("member", "cwd", "brief", "brief_file", "harness", "permission_mode"):
+    for flag in ("member", "cwd", "brief", "brief_file", "harness", "model", "permission_mode"):
         if getattr(args, flag):
             raise HQError(f"--{flag.replace('_', '-')} goes with --lead (a new lead session). Leading it yourself, "
                           "add members with `hq orch add`.")
@@ -175,13 +176,19 @@ def _start_with_lead(args):
     brief = Path(args.brief_file).read_text(encoding="utf-8") if args.brief_file else args.brief
     o, live = launch.start_with_lead(
         args.title, args.description, project(args.lead, args.cwd), [project(r) for r in args.member or []],
-        addr.whoami().address, parse_duration(args.max_wait), args.harness, args.permission_mode, brief)
+        addr.whoami().address, parse_duration(args.max_wait), args.harness, args.permission_mode, brief, model=args.model)
     out(args, {"id": o.id, "lead": o.lead, "session": live.session},
         f"started {o.id}: {o.title}\n  lead {o.lead} launched ({live.harness} session {live.session} in "
         f"{live.cwd}); it shows in the cockpit and brings in the members.\n  You are not in it.")
 
 
 def cmd_orch_add(args):
+    if not args.launch and any((args.model, args.task_type, args.rationale)):
+        raise HQError("--model, --task-type and --rationale require --launch.")
+    if args.launch:
+        if args.role == "lead":
+            raise HQError("Use orch start --lead for a lead.")
+        models.select(args.harness or harness.default(), args.model, False)
     if args.launch and not args.cwd:
         found = projects.where(args.project)
         if not found:
@@ -201,7 +208,8 @@ def cmd_orch_add(args):
         lines.append(f"brief sent as {rec['seq']}")
     if args.launch:
         live = launch.launch_member(o, m, args.cwd, args.harness, args.permission_mode,
-                                    worktree=not args.no_worktree)
+                                    worktree=not args.no_worktree, model=args.model, task_type=args.task_type,
+                                    rationale=args.rationale)
         lines.append(f"launched {live.harness} session {live.session} in {live.cwd}")
     print("\n".join(lines))
 
@@ -223,7 +231,7 @@ def cmd_orch_transfer(args):
     me = addr.whoami()
     oid = args.orch or orch_mod.require(me).id
     by = addr.HUMAN if not me.session and typed_at_a_terminal() else me.address
-    live, notes = seat.continue_member(oid, args.address, by, args.harness, args.session)
+    live, notes = seat.continue_member(oid, args.address, by, args.harness, args.session, args.model)
     out(args, {"session": live.session, "harness": live.harness, "notes": notes}, "\n".join(notes))
 
 
@@ -250,7 +258,9 @@ def cmd_orch_adopt(args):
         live = by_id.get(m["session"]) or next((s for s in sessions if s.handle == m["session"]), None)
         if live:
             m["session"], m["cwd"], m["harness"] = live.session, live.cwd, live.harness
-        elif projects.where(m["project"]):
+        else:
+            m["harness"], m["cwd"] = seat.locate(m["session"])
+        if not m.get("cwd") and projects.where(m["project"]):
             # A stopped session resumes from its project's folder, where its harness keeps it.
             m["cwd"] = str(projects.where(m["project"]))
     o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
@@ -531,7 +541,7 @@ def cmd_pause(args):
 
 
 def cmd_done(args):
-    o, ended, tidy = verbs.done(args.summary, args.force)
+    o, ended, tidy = verbs.done(args.summary, args.force, args.result)
     print((f"{o.id} finished at 100%." if ended else f"stood down from {o.id}.") + (f"\n{tidy}" if tidy else ""))
 
 
@@ -547,7 +557,12 @@ def cmd_review_fix(args):
 
 
 def cmd_review_launch(args):
-    rid = review.launch_review(args.orch, args.address)
+    try:
+        rid = review.launch_review(args.orch, args.address)
+    except HQError:
+        verbs.ask(f"Automatic review of {args.address} could not start. Check the lead harness and "
+                  "logs/review.log. Retry the review?", False, [], None)
+        raise
     print(f"started {rid} to review {args.address}" if rid else f"{args.address} shipped no code: no review")
 
 
@@ -761,7 +776,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cwd", help="with --lead: the lead project's folder, when hq can't find it")
     sp.add_argument("--brief", help="with --lead: the lead's first message (the request, and what you know)")
     sp.add_argument("--brief-file")
-    sp.add_argument("--harness", choices=harness.names(), help="with --lead; default: harnesses.default in config.toml")
+    sp.add_argument("--model", choices=list(models.LEADS.values()), help="with --lead, matching the harness")
+    sp.add_argument("--harness", choices=list(models.LEADS), help="with --lead; default: harnesses.default in config.toml")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
                     help="with --lead; default: the harness's own setting")
     sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
@@ -776,6 +792,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief", help="sent to the member as its first message")
     sp.add_argument("--brief-file")
     sp.add_argument("--launch", action="store_true")
+    sp.add_argument("--model", choices=models.ALL, help="with --launch, matching the harness")
+    sp.add_argument("--task-type", choices=outcomes.TASKS, help="worker task category")
+    sp.add_argument("--rationale", choices=outcomes.REASONS, help="why this worker fits")
     sp.add_argument("--no-worktree", action="store_true",
                     help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
@@ -794,6 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("address", help="the member's full address")
     sp.add_argument("--orch", help="default: your orchestration")
     sp.add_argument("--harness", choices=harness.names(), help="destination provider, default: current provider")
+    sp.add_argument("--model", choices=models.ALL, help="destination model")
     sp.add_argument("--session", help="only transfer if this is still the previous session id")
     sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
     sp.add_argument("--title", required=True)
@@ -920,6 +940,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--on", help=f"who you are waiting on ({addr.HUMAN} or an address)")
     sp = cmd(sub, "done", cmd_done, "stand down; the lead's done ends the orchestration")
     sp.add_argument("summary")
+    sp.add_argument("--result", choices=outcomes.RESULTS, default="unverified", help="worker-reported outcome")
     sp.add_argument("--force", action="store_true", help="lead only: end although members are still working")
     rv = sub.add_parser("review", help="a reviewer's verdict on shipped code (hq starts reviewers at done)") \
         .add_subparsers(dest="review", metavar="<review command>")

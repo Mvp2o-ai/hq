@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from . import address as addr
 from . import awake, bus, core, doorbell, harness, review, state
+from . import outcomes
 from . import orch as orch_mod
 from .core import HQError
 
@@ -121,11 +122,12 @@ def pause(reason: str, on: str | None) -> orch_mod.Orch:
     o = orch_mod.require(me)
     core.append({"kind": "pause", "orch": o.id, "from": me.address, "reason": reason.strip(),
                  "on": addr.validate(on) if on else None})
+    outcomes.sample(o.members[me.address], "paused")
     awake.release(me.address, "paused")
     return o
 
 
-def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool, str | None]:
+def done(summary: str, force: bool = False, result: str = "unverified") -> tuple[orch_mod.Orch, bool, str | None]:
     """Stand down. The lead's done ends the orchestration at 100%, once every member is done. Returns the
     orchestration, whether it ended, and what the agent is told about cleaning up its worktree."""
     me = addr.whoami()
@@ -136,11 +138,12 @@ def done(summary: str, force: bool = False) -> tuple[orch_mod.Orch, bool, str | 
         if open_members and not force:
             raise HQError(f"still working: {', '.join(open_members)}. The lead stands down last; "
                           "pass --force to end the orchestration anyway.")
-    o, tidy, _ = stand_down(o.id, me.address, me.address, summary)
+    o, tidy, _ = stand_down(o.id, me.address, me.address, summary, result)
     return o, ending, tidy
 
 
-def stand_down(oid: str, address: str, by: str, summary: str) -> tuple[orch_mod.Orch, str | None, list[str]]:
+def stand_down(oid: str, address: str, by: str, summary: str,
+               result: str = "unverified") -> tuple[orch_mod.Orch, str | None, list[str]]:
     """A member is done, by its own `done` or the person's Done in the cockpit: one function for both. The member
     cleans up after itself: it is told what its worktree still holds that nothing else has (the agent in what
     its done returns; one the person marked done is rung with it). hq removes the worktree only once nothing
@@ -152,6 +155,7 @@ def stand_down(oid: str, address: str, by: str, summary: str) -> tuple[orch_mod.
     m = o.members[address]
     core.append({"kind": "done", "orch": o.id, "from": by, "summary": summary,
                  **({} if by == address else {"for": address})})
+    outcomes.sample(m, "done", result)
     awake.release(address, "done")
     notes = []
     if address == o.lead and by == address:
@@ -182,6 +186,8 @@ def _nudge_open(o: orch_mod.Orch, by: str) -> list[str]:
     from . import launch
     notes = []
     for m in o.members.values():
+        if not m.done:
+            outcomes.sample(m, "ended", "incomplete")
         tidy = None if m.done or not m.session or m.address == by else launch.cleanup(m.cwd)
         if tidy:
             notes.append(_nudge(o, m, by, tidy, "ended the orchestration you are in,"))
@@ -247,6 +253,7 @@ def stop_member(address: str, oid: str | None = None, by: str | None = None, sum
     if not m.done:
         core.append({"kind": "done", "orch": o.id, "from": by, "for": address,
                      "summary": summary.strip() or f"stopped by {addr.NAME if by == addr.HUMAN else by}"})
+        outcomes.sample(m, "stopped", "incomplete")
     awake.release(address, "stopped")
     notes.append(f"{address} is stood down: no message or wake resumes it"
                  + (f" (`hq resume {m.session[:8]}` reopens its session by hand)" if m.session else ""))
@@ -261,6 +268,8 @@ def remove_member(address: str, oid: str | None = None, by: str | None = None, s
     notes = _halt(snap, m)
     core.append({"kind": "orch.remove", "orch": o.id, "from": by, "address": address,
                  "summary": summary.strip() or f"removed by {addr.NAME if by == addr.HUMAN else by}"})
+    if not m.done:
+        outcomes.sample(m, "removed", "incomplete")
     awake.release(address, "removed")
     if m.session:
         addr.unbind_session(m.session, address)

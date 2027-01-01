@@ -208,7 +208,8 @@ class AppServer(Base):
         return next((s for s in self.sessions() if s.session == thread), None)
 
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
-               worktree: str | None = None, permission_mode: str | None = None) -> Session:
+               worktree: str | None = None, permission_mode: str | None = None,
+               model: str | None = None) -> Session:
         """Start a thread and its first turn. `worktree`: hq makes the git worktree (the daemon makes none) and the
         thread runs there."""
         if worktree:
@@ -218,13 +219,20 @@ class AppServer(Base):
         if permission_mode and "permission_mode" not in self.can:
             raise HQError(f"{self.name} cannot take a permission mode.")
         with self.client(start=True) as c:
-            thread = c.call("thread/start", self._settings(c, cwd, env, permission_mode))["thread"]
+            settings = self._settings(c, cwd, env, permission_mode)
+            if model:
+                settings["model"] = model
+            response = c.call("thread/start", settings)
+            thread = response["thread"]
             tid = thread["id"]
             try:
-                self._keep(tid, cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time())
+                if model and response.get("model") not in (None, model):
+                    raise HQError(f"{self.name} did not select {model}.")
+                self._keep(tid, cwd=cwd, name=name, env=env, permission_mode=permission_mode,
+                           model=model, started=time.time())
                 if name:
                     c.call("thread/name/set", {"threadId": tid, "name": name})
-                c.call("turn/start", {"threadId": tid, "input": _text(prompt)})
+                c.call("turn/start", {"threadId": tid, "input": _text(prompt), **({"model": model} if model else {})})
             except (HQError, OSError):
                 try:
                     self._forget(tid)           # a thread with no work is not hq's to list
@@ -246,12 +254,17 @@ class AppServer(Base):
             settings = self._settings(c, where or "", kept.get("env") or {}, kept.get("permission_mode"))
             if not where:
                 settings.pop("cwd")  # let the daemon recover the original folder
-            thread = c.call("thread/resume", {"threadId": session, "excludeTurns": True, **settings})["thread"]
+            if kept.get("model"):
+                settings["model"] = kept["model"]
+            response = c.call("thread/resume", {"threadId": session, "excludeTurns": True, **settings})
+            if kept.get("model") and response.get("model") not in (None, kept["model"]):
+                raise HQError(f"{self.name} did not resume with {kept['model']}.")
+            thread = response["thread"]
             self._keep(session, cwd=thread.get("cwd") or where or "", name=kept.get("name") or thread.get("name") or "",
                        env=kept.get("env") or {}, permission_mode=kept.get("permission_mode"),
                        started=kept.get("started") or thread.get("createdAt"), stopped=False)
             if prompt:
-                c.call("turn/start", {"threadId": session, "input": _text(prompt)})
+                c.call("turn/start", self._turn(session, prompt))
         return session
 
     def attach(self, session: Session) -> list[str]:
@@ -307,6 +320,10 @@ class AppServer(Base):
         if self.ring(session, prompt) is None:
             raise HQError(f"{session.session[:8]} is waiting on a person; not rung.")
 
+    def _turn(self, session: str, prompt: str) -> dict:
+        model = self._threads().get(session, {}).get("model")
+        return {"threadId": session, "input": _text(prompt), **({"model": model} if model else {})}
+
     def ring(self, session: Session, prompt: str) -> str | None:
         """Hand a prompt to a thread: into its running turn ("queued"), a new turn when it sits idle in the daemon
         ("rang"), or a resume when the daemon has let it go ("resumed"). None while it waits on a person (an
@@ -323,7 +340,7 @@ class AppServer(Base):
             return "resumed"
         try:
             with self.client() as c:
-                c.call("turn/start", {"threadId": session.session, "input": _text(prompt)})
+                c.call("turn/start", self._turn(session.session, prompt))
         except HQError as exc:
             if "not found" not in str(exc):
                 raise
@@ -335,7 +352,7 @@ class AppServer(Base):
         with self.client() as c:
             turn = self._active_turn(c, session.session)
             if turn is None:                # the turn ended meanwhile: a new one takes it
-                c.call("turn/start", {"threadId": session.session, "input": _text(text)})
+                c.call("turn/start", self._turn(session.session, text))
                 return
             c.call("turn/steer", {"threadId": session.session, "expectedTurnId": turn, "input": _text(text)})
 

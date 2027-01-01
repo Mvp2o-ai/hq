@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from . import address as addr
-from . import bus, core, harness, projects, review
+from . import bus, core, harness, models, outcomes, projects, review
 from . import orch as orch_mod
 from .core import HQError
 
@@ -41,7 +41,7 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
             f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: read it with "
             f"`msg_read`. Report with `status`, `progress`, `ask` and `done`; wait for replies with {WAIT}. "
             f"{TOOLS} Act only on this orchestration. Follow the join-orchestration skill: "
-            f"review the plan against your repo and push back where it does not fit.")
+            f"review the plan against your repo and push back where it does not fit. Report the result at `done`.")
     if o.queued:
         text += (" " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
                  + " Send your plan to the lead with `msg_send`.")
@@ -71,7 +71,8 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, br
            f"{by} for {addr.NAME}; it is not a member, so report through `status` and `ask`, not to it")
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {who}. "
             f"Goal: {o.description} " + ("Your brief is on the hq bus: read it with `msg_read` first. " if brief else "") +
-            f"Members named: {listed}. Plan the work, then brief and launch each member with `orch_add` "
+            f"Members named: {listed}. Read the worker-selection skill now and before choosing each worker. "
+            f"Plan the work, then brief and launch each member with `orch_add` "
             f"(project, cwd, role, brief_file, launch; each gets its own worktree). Lead it with the orchestrate "
             f"skill (roles, pushback, peer review, sign-offs, decisions ledger, all on hq): `orch_show`, "
             f"`progress`, `status`, `ask` (blocking) for {addr.NAME}, {WAIT}, `orch_stop` "
@@ -83,7 +84,8 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}. It came in as {o.intake} and was "
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
             + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
-            f" Add the members you need with `orch_add` (project, cwd, role, brief_file, launch; "
+            " Read the worker-selection skill now and before choosing each worker. "
+            "Add the members you need with `orch_add` (project, cwd, role, brief_file, launch; "
             f"{projects.where_text()}; cwd is optional for a repo it finds); they plan their parts too. Post the "
             f"whole plan to the orchestration with `msg_send` (to @{o.id}, title \"Plan\", file <file>) before "
             f"you pause. {TOOLS}")
@@ -91,8 +93,12 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
 
 def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str | None = None,
                   permission_mode: str | None = None, worktree: bool = True,
-                  prompt: str | None = None) -> harness.Session:
+                  prompt: str | None = None, model: str | None = None, task_type: str | None = None,
+                  rationale: str | None = None) -> harness.Session:
     """Start a member's session with its address, in its own worktree when cwd is a git repo."""
+    harness_name = harness_name or harness.default()
+    inherited = m.model if m.session and m.harness == harness_name and model is None else None
+    selected = models.select(harness_name, inherited or model, m.address == o.lead)
     cwd = os.path.realpath(cwd)
     if not os.path.isdir(cwd):
         raise HQError(f"no folder {cwd}.")
@@ -107,14 +113,22 @@ def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: 
         pass
     # Agents never work in a repo's main checkout: each launched member gets its own worktree.
     tree = addr.slug(f"hq-{task}", 60) if worktree and addr.in_git(cwd) else None
-    harness_name = harness_name or harness.default()
     adapter = harness.adapter(harness_name)
-    live = adapter.launch(cwd, name, env, for_harness(prompt or member_kickoff(o, m), harness_name), worktree=tree,
-                          permission_mode=permission_mode)
-    if tree:
-        live = _in_worktree(adapter, live, tree)
+    attempt = outcomes.start(o, m, harness_name, model, selected, task_type, rationale)
+    try:
+        live = adapter.launch(cwd, name, env, for_harness(prompt or member_kickoff(o, m), harness_name),
+                              worktree=tree, permission_mode=permission_mode, model=selected)
+        if tree:
+            live = _in_worktree(adapter, live, tree)
+    except (HQError, OSError, ValueError):
+        core.append(dict(kind="worker.sample", attempt=attempt["seq"], status="launch_failed", result="failed",
+                         observed=None, tokens=None, unpaused_seconds=None))
+        raise
+    if m.session:
+        outcomes.sample(m, "transferred", "incomplete")
     orch_mod.set_session(o, m.address, live.session, harness_name, live.cwd or cwd,
-                         base=review.head(live.cwd or cwd), permission_mode=permission_mode)
+                         base=review.head(live.cwd or cwd), permission_mode=permission_mode,
+                         model=selected, attempt=attempt["seq"])
     return live
 
 
@@ -245,7 +259,7 @@ def _in_worktree(adapter, live: harness.Session, tree: str, wait: float = 15.0) 
 def start_with_lead(title: str, description: str, lead: dict, members: list[dict], by: str,
                     max_wait: float = orch_mod.DEFAULT_MAX_WAIT, harness_name: str | None = None,
                     permission_mode: str | None = None, brief: str | None = None,
-                    kickoff=None, **extra) -> tuple[orch_mod.Orch, harness.Session]:
+                    kickoff=None, model: str | None = None, **extra) -> tuple[orch_mod.Orch, harness.Session]:
     """An orchestration whose lead is a new session in the lead project, started by the person from the
     cockpit or by any agent (`hq orch start --lead`), which need not be in it.
 
@@ -255,11 +269,12 @@ def start_with_lead(title: str, description: str, lead: dict, members: list[dict
     """
     if not lead.get("path"):
         raise HQError(f"no folder found for {lead.get('repo')} (no agent has worked in it); give its folder.")
+    models.select(harness_name or harness.default(), model, True)
     o = orch_mod.create(title, description, lead["repo"], by, max_wait, **extra)
     m = o.members[o.lead]
     if brief and brief.strip():
         bus.send(o.lead, f"Brief: {o.title}", brief)
     others = [p for p in members if p["repo"] != lead["repo"]]
-    live = launch_member(o, m, lead["path"], harness_name, permission_mode,
+    live = launch_member(o, m, lead["path"], harness_name, permission_mode, model=model,
                          prompt=kickoff(o) if kickoff else lead_kickoff(o, others, by, bool(brief and brief.strip())))
     return orch_mod.get(o.id), live

@@ -187,7 +187,7 @@ def _member_done(a):
 
 def _member_continue(a):
     from . import address as addr, seat
-    live, notes = seat.continue_member(a["orch"], a["member"], addr.HUMAN, a.get("harness"), a.get("session"))
+    live, notes = seat.continue_member(a["orch"], a["member"], addr.HUMAN, a.get("harness"), a.get("session"), a.get("model"))
     return {"session": live.session, "notes": notes}
 
 
@@ -240,8 +240,25 @@ def _start(a):
     o, live = launch.start_with_lead(
         str(a["title"]), str(a["description"]), known[a["lead"]],
         [known[r] for r in a.get("members", []) if r in known], addr.HUMAN,
-        parse_duration(a.get("maxWait") or "1h"), a.get("harness") or None, a.get("permissionMode") or None)
+        parse_duration(a.get("maxWait") or "1h"), a.get("harness") or None, a.get("permissionMode") or None,
+        model=a.get("model"))
     return {"orch": o.id, "lead": o.lead, "session": live.session}
+
+
+def _launch_worker(a):
+    from . import address as addr, bus, harness, launch, models, orch, outcomes, projects
+    cwd = next((p["path"] for p in projects.known() if p["repo"] == a["project"]), None)
+    if not cwd or not a.get("orch") or not a.get("brief", "").strip():
+        raise HQError("Choose a known project and give the worker a brief.")
+    provider = a.get("harness") or harness.default()
+    models.select(provider, a.get("model"), False)
+    outcomes.check_tags(a.get("task_type"), a.get("rationale"))
+    o, m = orch.add(a["project"], oid=a["orch"], harness=provider, cwd=cwd,
+                    name=a.get("name") or None, by=addr.HUMAN)
+    bus.send(m.address, f"Brief: {o.title}", a["brief"], orch=o.id, **{"from": addr.HUMAN})
+    live = launch.launch_member(o, m, cwd, provider, model=a.get("model"),
+                                task_type=a.get("task_type"), rationale=a.get("rationale"))
+    return {"member": m.address, "session": live.session}
 
 
 def _closeout(a):
@@ -274,7 +291,10 @@ ACTIONS: list[Action] = [
     Action("orch.start", "Start an orchestration", _start, ("orch", "start"), [
         Arg("title"), Arg("description"), Arg("lead", kind="project", optional=False),
         Arg("members", cli="member", kind="project"), Arg("maxWait", cli="max_wait"),
-        Arg("permissionMode", cli="permission_mode")], spoken=False),
+        Arg("permissionMode", cli="permission_mode"), Arg("harness"), Arg("model")], spoken=False),
+    Action("member.launch", "Launch a worker", _launch_worker, ("orch", "add"), [
+        Arg("orch", kind="orch", optional=False), Arg("project", kind="project"), Arg("name"),
+        Arg("brief", optional=False), Arg("harness"), Arg("model"), Arg("task_type"), Arg("rationale")], spoken=False),
     Action("orch.wake", "Wake an orchestration's stopped and paused agents", _wake, ("wake",),
            [Arg("orch", cli="target", kind="orch")]),
     Action("orch.closeout", "Close out a finished orchestration", _closeout, None, [_own("orch", "orch", "string")],
@@ -305,7 +325,7 @@ ACTIONS: list[Action] = [
                                        "orchestration's list of agents"), ask_first=True),
     Action("member.continue", "Continue an agent in a new session on the same or another provider",
            _member_continue, ("orch", "transfer"), [Arg("orch", kind="orch", optional=False),
-           Arg("member", cli="address", kind="member"), Arg("harness"), Arg("session")], spoken=False),
+           Arg("member", cli="address", kind="member"), Arg("harness"), Arg("session"), Arg("model")], spoken=False),
     Action("member.seat", "Put a session into an orchestration, or in place of one of its agents (that agent's session "
            "is stopped)", _seat, ("orch", "seat"), [Arg("orch", kind="orch", optional=False), _SESSION,
                                                    Arg("replace", kind="member")], spoken=False),

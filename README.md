@@ -70,6 +70,35 @@ You talk to your agents; they run hq. Things to say to any agent session:
 By hand, the same: `hq orch start --title … --description … --lead <project> [--member <project>]`
 (`hq --help` lists every command).
 
+**Choosing a model.** HQ leads read the distributed [worker-selection skill](plugins/hq/skills/worker-selection/SKILL.md)
+at setup and before staffing each role. Use **New** for a lead, **+ Worker** in an orchestration
+for a new worker, or **Continue in new session** to transfer an address. The same choices are
+available in MCP and on the command line.
+
+    hq orch start --title "Export" --description "Add CSV export" --lead web --harness codex --model gpt-6.3-astra
+    hq orch add api --launch --brief-file api.md --harness claude --model sonnet --task-type testing --rationale bounded
+    hq done "Export fixtures passed" --result verified
+
+[The shortlist](hq/models.toml) sets the new-session options. An omitted harness uses
+`harnesses.default`. An omitted model uses that provider's first listed choice. Same-provider transfers
+keep the selection when possible. Resume uses the session's stored model, including legacy sessions
+without a pin. Only Astra and Opus lead, including intake, automatic reviews and fixes, which can use
+more capacity than a lighter personal default. Cursor is worker-only. A rejected choice never triggers
+a retry on another provider. Availability also depends on the installed CLI and account.
+
+**Local work records.** In `~/.hq/events.jsonl`, join `worker.start.seq` to `worker.sample.attempt`
+and keep the latest sample per launch. A start records harness, requested and selected model and optional
+task and rationale categories. A transfer starts a new attempt. Resumes keep the same one. A sample records
+status, reported result, last observed model and session tokens so far. Null means unknown. A plain
+`done` is unverified. Stops, replacements and unfinished work at orchestration end are incomplete.
+Launch failures are recorded separately. A start without a sample has no recorded outcome yet.
+
+`unpaused_seconds` estimates elapsed work from launch, excluding HQ pauses and ended intervals.
+It includes idle time that wasn't explicitly paused. Token snapshots at pause or exit use Codex's
+cumulative totals, Claude message IDs or available Cursor results. They can miss later tokens and
+separate subagent sessions. They exclude pre-existing sessions seated with no launch baseline.
+The new records omit brief, transcript and summary text. Normal HQ messages remain in the same local log.
+
 Each agent hq launches in a repo works in its own git worktree (`.claude/worktrees/hq-<task>`). After
 its orchestration ends, hq removes it the next time it launches an agent, once no session runs there and
 everything in it is committed and on another branch; anything else stays for you or an agent to decide.

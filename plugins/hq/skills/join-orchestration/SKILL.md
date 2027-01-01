@@ -9,6 +9,9 @@ Another agent is leading a feature that needs changes in this repo. Your job is 
 
 The mechanics are hq's MCP tools, named after its commands (`msg_read` is `hq msg read`); the `hq` CLI has the same commands if they are not connected. Load the `hq` skill if it is not in context. `whoami` shows your address, `<project>/<orch id>`; the lead's is in `orch_show`.
 
+When you stand down, include the `done` result. Use `verified` only when the agreed check passed.
+Otherwise report `failed`, `incomplete` or `unverified`.
+
 ## Steps
 
 1. **Read the brief.** `msg_read`, then the plan file it points to and the contract section that names this repo. If the brief came to your bare project as new work, `msg_claim` (seq) first.

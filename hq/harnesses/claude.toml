@@ -19,7 +19,7 @@ list     = ["agents", "--json"]
 # --bg needs a folder Claude Code already trusts. The env in --settings reaches the session's shell
 # and is kept when the session is resumed.
 launch   = ["--bg", "-n", "{name}", "--settings", '{"env": {env_json}}', "{options...}", "{prompt}"]
-resume   = ["--bg", "--resume", "{session}", "{prompt?}"]
+resume   = ["--bg", "--resume", "{session}", "{options...}", "{prompt?}"]
 stop     = ["stop", "{handle}"]
 remove   = ["rm", "{handle}"]          # and its worktree when that is safe (Claude Code decides)
 attach   = ["attach", "{handle}"]      # what a cockpit window runs
@@ -35,6 +35,7 @@ plugins_update = ["plugin", "update", "hq@hq"]   # `hq update` brings the plugin
 manual = "default"
 
 [options]
+model           = ["--model", "{model}"]
 worktree        = ["-w", "{worktree}"]
 permission_mode = ["--permission-mode", "{permission_mode}"]
 tools           = ["--allowedTools", "{tools...}"]          # a headless turn with these tools (a listener)

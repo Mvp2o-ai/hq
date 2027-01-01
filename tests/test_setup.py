@@ -60,6 +60,7 @@ class Setup(SetupTest):
         self.assertEqual((self.skills / "hq").resolve(), central.resolve())
         self.assertTrue((self.skills / "hq" / "SKILL.md").is_file())
         self.assertIn(str(self.skills / "orchestrate"), core.installed())
+        self.assertIn(str(self.skills / "worker-selection"), core.installed())
         self.assertIn("linked", out)
         self.assertIn("up to date", self.hq("setup", "--yes"), "running it again changes nothing")
 

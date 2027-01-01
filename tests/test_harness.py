@@ -180,6 +180,17 @@ class AppServerHost(unittest.TestCase):
         self.assertEqual(self.calls("thread/name/set")[0]["name"], "studio")
         self.assertEqual((s.session, s.kind, s.process), ("thread-1", "background", "busy"))
 
+    def test_model_on_thread_first_turn_idle_mail_and_resume(self):
+        model = "gpt-6-luna"
+        s = self.a.launch("/work", "studio", {}, "go", model=model)
+        self.assertEqual(self.calls("thread/start")[0]["model"], model)
+        self.daemon.threads[s.session]["status"] = {"type": "idle"}
+        self.assertEqual(self.a.ring(self.a.sessions()[0], "mail"), "rang")
+        self.daemon.threads[s.session]["status"] = {"type": "notLoaded"}
+        self.assertEqual(self.a.ring(self.a.sessions()[0], "more"), "resumed")
+        self.assertEqual(self.calls("thread/resume")[0]["model"], model)
+        self.assertEqual([t["model"] for t in self.calls("turn/start")], [model] * 3)
+
     def test_personal_defaults_cover_untracked_resume_and_explicit_modes_win(self):
         self.a.p["thread"]["settings"] = {"sandbox": "danger-full-access", "approvalPolicy": "never"}
         self.daemon.threads["external"] = {"id": "external", "cwd": "/prior"}

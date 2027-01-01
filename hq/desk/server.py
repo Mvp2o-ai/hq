@@ -215,6 +215,7 @@ class Desk:
 
 def _harnesses() -> list[dict]:
     """The harnesses hq lists, what people call them, and whether one can be launched here (its CLI installed)."""
+    from .. import models
     out = []
     for name in harness.enabled():
         try:
@@ -222,6 +223,7 @@ def _harnesses() -> list[dict]:
         except HQError:
             continue
         out.append({"name": name, "title": harness.title(name), "default": name == harness.default(),
+                    "leads": models.choices(name, True), "workers": models.choices(name, False),
                     "modes": list(getattr(a, "p", {}).get("permission_modes", {})),
                     "launch": "launch" in a.can and bool(shutil.which(getattr(a, "binary", [name])[0]))})
     return out

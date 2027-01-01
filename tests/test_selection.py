@@ -1,0 +1,221 @@
+"""Model policy, orchestration launches, and collection against isolated HQ homes."""
+import json
+import os
+from pathlib import Path
+from unittest.mock import patch
+
+from test_hq import HQTest
+from test_transfer import Provider
+from hq import actions, cli, core, harness, intake, mcp, models, orch, outcomes, seat, verbs
+from hq.core import HQError
+
+
+class Selection(HQTest):
+    def setUp(self):
+        super().setUp()
+        self.hosts = {name: Provider(name) for name in models.WORKERS}
+        harness.ADAPTERS.update(self.hosts)
+        self.fake = self.hosts["claude"]
+        self.parser = cli.build_parser()
+
+    def events(self, kind):
+        return [e for e in core.events() if e["kind"] == kind]
+
+    def call(self, tool, **args):
+        text, failed, _ = mcp.call(self.parser, tool, args)
+        self.assertFalse(failed, text)
+        return text
+
+    def test_mcp_choices_and_launch(self):
+        props = {t["name"]: t["inputSchema"]["properties"] for t in mcp.tools(self.parser)}
+        self.assertEqual(set(props["orch_start"]["model"]["enum"]), {"opus", "gpt-6.3-astra"})
+        self.assertEqual(set(props["orch_add"]["model"]["enum"]), set(models.ALL))
+        self.call("orch_start", lead="web", title="title", description="brief", cwd=self.tmp.name,
+                  harness="codex", model="gpt-6.3-astra")
+        provider = self.hosts["codex"]
+        self.assertEqual(provider.launched[0]["model"], "gpt-6.3-astra")
+        self.assertIn("worker-selection", provider.launched[0]["prompt"])
+        oid = self.events("orch.start")[0]["orch"]
+        for name, choices in models.WORKERS.items():
+            for i, model in enumerate(choices):
+                self.call("orch_add", project=name, name=f"test{i}", orch=oid, launch=True,
+                          harness=name, model=model, cwd=self.tmp.name, task_type="review", rationale="high-risk")
+                self.assertEqual(self.hosts[name].launched[-1]["model"], model)
+                start = self.events("worker.start")[-1]
+                self.assertEqual((start["requested"], start["model"], start["task"], start["rationale"]),
+                                 (model, model, "review", "high-risk"))
+                self.assertEqual(orch.get(oid).members[start["address"]].attempt, start["seq"])
+
+    def test_invalid_choices_do_not_create_work_or_briefs(self):
+        for h, m in (("cursor", None), ("claude", "sonnet"), ("codex", "gpt-6-luna"),
+                     ("codex", "opus"), ("claude", "gpt-6.3-astra")):
+            args = dict(lead="web", title="t", description="d", cwd=self.tmp.name, harness=h)
+            if m:
+                args["model"] = m
+            self.assertTrue(mcp.call(self.parser, "orch_start", args)[1])
+        self.assertFalse(core.events())
+        oid = self.start_orch()
+        before = core.events()
+        for change in (dict(model="gpt-6-luna"), dict(model="unknown"), dict(launch=False, model="opus"),
+                       dict(rationale="secret"), dict(role="lead"), dict(harness="cursor", model="sonnet")):
+            args = dict(project="api", orch=oid, launch=True, cwd=self.tmp.name, brief="secret", harness="claude")
+            self.assertTrue(mcp.call(self.parser, "orch_add", {**args, **change})[1])
+        self.assertEqual(core.events(), before)
+        with patch.object(harness, "enabled", return_value=["codex"]), self.assertRaises(HQError):
+            models.select("claude", "opus", True)
+
+    def test_top_tier_default_and_cockpit(self):
+        with patch("hq.projects.known", return_value=[dict(repo="web", path=self.tmp.name)]):
+            data = actions.run("orch.start", dict(title="t", description="d", lead="web"))
+            self.assertIsNone(self.events("worker.start")[0]["requested"])
+            self.assertEqual(self.fake.launched[0]["model"], "opus")
+            args = dict(orch=data["orch"], name="qa", project="web", brief="check", harness="codex")
+            with self.assertRaises(HQError):
+                actions.run("member.launch", dict(args, model="sonnet"))
+            result = actions.run("member.launch", dict(args, model="gpt-6-luna"))
+            m = orch.get(data["orch"]).members[result["member"]]
+            self.assertEqual(m.model, "gpt-6-luna")
+            self.assertEqual(self.hosts["codex"].launched[-1]["model"], m.model)
+            with self.assertRaises(HQError):
+                actions.run("orch.start", dict(title="t", description="d", lead="web", harness="cursor"))
+
+    def test_cursor_cannot_take_a_lead_seat(self):
+        oid = self.start_orch()
+        self.hosts["cursor"].live["existing"] = "idle"
+        before = core.events()
+        with self.assertRaisesRegex(HQError, "worker-only"):
+            seat.seat("existing", oid, replace=orch.get(oid).lead)
+        with self.assertRaisesRegex(HQError, "worker-only"):
+            orch.adopt("t", "d", [dict(project="web", harness="cursor", session="existing")])
+        with patch.dict(os.environ, HQ_CURSOR_SESSION_ID="existing"), self.assertRaisesRegex(HQError, "worker-only"):
+            orch.start("t", "d")
+        self.assertEqual(core.events(), before)
+
+    def test_transfer_inherits_only_within_provider_and_ends_old_attempt(self):
+        oid = self.start_orch()
+        self.hq("orch", "add", "web", "--orch", oid, "--cwd", self.tmp.name, "--launch", "--model", "sonnet")
+        m = orch.get(oid).members["web/" + oid]
+        self.transcript("claude", m.session, dict(type="user"))
+        live, _ = seat.continue_member(oid, m.address)
+        self.assertEqual(self.fake.launched[-1]["model"], "sonnet")
+        self.assertIsNone(self.events("worker.start")[-1]["requested"])
+        self.assertEqual(self.events("worker.sample")[-1]["attempt"], m.attempt)
+        self.transcript("claude", live.session, dict(type="user"))
+        seat.continue_member(oid, m.address, target="codex", model="gpt-6-luna")
+        self.assertEqual(self.hosts["codex"].launched[-1]["model"], "gpt-6-luna")
+        samples = self.events("worker.sample")
+        self.assertEqual([s["status"] for s in samples], ["transferred", "transferred"])
+        self.assertNotEqual(samples[0]["attempt"], samples[1]["attempt"])
+        with self.assertRaisesRegex(HQError, "worker-only"):
+            seat.continue_member(oid, orch.get(oid).lead, target="cursor")
+
+    def test_override_cannot_widen_or_drop_a_model(self):
+        folder = core.home() / "harnesses"
+        folder.mkdir()
+        (folder / "cursor.toml").write_text('can=["launch"]\n[models]\nlead="grok-test"\n')
+        (folder / "claude.toml").write_text('can=["launch"]\n')
+        with patch.dict(harness.ADAPTERS, {}, clear=True):
+            with self.assertRaisesRegex(HQError, "worker-only"):
+                models.select("cursor", None, True)
+            with self.assertRaisesRegex(HQError, "cannot pin"):
+                models.select("claude", "opus", True)
+
+    def test_intake_refuses_a_worker_only_default_before_creating_an_orchestration(self):
+        with patch.object(intake, "load"), patch("hq.projects.where", return_value=self.tmp.name), \
+                patch.object(harness, "default", return_value="cursor"), self.assertRaisesRegex(HQError, "worker-only"):
+            intake.setup("source:id", "t", "d", "app", [])
+        self.assertFalse(core.events())
+
+    def test_review_refusal_is_visible(self):
+        with patch("hq.review.launch_review", side_effect=HQError("worker-only")):
+            self.hq("review-launch", "orch", "web/orch", code=1)
+        self.assertIn("Automatic review", self.events("ask")[0]["question"])
+
+    def test_managed_model_reaches_argv_after_session_move(self):
+        oid = self.start_orch()
+        self.hq("orch", "add", "web", "--orch", oid, "--cwd", self.tmp.name, "--launch", "--model", "sonnet")
+        m = orch.get(oid).members["web/" + oid]
+        host = harness.Managed(harness.profiles()["claude"])
+        seat._moved(m.session, "newid", "claude", self.tmp.name)
+        moved = orch.get(oid).members[m.address]
+        self.assertEqual((moved.model, moved.attempt), ("sonnet", m.attempt))
+        with patch.object(host, "_run_argv", return_value="") as run:
+            host.resume("newid", "hello", self.tmp.name)
+            self.assertIn("--model sonnet", " ".join(run.call_args.args[1]))
+            host.resume("legacy", "hello", self.tmp.name)
+            self.assertNotIn("--model", run.call_args.args[1])
+            with self.assertRaisesRegex(HQError, "could not find"):
+                host.launch(self.tmp.name, "test", {}, "hello", worktree="tree", model="opus")
+            argv = run.call_args.args[1]
+            self.assertEqual((argv[argv.index("--model")+1], argv[argv.index("-w")+1]), ("opus", "tree"))
+            host.p["options"].pop("model")
+            with self.assertRaisesRegex(HQError, "cannot pin"):
+                host.resume("newid", "hello", self.tmp.name)
+
+    def transcript(self, provider, session, *rows):
+        path = Path(self.tmp.name, session + ".jsonl")
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.hosts[provider].transcripts[session] = path
+
+    def test_durable_outcome_moved_session_pause_resume_and_privacy(self):
+        oid = self.start_orch()
+        with patch.dict(os.environ, HQ_NOW="1000"):
+            self.hq("orch", "add", "web", "--orch", oid, "--launch", "--cwd", self.tmp.name, "--model", "sonnet",
+                    "--brief", "secret", "--task-type", "design", "--rationale", "ambiguous")
+        m = orch.get(oid).members["web/" + oid]
+        row = dict(type="assistant", message=dict(id="one", model="claude-sonnet-5", content="secret",
+                   usage=dict(input_tokens=10, output_tokens=1, cache_read_input_tokens=2)))
+        self.transcript("claude", m.session, row, row)
+        with patch.dict(os.environ, HQ_ADDRESS=m.address, HQ_NOW="1010"):
+            self.hq("pause", "secret")
+            os.environ["HQ_NOW"] = "1015"
+            self.hq("pause", "secret")
+            seat._moved(m.session, "second", m.harness, self.tmp.name)
+            self.transcript("claude", "second", row, dict(row, message=dict(row["message"], id="two")))
+            os.environ["HQ_NOW"] = "1060"
+            self.hq("status", "secret")
+            os.environ["HQ_NOW"] = "1075"
+            self.hq("done", "secret", "--result", "verified")
+        outcomes.sample(m, "removed", "incomplete")
+        samples = self.events("worker.sample")
+        self.assertEqual([s["tokens"] for s in samples], [13, 13, 26])
+        self.assertEqual([s["unpaused_seconds"] for s in samples], [10, 10, 25])
+        self.assertEqual(samples[-1]["result"], "verified")
+        self.assertEqual(samples[-1]["observed"], "claude-sonnet-5")
+        self.assertNotIn("secret", json.dumps(samples + self.events("worker.start")))
+
+    def test_usage_is_not_context_and_unknown_is_not_zero(self):
+        def count(n):
+            return dict(type="event_msg", payload=dict(type="token_count", info=dict(
+                total_token_usage=dict(total_tokens=n), last_token_usage=dict(input_tokens=7))))
+        self.transcript("codex", "one", dict(type="turn_context", payload=dict(model="gpt-6-luna")),
+                        count(0), count(42), count(42), count(66))
+        self.assertEqual(outcomes.usage("codex", ["one", "one"]), ("gpt-6-luna", 66))
+        self.transcript("codex", "two", count(0))
+        self.assertEqual(outcomes.usage("codex", ["two"]), (None, 0))
+        self.transcript("cursor", "chat", dict(type="system", subtype="init", model="secret text"))
+        self.assertEqual(outcomes.usage("cursor", ["chat"]), (None, None))
+        self.transcript("cursor", "chat", dict(type="system", subtype="init", model="grok-test"),
+                        dict(type="result", usage=dict(inputTokens=0, outputTokens=1)),
+                        dict(type="result", usage=dict(inputTokens=2, outputTokens=3)))
+        self.assertEqual(outcomes.usage("cursor", ["chat"]), ("grok-test", 6))
+
+    def test_failure_stop_forced_end_and_plain_done(self):
+        oid = self.start_orch()
+        def add(project, code=0):
+            self.hq("orch", "add", project, "--orch", oid, "--launch", "--cwd", self.tmp.name, code=code)
+        with patch.object(self.fake, "launch", side_effect=HQError("secret")):
+            add("failed", 1)
+        for project in ("stop", "unfinished", "remove", "done"):
+            add(project)
+        verbs.stop_member("stop/" + oid, oid, by=orch.get(oid).lead)
+        verbs.remove_member("remove/" + oid, oid, by=orch.get(oid).lead)
+        with patch.dict(os.environ, HQ_ADDRESS="done/" + oid):
+            self.hq("done", "finished")
+        with self.agent("hub", "lead-s"):
+            self.hq("done", "forced", "--force")
+        samples = self.events("worker.sample")
+        self.assertEqual({s["status"]: s["result"] for s in samples},
+                         dict(launch_failed="failed", stopped="incomplete", removed="incomplete",
+                              done="unverified", ended="incomplete"))
+        self.assertTrue(all(s["tokens"] is None for s in samples))

@@ -1,0 +1,11 @@
+# Policy for new HQ launches. Each provider's first worker is also the default.
+[codex]
+lead = "gpt-6.3-astra"
+workers = ["gpt-6.3-astra", "gpt-6-luna"]
+
+[claude]
+lead = "opus"
+workers = ["opus", "sonnet"]
+
+[cursor]
+workers = ["grok-4.6"]

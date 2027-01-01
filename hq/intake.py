@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 from . import address as addr
-from . import config, core, doorbell, harness, launch, projects, service, state
+from . import config, core, doorbell, harness, launch, models, projects, service, state
 from . import orch as orch_mod
 from .core import HQError
 
@@ -251,6 +251,7 @@ def setup(key: str, title: str, description: str, lead: str, members: list[str])
     for p in members:
         addr.validate(p)
     by = addr.whoami().address
+    models.select(harness.default(), None, True)
     o = orch_mod.create(title, description, lead, by, received=True, intake=key)
     launch.launch_member(o, o.members[o.lead], str(path),
                          prompt=launch.received_lead_kickoff(o, [p for p in members if p != lead]))

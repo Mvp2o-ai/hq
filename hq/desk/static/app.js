@@ -8,7 +8,21 @@ const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Pau
 // a new agent here.
 const harnesses=()=>(S.data&&S.data.harnesses)||[];
 const harnessTitle=n=>(harnesses().find(h=>h.name===n)||{}).title||n||"";
-const harnessOptions=(selected)=>harnesses().map(h=>`<option value="${esc(h.name)}"${(selected?h.name===selected:h.default)?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)}${h.launch?"":" (not installed)"}</option>`).join("");
+function modelPicker(id,lead,provider,model){
+  const options=harnesses().flatMap(h=>(lead?h.leads:h.workers).map(m=>{
+    const selected=(provider?h.name===provider:h.default)&&(model?m===model:m===h.workers[0]);
+    return `<option data-provider="${esc(h.name)}" value="${esc(m)}"${selected?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)} · ${esc(m)}${h.launch?"":" (not installed)"}</option>`;
+  }));
+  return `<label>${lead?"Lead":"Worker"} model<select required id="${id}"><option value="">Choose provider and model</option>${options.join("")}</select></label>`;
+}
+function workerTag(name,label){
+  const choices=ACTIONS["member.launch"].args.find(a=>a.name===name).enum;
+  return `<label>${label}<select id="${name}"><option value="">Unspecified</option>${choices.map(v=>`<option>${esc(v)}</option>`).join("")}</select></label>`;
+}
+function selection(id){
+  const select=$(id);
+  return {harness:select.selectedOptions[0]?.dataset.provider,model:select.value};
+}
 const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
 const MODES=[["","The harness's own setting"],["manual","Ask before edits"],["acceptEdits","Accept edits"],["auto","Auto"],["bypassPermissions","Bypass permissions"],["plan","Plan"]];
@@ -333,7 +347,8 @@ function orchView(){
     hero:`<div><button class="home" data-cmd="dashboard.show">← Cockpit</button><h2>${esc(o.title)}</h2><p>${esc(o.description)}</p>
       <p class="meta">${esc(o.id)} · led by ${esc(lead?label(o,lead):o.lead)} · max wait ${dur(o.max_wait)} · ${esc((HEALTH[o.health]||[0,o.health])[1])}${["stalled","paused"].includes(o.health)?` · <button class="back" style="margin:0" data-cmd="orch.wake" data-args="${A({orch:o.id})}">Wake it</button>`:""}${o.health==="received"?` · <button class="back" style="margin:0" data-cmd="orch.go" data-args="${A({orch:o.id})}">▶ Start</button>`:""}${o.health!=="finished"?` · <button class="back" style="margin:0" data-cmd="orch.done" data-args="${A({orch:o.id})}" title="Moves it to Finished; stops nothing">Mark done</button>`:` · <button class="back" style="margin:0" data-cmd="orch.reopen" data-args="${A({orch:o.id})}">Reopen</button>`}</p></div>
       <div class="inset">${meter(o)}<p class="note">${noteOf(o)} <small>· last activity ${ago(o.quiet_seconds)}</small></p></div>`,
-    tabs:o.members.map(x=>chip(o,x,x===m)).join("")+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
+    tabs:o.members.map(x=>chip(o,x,x===m)).join("")+
+      (o.health==="finished"?"":`<button class="btn" data-cmd="member.new" data-args="${A({orch:o.id})}">+ Worker</button>`)+`<kbd>⌘1–9 switch</kbd><kbd>⌘[ back</kbd>`,
     winbar:winbar(label(o,m),`${m.role} · ${harnessTitle(m.harness)}${m.progress!=null?" · "+m.progress+"%":""}${m.status?" · "+m.status:""}`,m.state,
       m.done||o.health==="finished"||m.address===o.lead?null:["member.stop",{orch:o.id,member:m.address},"Stop"],false,
       (o.health==="finished"||m.address===o.lead?"":`<button data-cmd="member.remove" data-args="${A({orch:o.id,member:m.address})}" title="Take this agent out of the orchestration: its session is stopped and it leaves the list; the timeline keeps its work">Remove</button>`)+
@@ -465,9 +480,11 @@ const COMMANDS={
  "orch.go":server("orch.go",{after(r){if(r)toast("Started. "+(r.notes||[]).join("; "))}}),
  "leads.message":server("leads.message",{after(r){if(r)toast((r.sent.length?"Sent to "+r.sent.join(", ")+". ":"")+(r.notes||[]).join(". "))}}),
  "member.done":server("member.done"),
+ "member.new":{title:"Add worker",voice:false,args:[ORCH],run(a){S.pal=false;S.dlg={add:a.orch}}},
+ "member.launch":server("member.launch",{after(r){if(r){S.dlg=false;S.focus=r.member}}}),
  "member.transfer":{title:"Choose a provider for a fresh session",voice:false,args:[ORCH,arg("member","string","Agent address",{choices:"member"})],
    run(a){const m=byId(a.orch)?.members.find(x=>x.address===a.member);if(!m?.session)return "No session to transfer";
-     S.pal=false;S.dlg={orch:a.orch,member:m.address,session:m.session,provider:m.harness,cwd:m.cwd,interactive:m.live?.kind==="interactive"}}},
+     S.pal=false;S.dlg={orch:a.orch,member:m.address,session:m.session,provider:m.harness,model:m.model,lead:m.address===byId(a.orch).lead,cwd:m.cwd,interactive:m.live?.kind==="interactive"}}},
  "member.continue":server("member.continue",{after(r,a){
    if(S.dlg&&S.dlg.session===a.session){if(r)S.dlg=false;else {S.dlg.busy=false;$("#overlay")._want=null}}
    if(r)toast((r.notes||[]).join(". "))}}),
@@ -530,7 +547,7 @@ function transferDialog(d){
   return `<form class="sheet form" id="transfer-form" role="dialog" aria-label="Continue in new session">
     <h2>Continue in new session</h2>
     <div class="source"><strong>${esc(source)}</strong><code>${esc(d.session)}</code><code>${esc(d.cwd||"")}</code></div>
-    <label>New session provider<select id="transfer-provider" required>${harnessOptions(d.destination||d.provider)}</select></label>
+    ${modelPicker("transfer-provider",d.lead,d.destination||d.provider,d.model)}
     <p class="desc">The new agent will read this thread’s transcript and keep the same folder, address and progress.
     ${d.interactive?"The original terminal stays open and gives up this address.":"HQ stops the previous session after the new one starts."}</p>
     <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button>
@@ -539,25 +556,34 @@ function transferDialog(d){
 function dialog(){
   if(S.dlg?.session)return transferDialog(S.dlg);
   const ps=D().projects.filter(p=>p.path);
+  if(S.dlg?.add)return `<form class="sheet form" id="worker-form" role="dialog" aria-label="Launch worker">
+    <h2>Launch worker</h2>
+    <label>Project<select id="worker-project" required>${ps.map(p=>`<option>${esc(p.repo)}</option>`).join("")}</select></label>
+    <label>Short name (required for a second agent in the project)<input class="field" id="worker-name"></label>
+    ${modelPicker("worker-model",false)}
+    ${workerTag("task_type","Task type")}${workerTag("rationale","Why this model")}
+    <label>Brief<textarea id="worker-brief" required rows="4"></textarea></label>
+    <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button>
+    <button class="btn primary">Launch in worktree</button></div></form>`;
   return `<form class="sheet form" id="new-form" role="dialog" aria-label="New orchestration"><h2>New orchestration</h2>
   <label>Title<input class="field" id="new-title" required placeholder="Add New button"></label>
   <label>Description<textarea id="new-desc" rows="2" required placeholder="What gets built, in a sentence"></textarea></label>
   <label>Lead project (a new session starts there and runs the orchestration)<select id="new-lead">${ps.map(p=>`<option>${esc(p.repo)}</option>`).join("")}</select></label>
   <div class="checks"><span class="desc">Members (the lead briefs and launches each, in its own worktree)</span>${ps.map(p=>`<label style="${pc(p.repo)}"><input type="checkbox" value="${esc(p.repo)}"> ${esc(p.repo)}</label>`).join("")}</div>
-  <label>Harness<select id="new-harness">${harnessOptions()}</select></label>
+  ${modelPicker("new-harness",true)}
   <label>Permission mode for the lead<select id="new-mode">${MODES.map(([v,l])=>`<option value="${v}">${l}</option>`).join("")}</select></label>
   <label>Max wait for a reply<select id="new-wait"><option>1h</option><option>30m</option><option>2h</option></select></label>
   <div class="actions"><button type="button" class="btn" data-cmd="overlay.close">Cancel</button><button class="btn primary">Start</button></div></form>`;
 }
 function updateModeChoices(){
-  const modes=harnesses().find(h=>h.name===$("#new-harness").value)?.modes;
+  const modes=harnesses().find(h=>h.name===selection("#new-harness").harness)?.modes;
   const select=$("#new-mode");
   for(const option of select.options)option.disabled=!!(option.value&&modes?.length&&!modes.includes(option.value));
   if(select.selectedOptions[0]?.disabled)select.value="";
 }
 document.addEventListener("change",e=>{if(e.target.id==="new-harness")updateModeChoices()});
 function overlay(){
-  const o=$("#overlay"),want=S.pal?"pal":S.dlg?.session?S.dlg.session+":"+!!S.dlg.busy:S.dlg?"dlg":"";
+  const o=$("#overlay"),want=S.pal?"pal":S.dlg?.session?S.dlg.session+":"+!!S.dlg.busy:S.dlg?.add|| (S.dlg?"dlg":"");
   if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want;if($("#new-harness"))updateModeChoices()}
   o.hidden=!want;
 }
@@ -575,14 +601,17 @@ document.addEventListener("submit",e=>{
   e.preventDefault();const f=e.target;
   if(f.dataset.ask){const i=f.querySelector("input"),v=i.value.trim();if(v){i.value="";run("ask.answer",{ask:+f.dataset.ask,text:v})}}
   else if(f.id==="transfer-form"&&S.dlg?.session&&!S.dlg.busy){
-    const d=S.dlg,harness=$("#transfer-provider").value;
+    const d=S.dlg,{harness,model}=selection("#transfer-provider");
     if(!harness)return;
-    d.busy=true;d.destination=harness;f.querySelector(".primary").disabled=true;f.querySelector(".primary").textContent="Starting…";
-    run("member.continue",{orch:d.orch,member:d.member,session:d.session,harness});
+    d.busy=true;d.destination=harness;d.model=model;f.querySelector(".primary").disabled=true;f.querySelector(".primary").textContent="Starting…";
+    run("member.continue",{orch:d.orch,member:d.member,session:d.session,harness,model});
   }
+  else if(f.id==="worker-form")run("member.launch",{orch:S.dlg.add,project:$("#worker-project").value,
+    task_type:$("#task_type").value||undefined,rationale:$("#rationale").value||undefined,
+    name:$("#worker-name").value.trim(),brief:$("#worker-brief").value.trim(),...selection("#worker-model")});
   else if(f.id==="new-form")run("orch.start",{title:$("#new-title").value.trim(),description:$("#new-desc").value.trim(),lead:$("#new-lead").value,
     members:[...f.querySelectorAll("input[type=checkbox]:checked")].map(c=>c.value),maxWait:$("#new-wait").value,
-    permissionMode:$("#new-mode").value,harness:$("#new-harness").value});
+    permissionMode:$("#new-mode").value,...selection("#new-harness")});
 });
 // Drag a session card onto an orchestration to add it, or onto one of its agents to replace that agent.
 document.addEventListener("dragstart",e=>{const t=e.target.closest&&e.target.closest("[data-session]");if(t){e.dataTransfer.setData("text/hq-session",t.dataset.session);e.dataTransfer.effectAllowed="move"}});

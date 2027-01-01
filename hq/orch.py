@@ -9,7 +9,7 @@ import secrets
 from dataclasses import dataclass, field
 
 from . import address as addr
-from . import core
+from . import core, models
 from . import harness as harness_mod
 from .core import HQError
 
@@ -33,6 +33,8 @@ class Member:
     done: dict | None = None           # {"summary", "ts"} once stood down
     base: str | None = None            # the commit it joined on: what it shipped is base..its head (hq/review.py)
     permission_mode: str | None = None
+    model: str | None = None
+    attempt: int | None = None
     last_ts: float = 0.0
 
     @property
@@ -98,6 +100,8 @@ def fold(events: list[dict]) -> dict[str, Orch]:
             m = o.members.get(e["address"]) or Member(e["address"], e.get("role", "member"))
             if e.get("session") and e["session"] != m.session:
                 m.permission_mode = e.get("permission_mode")
+                m.model = e.get("model")
+                m.attempt = e.get("attempt")
             for key in ("role", "harness", "session", "cwd"):
                 if e.get(key):
                     setattr(m, key, e[key])
@@ -232,6 +236,7 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
     me = addr.whoami()
     if me.source == "env":
         raise HQError(f"you are {me.address} (fixed at launch); only an agent you can rebind may lead.")
+    models.check_lead(me.harness, models.stored(me.harness, me.session))
     check_free([], [me.session])
     oid = _open(title, description, max_wait, "", me.project)
     lead = member_address(me.project, oid)
@@ -241,7 +246,8 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
 
 
 def add(project: str, role: str = "member", oid: str | None = None, harness: str | None = None,
-        session: str | None = None, cwd: str | None = None, name: str | None = None) -> tuple[Orch, Member]:
+        session: str | None = None, cwd: str | None = None, name: str | None = None,
+        by: str | None = None) -> tuple[Orch, Member]:
     """Record a member. Launching is separate (harness.launch_member)."""
     me = addr.whoami()
     events = core.events()
@@ -254,7 +260,7 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
                       f"with --name (for example --name review).")
     check_free([address], [session], o.id, fold(events))
     harness = harness or harness_mod.default()
-    core.append(_member_event(o.id, me.address, address, role, harness, session,
+    core.append(_member_event(o.id, by or me.address, address, role, harness, session,
                               os.path.realpath(cwd) if cwd else None))
     if session:
         addr.bind_session(session, address)
@@ -263,11 +269,14 @@ def add(project: str, role: str = "member", oid: str | None = None, harness: str
 
 
 def set_session(o: Orch, address: str, session: str, harness: str, cwd: str | None = None,
-                base: str | None = None, permission_mode: str | None = None) -> None:
+                base: str | None = None, permission_mode: str | None = None,
+                model: str | None = None, attempt: int | None = None) -> None:
     """Record the session a member runs in, the folder it really runs in (its worktree), and the commit it
     started from."""
     m = o.members[address]
     event = _member_event(o.id, addr.whoami().address, address, m.role, harness, session, cwd or m.cwd, base)
+    if attempt:
+        event.update(model=model, attempt=attempt)
     if permission_mode:
         event["permission_mode"] = permission_mode
     core.append(event)
@@ -285,7 +294,10 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
         raise HQError("adopt needs at least one --member.")
     sender = by or addr.whoami().address
     lead_index = next((i for i, m in enumerate(members) if m.get("role") == "lead"), 0)
-    lead_project = members[lead_index]["project"]
+    leader = members[lead_index]
+    provider = leader.get("harness") or harness_mod.default()
+    models.check_lead(provider, models.stored(provider, leader["session"]))
+    lead_project = leader["project"]
     # Validate before anything is written. hq makes every address; a member gives at most a short name.
     names = [m.get("name") for m in members]
     if names[lead_index]:

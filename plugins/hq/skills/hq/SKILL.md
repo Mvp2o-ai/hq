@@ -14,6 +14,10 @@ If hq's tools aren't connected, the `hq` CLI has the same commands (`hq <command
 "The person" below is the human hq works for. Their address on the bus is `human` (hq also knows
 their own handle and name, from ~/.hq/config.toml).
 
+At setup and before choosing each worker, leads read `worker-selection`. For a new lead use
+`orch_start` with `lead`, `harness` and `model`. Workers use `orch_add` with `launch`, `harness`,
+`model`, `task_type` and `rationale`. At `done`, report `result` separately from the summary.
+
 ## Your address
 
 hq gives you your address; you never make one. `whoami` shows it. In an orchestration it is

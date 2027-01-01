@@ -57,10 +57,10 @@ class FakeHarness:
         return [Session("claude", s, s[:8], "/tmp", s, self.kinds.get(s, "background"), st)
                 for s, st in self.live.items()]
 
-    def launch(self, cwd, name, env, prompt, worktree=None, permission_mode=None):
+    def launch(self, cwd, name, env, prompt, worktree=None, permission_mode=None, model=None):
         session = f"launched-{len(self.launched) + 1}"
         self.launched.append({"cwd": cwd, "name": name, "env": env, "prompt": prompt,
-                              "worktree": worktree, "permission_mode": permission_mode})
+                              "worktree": worktree, "permission_mode": permission_mode, "model": model})
         self.live[session] = "busy"
         return Session("claude", session, session[:8], f"{cwd}/.claude/worktrees/{worktree}" if worktree else cwd,
                        name, "background", "busy")
@@ -1726,6 +1726,8 @@ class Intake(HQTest):
         self.assertEqual((o["health"], o["received"], o["intake"]["ref"]), ("received", True, "MVP-412"))
         self.assertEqual([m["address"] for m in o["members"]], [f"roadtrip/{oid}"])   # the receiver is not in it
         lead_prompt = self.fake.launched[-1]["prompt"]
+        self.assertEqual(self.fake.launched[-1]["model"], "opus")
+        self.assertIn("worker-selection", lead_prompt)
         self.assertIn("RECEIVED, not started", lead_prompt)
         self.assertIn("`intake_show` (key linear:MVP-412)", lead_prompt)
         self.assertIn("mobile-app", lead_prompt)
@@ -2352,6 +2354,8 @@ class Reviews(HQTest):
         subject = review.review_of(r.id)
         self.assertEqual((subject["member"], subject["head"], subject["repo"]), (member, head, str(repo)))
         kickoff = self.fake.launched[-1]["prompt"]
+        self.assertEqual(self.fake.launched[-1]["model"], "opus")
+        self.assertEqual(orch_mod.get(r.id).members[r.lead].model, "opus")
         self.assertIn("Upload page", kickoff)
         self.assertIn(f"diff {subject['base']} {head}", kickoff, "the reviewer reads the shipped diff")
         self.assertIn("review_pass", kickoff)

@@ -11,7 +11,7 @@ import hashlib
 import os
 
 from . import address as addr
-from . import core, harness, launch, projects, review
+from . import core, harness, launch, models, outcomes, projects, review
 from . import orch as orch_mod
 from .core import HQError
 
@@ -126,7 +126,7 @@ def _moved(old: str, new: str, harness_name: str, cwd: str | None) -> None:
             if m.session == old:
                 core.append({"kind": "orch.member", "orch": o.id, "from": m.address, "address": m.address,
                              "role": m.role, "harness": harness_name, "session": new, "cwd": cwd or m.cwd,
-                             "permission_mode": m.permission_mode})
+                             "permission_mode": m.permission_mode, "model": m.model, "attempt": m.attempt})
 
 
 # ----- Seat -------------------------------------------------------------------
@@ -168,6 +168,8 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
             raise HQError(f"{replace} is not in {o.id}; its members: {', '.join(o.members)}.")
         m = o.members[replace]
         address, role, old = replace, m.role, m.session
+        if address == o.lead:
+            models.check_lead(harness_name, models.stored(harness_name, sid))
         if old == sid:
             raise HQError(f"{sid[:8]} already holds {address}.")
     else:
@@ -190,6 +192,8 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
             destination.verify_resume(sid, where)
         previous = history(old, provider, m.cwd or where)
 
+    if old:
+        outcomes.sample(m, "replaced", "incomplete")
     core.append({"kind": "orch.member", "orch": o.id, "from": by, "address": address, "role": role,
                  "harness": harness_name, "session": sid, "cwd": where, "base": review.head(where)})
     addr.bind_session(sid, address)
@@ -231,7 +235,7 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
 
 
 def continue_member(oid: str, address: str, by: str | None = None, target: str | None = None,
-                    expected: str | None = None) -> tuple[harness.Session, list[str]]:
+                    expected: str | None = None, model: str | None = None) -> tuple[harness.Session, list[str]]:
     """Only one replacement may launch for a seat. A stale picker must not transfer the successor."""
     key = hashlib.sha256(address.encode()).hexdigest()
     with (core.home() / f"transfer-{key}.lock").open("a") as lock:
@@ -239,7 +243,7 @@ def continue_member(oid: str, address: str, by: str | None = None, target: str |
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise HQError(f"{address} is already transferring.") from None
-        return _transfer(oid, address, by or addr.HUMAN, target, expected)
+        return _transfer(oid, address, by or addr.HUMAN, target, expected, model)
 
 
 def _check_source(provider: str, errors: dict[str, str]) -> None:
@@ -249,7 +253,7 @@ def _check_source(provider: str, errors: dict[str, str]) -> None:
         raise HQError(f"Cannot check the previous session: {errors[provider]}")
 
 
-def _transfer(oid: str, address: str, by: str, target: str | None, expected: str | None):
+def _transfer(oid: str, address: str, by: str, target: str | None, expected: str | None, model=None):
     o = orch_mod.get(oid)
     if not o.active:
         raise HQError(f"{o.id} has ended.")
@@ -271,6 +275,7 @@ def _transfer(oid: str, address: str, by: str, target: str | None, expected: str
     target = target or provider
     if target not in harness.enabled() or "launch" not in harness.adapter(target).can:
         raise HQError(f"{target} is not enabled for launch.")
+    models.select(target, model, address == o.lead)
     previous = history(old, provider, cwd)
     source = harness.adapter(provider)
     mode = m.permission_mode
@@ -279,7 +284,7 @@ def _transfer(oid: str, address: str, by: str, target: str | None, expected: str
     if provider != target and mode == "bypassPermissions":
         mode = None  # an elevated grant belongs only to its provider
     live = launch.launch_member(o, m, cwd, target, permission_mode=mode, worktree=False,
-                                prompt=launch.continue_kickoff(o, m, previous))
+                                model=model, prompt=launch.continue_kickoff(o, m, previous))
     core.append({"kind": "member.continued", "orch": o.id, "from": by, "address": address,
                  "session": live.session, "previous": old, "source": provider, "harness": target})
     return live, [f"{address} continues in {target} session {live.session[:8]}", _vacate(old, m.project, sessions)]
