@@ -361,7 +361,7 @@ def make_app(desk: Desk) -> web.Application:
         keyed = (_same(request.cookies.get(COOKIE), desk.token)
                  or _same(request.headers.get("Authorization"), f"Bearer {desk.token}"))
         if not keyed:
-            return web.Response(status=401, text="Open CLI Cockpit with `hq desk`: its link carries the key.\n")
+            return web.Response(status=401, text="Open CLI Cockpit with `hq desk`.\n")
         origin = request.headers.get("Origin")
         if origin is not None and origin not in desk.origins:
             return web.Response(status=403, text="wrong origin\n")
