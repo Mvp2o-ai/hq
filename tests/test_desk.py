@@ -101,6 +101,22 @@ class DeskTest(HQTest):
                                                        allow_redirects=False)).status, 401)   # expired
         self.assertFalse(server._login_file().exists())
 
+    def test_a_new_key_and_desk_json_are_owner_only_from_the_start(self):
+        key_file = Path(os.environ["HQ_HOME"]) / "desk-key"
+        key_file.unlink()
+        seen = []
+        real_replace = os.replace
+        def replace(src, dst):                       # the moment before the file takes its name
+            seen.append(oct(os.stat(src).st_mode & 0o777))
+            real_replace(src, dst)
+        with mock.patch.object(server.os, "replace", side_effect=replace):
+            fresh = server.Desk(self.PORT + 2)
+            server._write_private(server.desk_file(), json.dumps({"url": fresh.url, "port": 1, "pid": 1}))
+        self.assertEqual(seen, ["0o600", "0o600"])
+        self.assertEqual(oct(key_file.stat().st_mode & 0o777), "0o600")
+        self.assertNotIn(fresh.token, server.desk_file().read_text())
+        self.assertEqual(list(Path(os.environ["HQ_HOME"]).glob(".*.tmp")), [])
+
     def test_the_key_survives_a_restart(self):
         self.assertEqual(server.Desk(self.PORT + 1).token, self.desk.token)
 

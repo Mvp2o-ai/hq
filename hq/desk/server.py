@@ -71,9 +71,21 @@ def _key() -> str:
     except OSError:
         pass
     key = secrets.token_urlsafe(32)
-    path.write_text(key)
-    path.chmod(0o600)
+    _write_private(path, key)
     return key
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write `text` to `path` owner-only from the first byte (a temp file made 0600, then moved into place)."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _same(given: str | None, expected: str) -> bool:
+    return given is not None and secrets.compare_digest(given.encode(), expected.encode())
 
 
 LOGIN_TTL = 60                      # seconds a one-time login link works
@@ -341,13 +353,13 @@ def _screen_lines(raw: bytes, count: int) -> list[str]:
 def make_app(desk: Desk) -> web.Application:
     @web.middleware
     async def guard(request: web.Request, handler):
-        if request.path == "/" and (request.query.get("t") == desk.token
+        if request.path == "/" and (_same(request.query.get("t"), desk.token)
                                     or ("c" in request.query and _take_login(request.query["c"]))):
             resp = web.Response(status=302, headers={"Location": "/"})
             resp.set_cookie(COOKIE, desk.token, httponly=True, samesite="Strict", path="/")
             return resp
-        keyed = (request.cookies.get(COOKIE) == desk.token
-                 or request.headers.get("Authorization") == f"Bearer {desk.token}")
+        keyed = (_same(request.cookies.get(COOKIE), desk.token)
+                 or _same(request.headers.get("Authorization"), f"Bearer {desk.token}"))
         if not keyed:
             return web.Response(status=401, text="Open CLI Cockpit with `hq desk`: its link carries the key.\n")
         origin = request.headers.get("Origin")
@@ -627,8 +639,7 @@ def serve(port: int) -> None:
         sandbox = web.AppRunner(make_sandbox_app(port))
         await sandbox.setup()
         await web.TCPSite(sandbox, "127.0.0.1", port + 1).start()
-        desk_file().write_text(json.dumps({"url": desk.url, "port": port, "pid": os.getpid(), "token": desk.token}))
-        desk_file().chmod(0o600)
+        _write_private(desk_file(), json.dumps({"url": desk.url, "port": port, "pid": os.getpid()}))   # no key here
         print(f"[{core.iso(core.now())}] CLI Cockpit: {desk.url} (pid {os.getpid()})", flush=True)
         task = asyncio.create_task(pusher(desk))
         keeper = asyncio.create_task(housekeeper(desk))
