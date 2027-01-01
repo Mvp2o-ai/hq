@@ -9,8 +9,10 @@ Astra or Opus leads. This is for everyone else, at setup and again at every staf
 
 **First, whether.** Staff the smallest team that gets a verified outcome. Do small work yourself
 when you hold the context. Add a member for a repo whose owner's judgment matters, for independent
-work that runs in parallel, or for an independent check. Before each addition, look at what remains
-and who already covers it.
+work that runs in parallel, or for an independent check. Before each addition, and again as work
+goes on, weigh each member against what remains: stand down or re-pick one the remaining work no
+longer needs. Hand repeatable, low-reasoning work to a lighter capable model with a clear check; keep
+stronger reasoning for the exceptions and your own QA.
 
 **Then who.** Judge the task, not a default:
 - Fit: ambiguity, risk and blast radius, reasoning depth, repo knowledge, and how easily you can

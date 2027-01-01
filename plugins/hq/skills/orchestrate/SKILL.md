@@ -15,7 +15,8 @@ each member owns how its part is done.
    matters, the boundaries (scope, what must not break, who decides what), the evidence of success
    (which check, run by whom), and the dependencies and their order.
 2. **Staff the smallest useful team** with the `worker-selection` skill: read it now and again at every
-   staffing change. Judge cost per verified outcome, not price per call.
+   staffing change, and reassess the team against what remains as the work goes on. Judge cost per
+   verified outcome, not price per call.
 3. **Brief for judgment.** Each brief gives the outcome and why, the member's part and contract, its
    boundaries, the evidence you will check, its dependencies, and the facts it needs (paths, SHAs,
    decisions). Leave out what it does not need. Ask it to push back early and propose a better approach
