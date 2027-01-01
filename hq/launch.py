@@ -5,6 +5,7 @@ import filecmp
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from . import address as addr
 from . import bus, core, harness, models, outcomes, projects, review
@@ -20,6 +21,15 @@ WAIT_HOW = "`hq wait` is the one you run in the shell, in the background."
 TOOLS = ("hq's commands are tools of its MCP server, named as the commands (`msg_read` is `hq msg read`; its "
          "flags are the arguments): use the tools. If they are not connected, the `hq` CLI has the same commands. "
          + WAIT_HOW)
+
+
+# hq's skills as shipped in this package: the fallback for a CLI that does not list them.
+SKILLS_AT = (f"If your CLI does not list an hq skill, read it at {Path(__file__).parent / 'skills'}/<name>/SKILL.md.")
+# Every lead's start, whoever launched it: one entry point, and staffing judgment at each change.
+LEAD_START = ("Start with the orchestrate skill's \"Create an orchestration\", and read the worker-selection skill now "
+              "and at every staffing change: distill the outcome, staff the smallest capable team, brief members for "
+              "judgment and pushback, keep review independent, personally verify every worker's artifacts, tests and "
+              "outcomes, and record each check with `orch_verify`. " + SKILLS_AT)
 
 
 def for_harness(prompt: str, harness_name: str) -> str:
@@ -41,7 +51,8 @@ def member_kickoff(o: orch_mod.Orch, m: orch_mod.Member) -> str:
             f"\"{o.title}\" ({o.id}), led by {o.lead}. Your brief is on the hq bus: read it with "
             f"`msg_read`. Report with `status`, `progress`, `ask` and `done`; wait for replies with {WAIT}. "
             f"{TOOLS} Act only on this orchestration. Follow the join-orchestration skill: "
-            f"review the plan against your repo and push back where it does not fit. Report the result at `done`.")
+            f"review the plan against your repo and push back where it does not fit. Report the result at `done`. "
+            f"{SKILLS_AT}")
     if o.queued:
         text += (" " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
                  + " Send your plan to the lead with `msg_send`.")
@@ -59,6 +70,9 @@ def continue_kickoff(o: orch_mod.Orch, m: orch_mod.Member, previous: dict) -> st
             'Recover the latest request, decisions, changes, tests, open questions and where work stopped. '
             'Read unread mail with `msg_read`, check `orch_show`, the ledger and the actual worktree before '
             f'continuing. Keep the same role and address. {TOOLS}')
+    if m.address == o.lead:
+        text += (' Lead it with the orchestrate skill ("Staffing later, replacing or taking over"), and re-pick '
+                 'workers with the worker-selection skill at every staffing change. ' + SKILLS_AT)
     if o.queued:
         text += " " + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN)
     return text
@@ -71,13 +85,10 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, br
            f"{by} for {addr.NAME}; it is not a member, so report through `status` and `ask`, not to it")
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {who}. "
             f"Goal: {o.description} " + ("Your brief is on the hq bus: read it with `msg_read` first. " if brief else "") +
-            f"Members named: {listed}. Read the worker-selection skill now and before choosing each worker. "
-            "Personally verify every worker's artifacts, tests and outcomes. Record your checks with `orch_verify`. "
-            f"Plan the work, then brief and launch each member with `orch_add` "
-            f"(project, cwd, role, brief_file, launch; each gets its own worktree). Lead it with the orchestrate "
-            f"skill (roles, pushback, peer review, sign-offs, decisions ledger, all on hq): `orch_show`, "
-            f"`progress`, `status`, `ask` (blocking) for {addr.NAME}, {WAIT}, `orch_stop` "
-            f"for a member that must halt, `done` once every member has stood down. {TOOLS}")
+            f"Members named: {listed}. {LEAD_START} Launch each member with `orch_add` (project, cwd, role, "
+            f"brief_file, launch, harness, model, task_type, rationale; each gets its own worktree). Use `orch_show`, "
+            f"`progress`, `status`, `ask` (blocking) for {addr.NAME}, {WAIT}, `orch_stop` for a member that must "
+            f"halt, and `done` once every member has stood down. {TOOLS}")
 
 
 def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
@@ -85,8 +96,7 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}. It came in as {o.intake} and was "
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
             + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
-            " Read the worker-selection skill now and before choosing each worker. "
-            "Personally verify every worker's artifacts, tests and outcomes. Record your checks with `orch_verify`. "
+            f" {LEAD_START} "
             "Add the members you need with `orch_add` (project, cwd, role, brief_file, launch; "
             f"{projects.where_text()}; cwd is optional for a repo it finds); they plan their parts too. Post the "
             f"whole plan to the orchestration with `msg_send` (to @{o.id}, title \"Plan\", file <file>) before "

@@ -1,25 +1,39 @@
 ---
 name: worker-selection
-description: Use at HQ orchestration setup and before choosing each worker, across providers.
+description: Choose who does each part of an HQ orchestration, across providers, by fit and cost per verified outcome. Use at setup, before each orch_add, and when replacing, transferring or re-staffing a member.
 ---
 
 # Choose a worker
 
-Astra or Opus leads. Decide whether another worker would help and how you will verify the output.
-Honor the user's and project's provider and model requirements. If a provider is required, name
-it explicitly at launch. Otherwise consider all available providers, even when the lead uses a
-different one. Consider ambiguity, risk, reasoning needs, capability and how easily you can detect
-mistakes. Reliable checks can make a lighter worker a good fit even for difficult work. Use stronger
-reasoning when warranted. Reconsider the choice if the scope changes.
+Astra or Opus leads. This is for everyone else, at setup and again at every staffing change.
 
-- Codex (OpenAI) — GPT-6.3 Astra and Luna.
-- Claude — Opus and Sonnet.
-- Cursor — Grok for workers only. Choose it explicitly only when the CLI is signed in and
-  the worker's worktree is trusted. Grok must never lead.
+**First, whether.** Staff the smallest team that gets a verified outcome. Do small work yourself
+when you hold the context. Add a member for a repo whose owner's judgment matters, for independent
+work that runs in parallel, or for an independent check. Before each addition, look at what remains
+and who already covers it.
 
-Use the current IDs in `orch_add` or `hq orch add --help`. Check availability and permissions.
-Set `launch`, `harness` and `model`, plus the closest `task_type` and `rationale` tags. Keep details
-in the brief. Surface unavailable choices and observed mismatches. Never silently substitute.
+**Then who.** Judge the task, not a default:
+- Fit: ambiguity, risk and blast radius, reasoning depth, repo knowledge, and how easily you can
+  detect mistakes. Reliable checks (tests, fixtures, a diff you can read) make a lighter worker a good
+  fit even for difficult work. Unclear or high-impact work with weak checks warrants stronger reasoning.
+- Cost per verified outcome, not per call: count retries, handoffs, context to rebuild, your review
+  time, and the capacity left on each plan (the plan-usage skills, where installed).
+- Start lean and escalate on evidence: a failed check, repeated mistakes or grown scope. Change the
+  model or provider and say why; do not rerun the same worker on the same failure.
+- Honor explicit user and project requirements (a provider, a model, a project rule). If a provider is
+  required, name it at launch. Otherwise consider all providers, even one the lead does not use.
+- Say why in the brief or ledger, and tag `task_type` and `rationale`.
+
+Current choices:
+- Codex (OpenAI): GPT-6.3 Astra, the strongest; GPT-6.2 Sol, between Astra and Luna; GPT-6 Luna.
+- Claude: Opus, the stronger; Sonnet.
+- Cursor: Grok, workers only and never a lead. Choose it explicitly, only when the CLI is signed in and
+  trusts the worker's worktree. Launch it through hq as usual; if a launch is refused or times out,
+  report it and don't work around it.
+
+Use the IDs in `orch_add`'s `model` list (or `hq orch add --help`). Set `launch`, `harness` and
+`model`. Check availability and permissions. Surface an unavailable choice or an observed mismatch;
+never silently substitute.
 
 As lead, personally inspect every worker's actual artifacts, run or reproduce the agreed checks,
 and confirm the outcome. Resolve findings and check corrections. A worker's report alone cannot

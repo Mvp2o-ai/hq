@@ -1,22 +1,48 @@
 ---
 name: orchestrate
-description: Lead a feature that spans more than one repo. Writes the plan, starts an hq orchestration and launches or adds each sister project's agent, tells them it is their job to check the plan against their own principles and push back, coordinates contracts, tests, peer reviews and deploys, and implements this repo's side meanwhile. Also use as a follower when another agent assigns your repo a role in an orchestrated feature. Use when the user says "orchestrate", "orchestrate this with another project", "this needs changes in another repo", or a plan has a companion plan in a sister repo.
+description: Lead an hq orchestration, in one repo or across several. The place to start when creating an orchestration: turn the outcome into clear assignments, staff the smallest capable team, brief members so their repo knowledge and pushback count, keep review independent, verify the work yourself and release it. Use it again when adding, replacing or transferring a member, or taking over as lead. Also use as a follower when another agent assigns your repo a role in an orchestrated feature. Use when the user says "orchestrate", "start an orchestration", "you lead", "orchestrate this with another project", "this needs changes in another repo", or a plan has a companion plan in a sister repo.
 ---
 
-# Orchestrate (multi-repo feature lead)
+# Orchestrate (lead an orchestration)
 
-Read HQ's `worker-selection` skill at setup and again before each staffing decision. Use it to choose
-the harness, model, task_type and rationale for each `orch_add` launch, including later additions.
-Choose by task, capability, availability and how you will check the work. There is no universal
-worker preference. Luna, Sonnet or an available Cursor Grok can handle difficult work you can
-verify reliably. Use stronger reasoning when warranted. Only Astra or Opus leads.
+## Create an orchestration
 
-**The lead personally verifies every worker's output.** Before accepting or releasing work, inspect
-the actual artifacts, run or reproduce the relevant tests and confirm the intended outcome. Check
-reviewers' findings against the work too. Resolve findings, recheck corrections, and record evidence
-and your sign-off in the ledger. A worker's own success report is insufficient. Keep independent
-review and owner sign-offs. After each worker stands down, use `orch_verify` (address, verdict
-`verified`, `failed` or `incomplete`) before your own `done`. Record gaps honestly.
+Lead like a head doctor with specialists. You hold the broader context and the stronger reasoning.
+Each member usually knows its own repo and its constraints better. You own the combined outcome;
+each member owns how its part is done.
+
+1. **Distill the job** before staffing, into the plan every brief draws from: the outcome and why it
+   matters, the boundaries (scope, what must not break, who decides what), the evidence of success
+   (which check, run by whom), and the dependencies and their order.
+2. **Staff the smallest useful team** with the `worker-selection` skill: read it now and again at every
+   staffing change. Judge cost per verified outcome, not price per call.
+3. **Brief for judgment.** Each brief gives the outcome and why, the member's part and contract, its
+   boundaries, the evidence you will check, its dependencies, and the facts it needs (paths, SHAs,
+   decisions). Leave out what it does not need. Ask it to push back early and propose a better approach
+   from its own code and principles.
+4. **Lead, don't relay.** Resolve conflicts on evidence, remove blockers and weigh impact across systems.
+   Let members settle contract details with each other directly on hq; don't pass every message or redo
+   their work.
+5. **Keep review independent.** The reviewer did not write the work. Give it the diff and the
+   contract, not your conclusion. Use a different model or provider when the risk warrants it.
+6. **Verify it yourself.** Before accepting or releasing work, inspect the actual artifacts, run or
+   reproduce the checks and confirm the outcome. Check reviewers' findings against the work too. A
+   worker's own report is not enough. After each worker stands down, record `orch_verify` (address,
+   verdict `verified`, `failed` or `incomplete`) before your own `done`, and record gaps honestly.
+7. **Escalate only what is the person's** (product direction, spend, promised dates, irreversible
+   deletes): `ask` with your recommendation, the tradeoffs and one short question.
+8. **Main frames, teams execute.** A session that coordinates across orchestrations (such as the
+   person's main session) frames outcomes and starts leads with `orch_start` (lead); it is not a
+   member. The lead is the feature's coordinator (Roles, below); it and its members own execution and
+   report up through `status`, `progress` and `ask`.
+
+**Staffing later, replacing or taking over** (`orch_add` mid-flight, `orch_seat` with replace,
+`orch_transfer`, or a lead taken over): the new session never saw the original kickoff. Read the plan,
+the ledger and `orch_show`, reassess what remains and who already covers it, re-pick with
+`worker-selection`, and brief it with the current state: decisions, SHAs, open findings, what is owed.
+
+A member can be another repo's agent (a sister) or a second agent in this repo; "sister" below means
+either.
 
 You own getting the agreed job built, tested, and released across every participating project. Each project's agent owns the engineering judgment for its codebase: its principles, existing patterns, data model, tests, and release practices. Treat them as engineers with local expertise, and make that ownership explicit in every kickoff.
 
@@ -70,6 +96,8 @@ Title: `<feature>: plan for review, please push back`
 I'm orchestrating <feature> across <repos>. Plan: <absolute path to plan>. Our side: <one line>.
 
 What we need from <sister>: <the contract, short>. Open questions for you: <list>.
+Why it matters: <one line>. Done means: <the evidence, and who runs it>.
+Boundaries: <what must not break; what you decide; what comes to me>. Depends on: <order, other members>.
 
 Your job, and I mean this:
 1. You own the engineering judgment for <sister> and know its codebase best.

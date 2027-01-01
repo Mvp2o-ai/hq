@@ -70,8 +70,10 @@ You talk to your agents; they run hq. Things to say to any agent session:
 By hand, the same: `hq orch start --title … --description … --lead <project> [--member <project>]`
 (`hq --help` lists every command).
 
-**Choosing a model.** HQ leads read the distributed [worker-selection skill](plugins/hq/skills/worker-selection/SKILL.md)
-at setup and before staffing each role. Use **New** for a lead, **+ Worker** in an orchestration
+**Leading and choosing a model.** Every lead starts from the [orchestrate skill](plugins/hq/skills/orchestrate/SKILL.md)'s
+"Create an orchestration" (its kickoff says so, however it was launched) and reads the
+[worker-selection skill](plugins/hq/skills/worker-selection/SKILL.md) at setup and at every staffing change.
+The `orch start` and `orch add` descriptions carry the same points where the choice is made. Use **New** for a lead, **+ Worker** in an orchestration
 for a new worker, or **Continue in new session** to transfer an address. The same choices are
 available in MCP and on the command line.
 

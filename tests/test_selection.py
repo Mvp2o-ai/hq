@@ -46,6 +46,72 @@ class Selection(HQTest):
                                  (model, model, "review", "high-risk"))
                 self.assertEqual(orch.get(oid).members[start["address"]].attempt, start["seq"])
 
+    def test_every_lead_start_names_the_entry_point_and_staffing(self):
+        """A lead gets the one entry point however it starts: launched, received, taken over or transferred."""
+        from hq import launch
+        skill = Path(launch.__file__).parent / "skills" / "orchestrate" / "SKILL.md"
+        self.assertTrue(skill.is_file())
+        self.assertIn("## Create an orchestration", skill.read_text())
+        self.assertIn(str(skill.parent.parent), launch.SKILLS_AT)
+        self.call("orch_start", lead="web", title="t", description="d", cwd=self.tmp.name)
+        oid = self.events("orch.start")[-1]["orch"]
+        o = orch.get(oid)
+        prompts = {"launched": self.fake.launched[-1]["prompt"],
+                   "received": launch.received_lead_kickoff(o, ["api"]),
+                   "transferred": launch.continue_kickoff(o, o.members[o.lead], dict(
+                       session="s", path="p", harness="claude", cwd="c", format="f", hint=""))}
+        self.fake.live["taker"] = "idle"                              # a lead seat no session has held yet
+        empty = orch.create("t", "d", "web", address.HUMAN, 3600)
+        seat.seat("taker", empty.id, replace=empty.lead)
+        prompts["taken over"] = next(text for sid, text in self.fake.rung if sid == "taker")
+        for how, prompt in prompts.items():
+            with self.subTest(how=how):
+                self.assertIn("orchestrate skill", prompt)
+                self.assertIn("worker-selection skill", prompt)
+                self.assertIn("at every staffing change", prompt)
+                self.assertIn(launch.SKILLS_AT, prompt)
+        self.assertIn("Create an orchestration", prompts["launched"])
+        self.assertIn("orch_verify", prompts["launched"])
+        self.assertIn("taking over", prompts["taken over"])
+        member = launch.member_kickoff(o, orch.add("api", oid=oid)[1])
+        self.assertIn("join-orchestration", member)
+        self.assertIn(launch.SKILLS_AT, member)
+        self.assertNotIn("worker-selection", member)
+
+    def test_start_and_add_descriptions_carry_the_decision_as_rendered(self):
+        described = {t["name"]: t["description"] for t in mcp.tools(self.parser)}
+        start, add = described["orch_start"], described["orch_add"]
+        for words in ("outcome", "scope", "who decides what across projects", "evidence of success",
+                      "smallest capable team", "verifies the work itself", "orchestrate skill"):
+            self.assertIn(words, start)
+        for words in ("reassess what remains", "already covers it", "risk, cost and how you will verify it",
+                      "worker-selection skill", "boundaries", "pushback"):
+            self.assertIn(words, add)
+        self.assertNotIn("worker-selection", start)              # each at its own decision point
+        self.assertIn("worker-selection", described["orch_transfer"])
+        self.assertIn("worker-selection", described["orch_seat"])
+        self.assertIn("reassess", cli.build_parser()._subparsers._group_actions[0].choices["orch"]
+                      ._subparsers._group_actions[0].choices["add"].format_help())
+
+    def test_sol_is_a_codex_worker_only_and_is_pinned_on_launch_and_resume(self):
+        self.assertIn("gpt-6.2-sol", models.choices("codex", False))
+        self.assertNotIn("gpt-6.2-sol", models.choices("codex", True))
+        oid = self.start_orch()
+        self.call("orch_add", project="web", orch=oid, launch=True, cwd=self.tmp.name, harness="codex",
+                  model="gpt-6.2-sol", task_type="review", rationale="independent-check")
+        m = orch.get(oid).members["web/" + oid]
+        self.assertEqual((m.harness, m.model, self.hosts["codex"].launched[-1]["model"]),
+                         ("codex", "gpt-6.2-sol", "gpt-6.2-sol"))
+        self.assertEqual(models.stored("codex", m.session), "gpt-6.2-sol")
+        self.transcript("codex", m.session, dict(type="user"))
+        seat.continue_member(oid, m.address)                       # same provider: keeps Sol
+        self.assertEqual(self.hosts["codex"].launched[-1]["model"], "gpt-6.2-sol")
+        for wrong in (dict(harness="claude", model="gpt-6.2-sol"), dict(harness="cursor", model="gpt-6.2-sol")):
+            args = dict(project="api", orch=oid, launch=True, cwd=self.tmp.name, **wrong)
+            self.assertTrue(mcp.call(self.parser, "orch_add", args)[1])   # refused, never moved to another provider
+        with self.assertRaisesRegex(HQError, "worker-only|Unsupported"):
+            models.select("codex", "gpt-6.2-sol", True)
+
     def test_invalid_choices_do_not_create_work_or_briefs(self):
         for h, m in (("cursor", None), ("claude", "sonnet"), ("codex", "gpt-6-luna"),
                      ("codex", "opus"), ("claude", "gpt-6.3-astra")):

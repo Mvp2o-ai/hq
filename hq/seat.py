@@ -205,7 +205,8 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
     kickoff = launch.member_kickoff(o, m) if m.role != "lead" else (
         f"You lead the orchestration \"{o.title}\" ({o.id}) as {address}, taken over from another session. "
         "Read it with hq's `orch_show` and `msg_read` tools (the CLI: `hq orch show`, `hq msg read`), then carry "
-        "on leading it with the orchestrate skill.")
+        "on leading it with the orchestrate skill (\"Staffing later, replacing or taking over\"), and re-pick "
+        "workers with the worker-selection skill at every staffing change. " + launch.SKILLS_AT)
     if previous:
         kickoff = launch.continue_kickoff(o, m, previous)
     kickoff = launch.for_harness(kickoff, harness_name)
