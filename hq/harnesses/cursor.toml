@@ -18,6 +18,8 @@ resume_timeout = 120                   # seconds to the first model activity on 
 # in HQ_CURSOR_API_KEY_FILE, and each turn reads the file.
 [env]
 pin = ["PATH", "HOME", "CURSOR_CONFIG_DIR", "XDG_CONFIG_HOME"]
+# A local profile may give a pinned name a value for launches that do not set it, e.g. a Cursor config folder
+# for hq's chats alone: defaults = { CURSOR_CONFIG_DIR = "~/.hq/cursor-config" }. None is shipped.
 key_files = { CURSOR_API_KEY = "HQ_CURSOR_API_KEY_FILE" }
 
 [prompts]

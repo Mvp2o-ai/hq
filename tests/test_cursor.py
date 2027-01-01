@@ -28,7 +28,7 @@ assert args[:3] == ["--print", "--output-format", "stream-json"]
 assert args[-2] == "--"
 sid, prompt = args[4], args[-1]
 workspace = hashlib.md5(os.getcwd().encode(), usedforsecurity=False).hexdigest()
-store = root / ".cursor" / "chats" / workspace / sid / "store.db"
+store = Path(os.environ.get("CURSOR_CONFIG_DIR") or root / ".cursor") / "chats" / workspace / sid / "store.db"
 if args[3] == "--new-session-id":
     assert uuid.UUID(sid).version == 4
     store.parent.mkdir(parents=True)
@@ -400,6 +400,25 @@ class CursorTest(unittest.TestCase):
             self.agent.verify_resume(session.session, None)
             self.assertEqual(self.agent.resume(session.session, None, None), session.session)
         self.assertEqual(self.idle().state, "idle")
+
+    def test_a_profile_default_fills_a_pinned_name_the_launcher_left_unset(self):
+        own = self.home / "own-config"
+        self.agent.p = {**self.agent.p, "env": {**self.agent.p["env"],
+                                                "defaults": {"CURSOR_CONFIG_DIR": str(own), "NOT_PINNED": "x"}}}
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CURSOR_CONFIG_DIR")
+            session = self.start("hello")
+        self.idle()
+        record = json.loads((self.home / "harness-state" / "cursor" / f"{session.session}.json").read_text())
+        self.assertEqual(record["pinned"]["CURSOR_CONFIG_DIR"], str(own))
+        self.assertNotIn("NOT_PINNED", record["pinned"])
+        self.assertTrue(list(own.glob("chats/*/*/store.db")))         # the CLI ran with the default
+        self.agent.stop(session)
+        self.agent.verify_resume(session.session, None)                # history is checked where it went
+        explicit = self.start("hello")                                 # a launcher's own value wins
+        self.idle()
+        record = json.loads((self.home / "harness-state" / "cursor" / f"{explicit.session}.json").read_text())
+        self.assertEqual(record["pinned"]["CURSOR_CONFIG_DIR"], str(self.home / ".cursor"))
 
     def test_a_key_in_the_environment_is_refused_at_launch(self):
         with patch.dict(os.environ, CURSOR_API_KEY="plain"), \

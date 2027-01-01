@@ -153,14 +153,16 @@ class OneTurn(Base):
         return options
 
     def _pin(self) -> dict[str, str | None]:
-        """What decides the binary and the account, as it is now: the profile's [env] pin and key files' paths."""
+        """What decides the binary and the account, as it is now: the profile's [env] pin and key files' paths.
+        A pinned name the launcher has not set takes the profile's [env] defaults value, if it has one."""
         spec = self.p.get("env", {})
         for key, file_var in spec.get("key_files", {}).items():
             if os.environ.get(key) and not os.environ.get(file_var):
                 raise HQError(f"{key} is set; hq does not keep keys. Put it in a file (mode 600) and launch "
                               f"with {file_var}=<its path>.")
         names = [*spec.get("pin", []), *spec.get("key_files", {}).values()]
-        return {name: os.environ.get(name) for name in names}
+        defaults = {name: os.path.expanduser(value) for name, value in spec.get("defaults", {}).items() if name in names}
+        return {name: os.environ.get(name) or defaults.get(name) for name in names}
 
     def _pinned(self, record: dict) -> dict[str, str]:
         """hq's environment without any session's identity or key, with the launch's pinned values in place of
