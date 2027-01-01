@@ -106,7 +106,7 @@ class OneTurn(Base):
             except HQError:
                 if path.exists():                     # one bad record must not hide every other chat
                     found.append(Session(self.name, path.stem, path.stem, "", "unreadable record", "background",
-                                         "blocked", path.stat().st_mtime, ""))
+                                         "blocked", None, ""))
                 continue
             if not record.get("stopped"):
                 found.append(self._session(path, record))
@@ -162,9 +162,9 @@ class OneTurn(Base):
         names = [*spec.get("pin", []), *spec.get("key_files", {}).values()]
         return {name: os.environ.get(name) for name in names}
 
-    def _env(self, record: dict, sid: str) -> dict[str, str]:
-        """A turn's environment: hq's without any session's identity, the launch's pinned values in place of
-        whoever rings, keys read from their files, then the session's own."""
+    def _pinned(self, record: dict) -> dict[str, str]:
+        """hq's environment without any session's identity or key, with the launch's pinned values in place of
+        whoever is asking. A record from before pinning has none, and takes the asker's."""
         from . import child_env
         spec = self.p.get("env", {})
         env = child_env()
@@ -174,7 +174,11 @@ class OneTurn(Base):
             env.pop(name, None)
             if value is not None:
                 env[name] = value
-        return self.with_keys({**env, **record["env"], self.p["session_env"]: sid})
+        return env
+
+    def _env(self, record: dict, sid: str) -> dict[str, str]:
+        """A turn's environment: the pinned one, keys read from their files, then the session's own."""
+        return self.with_keys({**self._pinned(record), **record["env"], self.p["session_env"]: sid})
 
     def with_keys(self, env: dict[str, str]) -> dict[str, str]:
         """`env` with each key read from its file now (the worker reads them again before every turn)."""
@@ -186,10 +190,11 @@ class OneTurn(Base):
                     raise HQError(f"cannot read {file_var} ({env[file_var]}): {exc.strerror}") from exc
         return env
 
-    def verify_history(self, cwd: str, sid: str) -> None:
+    def verify_history(self, cwd: str, sid: str, env: dict[str, str] | None = None) -> None:
+        """`env`: the chat's pinned environment, which says where its CLI keeps history (default: this process's)."""
         if self.p.get("history") == "cursor-sqlite":
             from . import cursor_store
-            cursor_store.verify(cwd, sid)
+            cursor_store.verify(cwd, sid, os.environ if env is None else env)
 
     def _record(self, path: Path, cwd: str | None) -> dict:
         record = read(path)
@@ -208,7 +213,7 @@ class OneTurn(Base):
             record = self._record(path, cwd)
             if busy(path):
                 raise HQError(f"{session[:8]} is running a turn.")
-            self.verify_history(record["cwd"], session)
+            self.verify_history(record["cwd"], session, self._pinned(record))
 
     def _start(self, path: Path, record: dict, prompt: str, fresh: bool = False) -> None:
         """Under the record lock. Publish only after model activity in this exact chat."""
@@ -256,7 +261,7 @@ class OneTurn(Base):
             if prompt:
                 self._start(path, record, prompt)
             else:
-                self.verify_history(record["cwd"], sid)
+                self.verify_history(record["cwd"], sid, self._pinned(record))
                 record["stopped"] = False              # ready for mail, no CLI call until there is a prompt
                 save(path, record)
             return "resumed"

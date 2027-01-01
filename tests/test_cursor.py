@@ -392,6 +392,15 @@ class CursorTest(unittest.TestCase):
         self.assertEqual(blocked.state, "blocked")
         self.assertIn("cannot read HQ_CURSOR_API_KEY_FILE", blocked.name)
 
+    def test_history_is_checked_where_the_chat_keeps_it_not_where_the_asker_would(self):
+        session = self.start("hello")
+        self.idle()
+        self.agent.stop(session)
+        with patch.dict(os.environ, CURSOR_CONFIG_DIR=str(self.home / "elsewhere"), HOME=str(self.home / "x")):
+            self.agent.verify_resume(session.session, None)
+            self.assertEqual(self.agent.resume(session.session, None, None), session.session)
+        self.assertEqual(self.idle().state, "idle")
+
     def test_a_key_in_the_environment_is_refused_at_launch(self):
         with patch.dict(os.environ, CURSOR_API_KEY="plain"), \
                 self.assertRaisesRegex(HQError, "HQ_CURSOR_API_KEY_FILE"):
