@@ -1,6 +1,6 @@
 """Harnesses: how hq lists, launches, resumes, rings and stops an agent CLI's sessions.
 
-A harness is a profile, hq/harnesses/<name>.toml (~/.hq/harnesses/<name>.toml adds one or replaces a shipped
+A harness is a profile, hq/harnesses/<name>.toml (~/.hq/harnesses/<name>.toml adds one or overlays a shipped
 one), composed from parts. hq checks what a harness can do (`can`), never its name, and every harness, Claude
 Code included, goes through the same parts:
 
@@ -42,7 +42,17 @@ def profile_dirs() -> list[Path]:
     return [Path(__file__).parent.parent / "harnesses", core.home() / "harnesses"]
 
 
+def overlay(base: dict, local: dict) -> dict:
+    """`local` over `base`: tables merge, key by key; any other value in `local` (a list included) replaces."""
+    out = dict(base)
+    for key, value in local.items():
+        out[key] = overlay(base[key], value) if isinstance(value, dict) and isinstance(base.get(key), dict) else value
+    return out
+
+
 def profiles() -> dict[str, dict]:
+    """A profile in ~/.hq/harnesses overlays the shipped one of the same name, so it need hold only what it
+    changes and still gets every later release's other keys; one with a new name adds a harness."""
     out = {}
     for folder in profile_dirs():
         for path in sorted(folder.glob("*.toml")):
@@ -50,7 +60,8 @@ def profiles() -> dict[str, dict]:
                 profile = tomllib.loads(path.read_text())
             except tomllib.TOMLDecodeError as exc:
                 raise HQError(f"{path} is not valid TOML: {exc}") from exc
-            out[profile.get("name", path.stem)] = {"name": path.stem, **profile}
+            name = profile.get("name", path.stem)
+            out[name] = overlay(out.get(name, {}), {"name": path.stem, **profile})
     return out
 
 

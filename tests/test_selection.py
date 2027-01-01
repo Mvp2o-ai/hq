@@ -146,7 +146,7 @@ class Selection(HQTest):
         folder = core.home() / "harnesses"
         folder.mkdir()
         (folder / "cursor.toml").write_text('can=["launch"]\n[models]\nlead="grok-test"\n')
-        (folder / "claude.toml").write_text('can=["launch"]\n')
+        (folder / "claude.toml").write_text('can=["launch"]\n[options]\nmodel = []\n')   # overlays: drop it outright
         with patch.dict(harness.ADAPTERS, {}, clear=True):
             with self.assertRaisesRegex(HQError, "worker-only"):
                 models.select("cursor", None, True)

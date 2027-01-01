@@ -330,6 +330,22 @@ class AppServerHost(unittest.TestCase):
             self.a.launch("/work", "studio", {}, "go", permission_mode="yolo")
 
 
+class LocalProfiles(unittest.TestCase):
+    def test_a_local_profile_overlays_the_shipped_one_and_a_new_name_adds_a_harness(self):
+        with tempfile.TemporaryDirectory() as shipped, tempfile.TemporaryDirectory() as local:
+            Path(shipped, "cli.toml").write_text('name = "cli"\nbinary = "cli"\ncan = ["list", "launch"]\n'
+                                                 '[env]\npin = ["PATH"]\n[commands]\nlaunch = ["go"]\n')
+            Path(local, "cli.toml").write_text('binary = "/opt/wrap"\ncan = ["list"]\n'
+                                               '[env]\ndefaults = { PATH = "/x" }\n')
+            Path(local, "box.toml").write_text('name = "box"\nbinary = "box"\n')
+            with mock.patch.object(harness, "profile_dirs", return_value=[Path(shipped), Path(local)]):
+                found = harness.profiles()
+        self.assertEqual(found["cli"], {"name": "cli", "binary": "/opt/wrap", "can": ["list"],   # a list replaces
+                                        "env": {"pin": ["PATH"], "defaults": {"PATH": "/x"}},    # tables merge
+                                        "commands": {"launch": ["go"]}})                          # kept from shipped
+        self.assertEqual(found["box"], {"name": "box", "binary": "box"})
+
+
 class Identity(unittest.TestCase):
     def test_child_env_drops_every_profiles_identity_and_keeps_the_rest(self):
         profiles = {"claude": {"session_env": "CLAUDE_CODE_SESSION_ID", "identity_env": ["CLAUDE_CODE_*", "CLAUDECODE"]},

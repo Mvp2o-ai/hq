@@ -1,6 +1,6 @@
 # Claude Code as an hq harness. A profile is the CLI's commands as argument templates, how to read its
 # session list, and what it can do (hq/harness/). ~/.hq/harnesses/<name>.toml adds a harness or
-# replaces a shipped one.
+# overlays a shipped one (only the keys it sets change).
 name = "claude"
 title = "Claude Code"
 binary = "claude"
