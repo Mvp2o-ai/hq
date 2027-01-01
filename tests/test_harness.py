@@ -170,6 +170,8 @@ class AppServerHost(unittest.TestCase):
             s = self.a.launch("/work", "studio", {"HQ_ADDRESS": "web/t1"}, "go", permission_mode="plan")
         [start] = self.calls("thread/start")
         self.assertEqual(start["cwd"], "/work")
+        self.assertNotIn("model", start)
+        self.assertNotIn("model", self.calls("turn/start")[0])
         self.assertEqual(start["config"]["shell"]["set"], {"EDITOR": "vi", "HQ_ADDRESS": "web/t1"})
         # every other identity (and an hq home not given) is kept out of the thread's shell, beside the person's
         # own excludes; its own identity and the address it is given stay

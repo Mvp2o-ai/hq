@@ -9,9 +9,9 @@ const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Pau
 const harnesses=()=>(S.data&&S.data.harnesses)||[];
 const harnessTitle=n=>(harnesses().find(h=>h.name===n)||{}).title||n||"";
 function modelPicker(id,lead,provider,model){
-  const options=harnesses().flatMap(h=>(lead?h.leads:h.workers).map(m=>{
-    const selected=(provider?h.name===provider:h.default)&&(model?m===model:m===h.workers[0]);
-    return `<option data-provider="${esc(h.name)}" value="${esc(m)}"${selected?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)} · ${esc(m)}${h.launch?"":" (not installed)"}</option>`;
+  const options=harnesses().flatMap(h=>(lead?h.leads:[null,...h.workers]).map(m=>{
+    const selected=h.launch&&(provider?h.name===provider:h.default)&&(model?m===model:lead||!m);
+    return `<option data-provider="${esc(h.name)}" value="${esc(m||"default-"+h.name)}" data-model="${esc(m)}"${selected?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)} · ${esc(m||"Provider setting")}${h.launch?"":" (not installed)"}</option>`;
   }));
   return `<label>${lead?"Lead":"Worker"} model<select required id="${id}"><option value="">Choose provider and model</option>${options.join("")}</select></label>`;
 }
@@ -21,7 +21,8 @@ function workerTag(name,label){
 }
 function selection(id){
   const select=$(id);
-  return {harness:select.selectedOptions[0]?.dataset.provider,model:select.value};
+  const choice=select.selectedOptions[0]?.dataset;
+  return {harness:choice?.provider,model:choice?.model||undefined};
 }
 const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};

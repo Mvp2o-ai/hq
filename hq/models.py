@@ -43,7 +43,7 @@ def select(provider, model, lead):
     adapter = harness.adapter(provider)
     if provider not in harness.enabled() or "launch" not in adapter.can:
         raise HQError(f"{provider} is not enabled for launch.")
-    selected = model or (options[0] if options else None)
+    selected = LEADS[provider] if lead else model
     if selected and isinstance(adapter, (harness.Managed, harness.OneTurn)):
         adapter.model_options(selected)
     return selected

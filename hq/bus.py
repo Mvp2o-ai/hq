@@ -304,6 +304,7 @@ def fmt_line(e: dict, mark: str = " ") -> str:
               "pause": lambda: e["reason"], "done": lambda: e.get("summary", ""),
               "claim": lambda: f"claimed {e['ref']}", "wake": lambda: f"woke {e['to']}",
               "orch.start": lambda: e["title"], "orch.member": lambda: f"{e['address']} ({e['role']})",
+              "worker.verification": lambda: f"{e['address']} {e['verdict']}",
               "orch.remove": lambda: f"{e['address']}: {e.get('summary', '')}",
               "orch.end": lambda: e.get("summary", ""), "bind": lambda: "bound",
               "ask.closed": lambda: f"closed ask {e['ref']}"

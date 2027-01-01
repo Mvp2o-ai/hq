@@ -64,6 +64,39 @@ class Selection(HQTest):
         with patch.object(harness, "enabled", return_value=["codex"]), self.assertRaises(HQError):
             models.select("claude", "opus", True)
 
+    def test_worker_omission_keeps_harness_and_model_settings(self):
+        oid = self.start_orch()
+        for name, host in self.hosts.items():
+            with patch.object(harness, "default", return_value=name):
+                self.call("orch_add", project=name, orch=oid, cwd=self.tmp.name, launch=True)
+                self.assertIsNone(host.launched[-1]["model"])
+                start = self.events("worker.start")[-1]
+                self.assertEqual((start["harness"], start["requested"], start["model"]), (name, None, None))
+        with patch("hq.projects.known", return_value=[dict(repo="web", path=self.tmp.name)]):
+            actions.run("member.launch", dict(orch=oid, project="web", brief="test", harness="codex"))
+            self.assertIsNone(self.hosts["codex"].launched[-1]["model"])
+
+    def test_worker_result_and_lead_verification_are_independent(self):
+        oid = self.start_orch()
+        self.call("orch_add", project="web", orch=oid, launch=True, cwd=self.tmp.name)
+        worker = "web/" + oid
+        with self.agent("hub", "lead-s"):
+            self.assertIn("stands down", self.hq("orch", "verify", worker, "--verdict", "verified", code=1))
+        with patch.dict(os.environ, HQ_ADDRESS=worker):
+            self.call("done", summary="checked", result="passed")
+            self.assertIn("Only the lead", self.hq("orch", "verify", worker, "--verdict", "verified", code=1))
+        self.assertFalse(self.events("worker.verification"))
+        self.assertIn("lead check: pending", self.hq("orch", "show", oid))
+        with self.agent("hub", "lead-s"):
+            self.call("orch_verify", address=worker, verdict="failed")
+            self.assertEqual(orch.get(oid).members[worker].verification, "failed")
+            self.call("orch_verify", address=worker, verdict="verified")
+            self.assertIn("Only the lead", self.hq("orch", "verify", orch.get(oid).lead, "--verdict", "failed", code=1))
+        [sample] = self.events("worker.sample")
+        self.assertEqual(sample["result"], "passed")
+        self.assertEqual(self.events("worker.verification")[-1]["attempt"], sample["attempt"])
+        self.assertIn("lead check: verified", self.hq("orch", "show", oid))
+
     def test_top_tier_default_and_cockpit(self):
         with patch("hq.projects.known", return_value=[dict(repo="web", path=self.tmp.name)]):
             data = actions.run("orch.start", dict(title="t", description="d", lead="web"))
@@ -154,6 +187,9 @@ class Selection(HQTest):
         with patch.object(host, "_run_argv", return_value="") as run:
             host.resume("newid", "hello", self.tmp.name)
             self.assertIn("--model sonnet", " ".join(run.call_args.args[1]))
+            with self.assertRaisesRegex(HQError, "could not find"):
+                host.launch(self.tmp.name, "legacy", {}, "hello")
+            self.assertNotIn("--model", run.call_args.args[1])
             host.resume("legacy", "hello", self.tmp.name)
             self.assertNotIn("--model", run.call_args.args[1])
             with self.assertRaisesRegex(HQError, "could not find"):
@@ -187,12 +223,12 @@ class Selection(HQTest):
             os.environ["HQ_NOW"] = "1060"
             self.hq("status", "secret")
             os.environ["HQ_NOW"] = "1075"
-            self.hq("done", "secret", "--result", "verified")
+            self.hq("done", "secret", "--result", "passed")
         outcomes.sample(m, "removed", "incomplete")
         samples = self.events("worker.sample")
         self.assertEqual([s["tokens"] for s in samples], [13, 13, 26])
         self.assertEqual([s["unpaused_seconds"] for s in samples], [10, 10, 25])
-        self.assertEqual(samples[-1]["result"], "verified")
+        self.assertEqual(samples[-1]["result"], "passed")
         self.assertEqual(samples[-1]["usage_scope"], "main_thread_to_date")
         self.assertEqual(samples[-1]["observed"], "claude-sonnet-5")
         self.assertNotIn("secret", json.dumps(samples + self.events("worker.start")))

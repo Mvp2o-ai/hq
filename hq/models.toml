@@ -1,4 +1,4 @@
-# Policy for new HQ launches. Each provider's first worker is also the default.
+# Explicit choices for new HQ sessions. Omitted worker models use the harness setting.
 [codex]
 lead = "gpt-6.3-astra"
 workers = ["gpt-6.3-astra", "gpt-6-luna"]

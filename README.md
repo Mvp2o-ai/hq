@@ -77,10 +77,12 @@ available in MCP and on the command line.
 
     hq orch start --title "Export" --description "Add CSV export" --lead web --harness codex --model gpt-6.3-astra
     hq orch add api --launch --brief-file api.md --harness claude --model sonnet --task-type testing --rationale bounded
-    hq done "Export fixtures passed" --result verified
+    hq done "Export fixtures passed" --result passed
+    hq orch verify api/export-1234 --verdict verified
 
 [The shortlist](hq/models.toml) sets the new-session options. An omitted harness uses
-`harnesses.default`. An omitted model uses that provider's first listed choice. Same-provider transfers
+`harnesses.default`. An omitted worker model leaves the provider setting intact. There is no universal
+worker preference. An omitted lead model pins the provider's approved lead. Same-provider transfers
 keep the selection when possible. Resume uses the session's stored model, including legacy sessions
 without a pin. Only Astra and Opus lead, including intake, automatic reviews and fixes, which can use
 more capacity than a lighter personal default. Cursor is worker-only. Custom harnesses outside the
@@ -94,10 +96,16 @@ status, reported result, last observed model and session tokens so far. Null mea
 `done` is unverified. Stops, replacements and unfinished work at orchestration end are incomplete.
 Launch failures are recorded separately. A start without a sample has no recorded outcome yet.
 
+A worker's `passed` describes its own checks. The lead personally inspects every deliverable, checks
+the tests and outcomes, resolves findings and signs off in the ledger. After the worker stands down,
+only the lead records `orch_verify` with its address and a verdict of `verified`, `failed` or `incomplete`.
+The latest `worker.verification` for that attempt is the lead's verdict. An absent verdict remains
+pending, even after completion or independent review.
+
 `unpaused_seconds` estimates elapsed work from launch, excluding HQ pauses and ended intervals.
 It includes idle time that wasn't explicitly paused. Token snapshots at pause or exit use Codex's
-cumulative totals, Claude message IDs or available Cursor results. The scope is `main_thread_to_date`. Later tokens and
-separate subagent sessions are excluded. They exclude pre-existing sessions seated with no launch baseline.
+cumulative totals, Claude message IDs or available Cursor results. The scope is `main_thread_to_date`.
+Snapshots exclude later tokens, separate subagent sessions and sessions seated without a baseline.
 The new records omit brief, transcript and summary text. Normal HQ messages remain in the same local log.
 
 Each agent hq launches in a repo works in its own git worktree (`.claude/worktrees/hq-<task>`). After

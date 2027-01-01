@@ -82,6 +82,7 @@ def orch_json(snap: Snapshot, o: orchs_mod.Orch, at: float) -> dict:
         "ended": ({**o.ended, "ts": core.iso(o.ended["ts"])} if o.ended else None),
         "members": [{
             "address": m.address, "project": m.project, "role": m.role, "harness": m.harness, "model": m.model,
+            "verification": m.verification,
             "session": m.session, "cwd": m.cwd, "state": member_state(snap, m),
             "status": m.status, "progress": m.progress, "progress_note": m.progress_note,
             "paused": ({**m.paused, "ts": core.iso(m.paused["ts"])} if m.paused else None),

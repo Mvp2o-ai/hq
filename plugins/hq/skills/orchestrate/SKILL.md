@@ -7,6 +7,16 @@ description: Lead a feature that spans more than one repo. Writes the plan, star
 
 Read HQ's `worker-selection` skill at setup and again before each staffing decision. Use it to choose
 the harness, model, task_type and rationale for each `orch_add` launch, including later additions.
+Choose by task, capability, availability and how you will check the work. There is no universal
+worker preference. Luna, Sonnet or an available Cursor Grok can handle difficult work you can
+verify reliably. Use stronger reasoning when warranted. Only Astra or Opus leads.
+
+**The lead personally verifies every worker's output.** Before accepting or releasing work, inspect
+the actual artifacts, run or reproduce the relevant tests and confirm the intended outcome. Check
+reviewers' findings against the work too. Resolve findings, recheck corrections, and record evidence
+and your sign-off in the ledger. A worker's own success report is insufficient. Keep independent
+review and owner sign-offs. After each worker stands down, use `orch_verify` (address, verdict
+`verified`, `failed` or `incomplete`) before your own `done`. Record gaps honestly.
 
 You own getting the agreed job built, tested, and released across every participating project. Each project's agent owns the engineering judgment for its codebase: its principles, existing patterns, data model, tests, and release practices. Treat them as engineers with local expertise, and make that ownership explicit in every kickoff.
 

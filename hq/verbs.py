@@ -127,6 +127,29 @@ def pause(reason: str, on: str | None) -> orch_mod.Orch:
     return o
 
 
+def verify(address: str, verdict: str) -> None:
+    """Record the lead's own check of a worker's delivered output, separate from the worker's result."""
+    me = addr.whoami()
+    if verdict not in outcomes.VERDICTS:
+        raise HQError("Choose a listed verification result.")
+
+    def check(events):
+        o = orch_mod.require(me, events)
+        if me.address != o.lead or address == o.lead:
+            raise HQError("Only the lead can verify a worker.")
+        m = o.members.get(address)
+        if not m or not m.done:
+            raise HQError("Verify a worker in this orchestration after it stands down.")
+        if (o.id, m.attempt, m.session) != expected:
+            raise HQError("The worker changed. Check the current work before verifying it.")
+
+    o = orch_mod.require(me)
+    m = o.members.get(address)
+    expected = (o.id, m.attempt if m else None, m.session if m else None)
+    core.append({"kind": "worker.verification", "orch": o.id, "from": me.address, "address": address,
+                 "attempt": expected[1], "verdict": verdict}, check=check)
+
+
 def done(summary: str, force: bool = False, result: str = "unverified") -> tuple[orch_mod.Orch, bool, str | None]:
     """Stand down. The lead's done ends the orchestration at 100%, once every member is done. Returns the
     orchestration, whether it ended, and what the agent is told about cleaning up its worktree."""

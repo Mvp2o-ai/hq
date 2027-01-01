@@ -9,8 +9,8 @@ Another agent is leading a feature that needs changes in this repo. Your job is 
 
 The mechanics are hq's MCP tools, named after its commands (`msg_read` is `hq msg read`); the `hq` CLI has the same commands if they are not connected. Load the `hq` skill if it is not in context. `whoami` shows your address, `<project>/<orch id>`; the lead's is in `orch_show`.
 
-When you stand down, include the `done` result. Use `verified` only when the agreed check passed.
-Otherwise report `failed`, `incomplete` or `unverified`.
+When you stand down, include the `done` result. Use `passed` only when the agreed check passed.
+Otherwise report `failed`, `incomplete` or `unverified`. Give the lead the artifacts and steps to check independently.
 
 ## Steps
 

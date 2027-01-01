@@ -35,6 +35,7 @@ class Member:
     permission_mode: str | None = None
     model: str | None = None
     attempt: int | None = None
+    verification: str | None = None
     last_ts: float = 0.0
 
     @property
@@ -102,12 +103,17 @@ def fold(events: list[dict]) -> dict[str, Orch]:
                 m.permission_mode = e.get("permission_mode")
                 m.model = e.get("model")
                 m.attempt = e.get("attempt")
+                m.verification = None
             for key in ("role", "harness", "session", "cwd"):
                 if e.get(key):
                     setattr(m, key, e[key])
             m.base = m.base or e.get("base")   # the first one: a later session of the same member keeps it
             m.last_ts = max(m.last_ts, ts)
             o.members[m.address] = m
+        elif kind == "worker.verification" and e.get("from") == o.lead:
+            target = o.members.get(e["address"])
+            if target and target.done and target.attempt == e.get("attempt"):
+                target.verification = e["verdict"]
         elif kind == "orch.remove":
             o.members.pop(e["address"], None)
         elif kind == "orch.end":

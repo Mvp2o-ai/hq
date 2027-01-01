@@ -72,6 +72,7 @@ def lead_kickoff(o: orch_mod.Orch, members: list[dict], by: str = addr.HUMAN, br
     return (f"You lead the orchestration \"{o.title}\" ({o.id}) as {o.lead}, started by {who}. "
             f"Goal: {o.description} " + ("Your brief is on the hq bus: read it with `msg_read` first. " if brief else "") +
             f"Members named: {listed}. Read the worker-selection skill now and before choosing each worker. "
+            "Personally verify every worker's artifacts, tests and outcomes. Record your checks with `orch_verify`. "
             f"Plan the work, then brief and launch each member with `orch_add` "
             f"(project, cwd, role, brief_file, launch; each gets its own worktree). Lead it with the orchestrate "
             f"skill (roles, pushback, peer review, sign-offs, decisions ledger, all on hq): `orch_show`, "
@@ -85,6 +86,7 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
             f"set up by a receiver. Goal: {o.description} Projects the receiver named: {listed}. "
             + PLAN_ONLY.format(key=o.intake, name=addr.NAME, handle=addr.HUMAN) +
             " Read the worker-selection skill now and before choosing each worker. "
+            "Personally verify every worker's artifacts, tests and outcomes. Record your checks with `orch_verify`. "
             "Add the members you need with `orch_add` (project, cwd, role, brief_file, launch; "
             f"{projects.where_text()}; cwd is optional for a repo it finds); they plan their parts too. Post the "
             f"whole plan to the orchestration with `msg_send` (to @{o.id}, title \"Plan\", file <file>) before "

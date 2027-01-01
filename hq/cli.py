@@ -215,6 +215,11 @@ def cmd_orch_add(args):
     print("\n".join(lines))
 
 
+def cmd_orch_verify(args):
+    verbs.verify(args.address, args.verdict)
+    print(f"Recorded the lead's check of {args.address}: {args.verdict}")
+
+
 def cmd_orch_seat(args):
     o, m, notes = seat.seat(args.session, args.orch, args.project, args.name, args.replace, args.role)
     out(args, {"orch": o.id, "address": m.address, "session": m.session, "notes": notes}, "\n".join(notes))
@@ -369,6 +374,8 @@ def fmt_orch(o: dict) -> str:
         lines.append(f"  note ({o['note_from']}): {o['note']}")
     for m in o["members"]:
         extra = (m["paused"] or {}).get("reason") or (m["done"] or {}).get("summary") or m["status"] or ""
+        if m["done"] and m["address"] != o["lead"]:
+            extra += f" (lead check: {m.get('verification') or 'pending'})"
         pct = "done" if m["done"] else "–" if m["progress"] is None else f"{m['progress']}%"
         lines.append(f"  - {m['address']:<40} {state.LABELS.get(m['state'], m['state']):<11} {m['role']:<8} {pct:>4}  {extra}")
     for a in o["asks"]:
@@ -798,13 +805,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief", help="sent to the member as its first message")
     sp.add_argument("--brief-file")
     sp.add_argument("--launch", action="store_true")
-    sp.add_argument("--model", choices=models.ALL, help="with --launch, matching the harness")
+    sp.add_argument("--model", choices=models.ALL, help="with --launch, matching the harness. Omit for the harness setting")
     sp.add_argument("--task-type", choices=outcomes.TASKS, help="worker task category")
     sp.add_argument("--rationale", choices=outcomes.REASONS, help="why this worker fits")
     sp.add_argument("--no-worktree", action="store_true",
                     help="launch in --cwd itself instead of a new git worktree (the default in a repo)")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
                     help="default: the harness's own setting")
+    sp = cmd(orch, "verify", cmd_orch_verify, "lead only: record your own check of a finished worker's output")
+    sp.add_argument("address", help="the worker's full address")
+    sp.add_argument("--verdict", required=True, choices=outcomes.VERDICTS)
     sp = cmd(orch, "seat", cmd_orch_seat, "put an existing session into an orchestration, yourself included, as a "
              "new member or in place of one (--replace; the old session is stopped). A Terminal session moves to "
              "the cockpit once the person types /exit there", True)

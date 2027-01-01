@@ -16,7 +16,8 @@ their own handle and name, from ~/.hq/config.toml).
 
 At setup and before choosing each worker, leads read `worker-selection`. For a new lead use
 `orch_start` with `lead`, `harness` and `model`. Workers use `orch_add` with `launch`, `harness`,
-`model`, `task_type` and `rationale`. At `done`, report `result` separately from the summary.
+`model`, `task_type` and `rationale`. At `done`, report your own `result` separately from the summary.
+The lead personally checks all work and records a separate verdict with `orch_verify` after stand-down.
 
 ## Your address
 

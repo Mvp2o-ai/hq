@@ -5,21 +5,21 @@ description: Use at HQ orchestration setup and before choosing each worker, acro
 
 # Choose a worker
 
-Astra or Opus leads. Decide first whether another worker would help. For each assignment, consider
-what remains unclear, how much reasoning it needs, the consequences of a mistake and how well
-you can check the result. A bounded change with a reliable test can conserve stronger capacity.
-Ambiguous requirements, interacting systems or hard-to-detect failures can warrant more reasoning.
-Reconsider the choice when the scope changes.
+Astra or Opus leads. Decide whether another worker would help and how you will verify the output.
+Choose deliberately across available providers for each assignment, even when the lead uses a
+different one. Consider ambiguity, risk, reasoning needs, capability and how easily you can detect
+mistakes. Reliable checks can make a lighter worker a good fit even for difficult work. Use stronger
+reasoning when warranted. Reconsider the choice if the scope changes.
 
-Choose across providers, including a different one from the lead. HQ offers these families,
-stronger first within each pair.
+- Codex (OpenAI) — GPT-6.3 Astra and Luna.
+- Claude — Opus and Sonnet.
+- Cursor — latest supported Grok when available, workers only. Grok must never lead.
 
-- Codex (OpenAI) — GPT-6.3 Astra, then Luna.
-- Claude — Opus, then Sonnet.
-- Cursor — latest supported Grok, workers only. Grok must never lead.
+Use the current IDs in `orch_add` or `hq orch add --help`. Check availability and permissions.
+Set `launch`, `harness` and `model`, plus the closest `task_type` and `rationale` tags. Keep details
+in the brief. Surface unavailable choices and observed mismatches. Never silently substitute.
 
-Use the current IDs offered by `orch_add` or `hq orch add --help`. Check availability and permissions.
-Set `launch`, `harness` and `model`, plus the closest `task_type` and `rationale` tags. Keep task
-details in the brief. Surface unavailable choices and observed mismatches. Never silently substitute.
-Agree on a check before launch. Have the worker report `done` with `result` set to `verified` only
-after that check passes, otherwise `failed`, `incomplete` or `unverified`.
+As lead, personally inspect every worker's actual artifacts, run or reproduce the agreed checks,
+and confirm the outcome. Resolve findings and check corrections. A worker's report alone cannot
+establish success. Keep independent review where applicable. After each worker stands down,
+record your own verdict with `orch_verify` and sign off in the ledger only on work you verified.

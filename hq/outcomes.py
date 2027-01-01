@@ -11,7 +11,8 @@ from .core import HQError
 
 TASKS = ("implementation", "investigation", "design", "review", "testing", "documentation", "operations", "other")
 REASONS = ("bounded", "easy-to-verify", "complex", "ambiguous", "high-risk", "independent-check", "availability", "other")
-RESULTS = ("verified", "failed", "incomplete", "unverified")
+RESULTS = ("passed", "failed", "incomplete", "unverified")
+VERDICTS = ("verified", "failed", "incomplete")
 
 
 def _count(value):
