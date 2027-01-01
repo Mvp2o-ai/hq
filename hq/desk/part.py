@@ -66,11 +66,11 @@ def cmd_desk(args):
     current = server.running()
     if current:
         if args.url:
-            print(current["url"])
+            print(server.login_link(current))
             return
-        print(f"CLI Cockpit is already running: {current['url']}")
+        print(f"CLI Cockpit is already running: {server.address(current)}")
         if not args.no_open:
-            server.open_in_browser(current["url"])
+            server.open_in_browser(server.login_link(current))
         return
     if args.url:
         raise HQError("CLI Cockpit is not running. Start it with `hq desk`.")
@@ -86,10 +86,10 @@ def cmd_desk(args):
             raise HQError(f"the cockpit did not come up in {START_WAIT}s; see {job['log']}. "
                           "`hq service stop desk` stops it trying again.")
         time.sleep(0.25)
-    print(f"CLI Cockpit: {current['url']}\nIt runs in the background and restarts if it crashes. "
+    print(f"CLI Cockpit: {server.address(current)}\nIt runs in the background and restarts if it crashes. "
           "Stop it with `hq service stop desk`.")
     if not args.no_open:
-        server.open_in_browser(current["url"])
+        server.open_in_browser(server.login_link(current))
 
 
 def commands(sub, cmd) -> None:
@@ -98,5 +98,6 @@ def commands(sub, cmd) -> None:
              "page; `hq service stop desk` stops it")
     sp.add_argument("--port", type=int, help="default: desk.port in ~/.hq/config.toml, else 4700")
     sp.add_argument("--no-open", action="store_true", help="do not open the page")
-    sp.add_argument("--url", action="store_true", help="print the running cockpit's link")
+    sp.add_argument("--url", action="store_true",
+                    help="print a one-time link to the running cockpit (it signs one browser in, within a minute)")
     sp.add_argument("--serve", action="store_true", help="run the server in this terminal (what the job runs)")

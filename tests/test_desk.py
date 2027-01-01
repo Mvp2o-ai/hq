@@ -9,8 +9,10 @@ import asyncio
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -79,6 +81,25 @@ class DeskTest(HQTest):
         self.assertEqual(r.status, 403)
         self.assertEqual(self.act("awake.sleep", origin=False)[0], 403)
         self.assertEqual(self.act("awake.sleep")[1]["ok"], True)
+
+    def test_a_one_time_link_signs_in_once_and_nothing_shown_carries_the_key(self):
+        self.assertNotIn(self.desk.token, self.desk.url)
+        link = server.login_link({"port": self.PORT})
+        self.assertNotIn(self.desk.token, link)
+        self.assertNotIn(link.split("?c=")[1], server._login_file().read_text())   # only its hash is kept
+        self.assertEqual(oct(server._login_file().stat().st_mode & 0o777), "0o600")
+        path = link.split(str(self.PORT), 1)[1]
+        r = self.run_(self.client.get(path, allow_redirects=False))
+        self.assertEqual(r.status, 302)
+        self.assertEqual(self.run_(self.client.get("/")).status, 200)
+        self.client.session.cookie_jar.clear()
+        self.assertEqual(self.run_(self.client.get(path, allow_redirects=False)).status, 401)   # used up
+        self.assertEqual(self.run_(self.client.get("/?c=guess", allow_redirects=False)).status, 401)
+        late = server.login_link({"port": self.PORT})
+        with mock.patch.object(server.time, "time", return_value=time.time() + server.LOGIN_TTL + 1):
+            self.assertEqual(self.run_(self.client.get(late.split(str(self.PORT), 1)[1],
+                                                       allow_redirects=False)).status, 401)   # expired
+        self.assertFalse(server._login_file().exists())
 
     def test_the_key_survives_a_restart(self):
         self.assertEqual(server.Desk(self.PORT + 1).token, self.desk.token)
@@ -386,11 +407,13 @@ class DeskStart(HQTest):
     def test_hq_desk_starts_the_job_waits_for_it_and_opens_the_page(self):
         server.desk_file().write_text(json.dumps({"pid": self.dead_pid(), "url": "old"}))
         self.launchd.on_load = lambda job: server.desk_file().write_text(
-            json.dumps({"pid": os.getpid(), "url": "http://127.0.0.1:4700/?t=k"}))
+            json.dumps({"pid": os.getpid(), "port": 4700, "url": "http://127.0.0.1:4700/?t=k", "token": "k"}))
         out = self.hq("desk")
         self.assertIn(self.service.label("desk"), self.launchd.loaded)
-        self.assertIn("http://127.0.0.1:4700/?t=k", out)
-        self.assertEqual(self.opened, ["http://127.0.0.1:4700/?t=k"])
+        self.assertIn("CLI Cockpit: http://127.0.0.1:4700/\n", out)      # an older desk.json's keyed url is not shown
+        self.assertNotIn("t=k", out)
+        opened, = self.opened
+        self.assertTrue(opened.startswith("http://127.0.0.1:4700/?c="), opened)
 
     def test_hq_desk_says_where_to_look_when_the_job_never_comes_up(self):
         self.part.START_WAIT = 0.5
@@ -402,10 +425,13 @@ class DeskStart(HQTest):
         self.assertEqual(self.opened, [])
 
     def test_a_running_desk_is_opened_not_started_again(self):
-        server.desk_file().write_text(json.dumps({"pid": os.getpid(), "url": "live"}))
-        self.assertIn("already running: live", self.hq("desk"))
+        server.desk_file().write_text(json.dumps({"pid": os.getpid(), "port": 4711, "url": "x/?t=k", "token": "k"}))
+        self.assertIn("already running: http://127.0.0.1:4711/\n", self.hq("desk"))
         self.assertEqual(self.launchd.loaded, {})
-        self.assertEqual(self.opened, ["live"])
+        opened, = self.opened
+        self.assertTrue(opened.startswith("http://127.0.0.1:4711/?c="), opened)
+        link = self.hq("desk", "--url").strip()
+        self.assertTrue(link.startswith("http://127.0.0.1:4711/?c=") and "k" not in link.split("?c=")[0], link)
 
 
 if __name__ == "__main__":

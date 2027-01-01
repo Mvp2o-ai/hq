@@ -1,8 +1,9 @@
 """The CLI Cockpit server: `hq desk`.
 
-Listens on 127.0.0.1 only. The link `hq desk` opens carries a random key; the page keeps it as a
-cookie, and every request and socket must carry it and come from the page's own origin, because any
-website open in the browser could otherwise talk to this port.
+Listens on 127.0.0.1 only. `hq desk` opens a one-time link (?c=, good for a minute) that gives the page a
+random key as a cookie; every request and socket must carry it and come from the page's own origin, because
+any website open in the browser could otherwise talk to this port. The key itself (~/.hq/desk-key) is never
+printed, logged or put in a link hq shows; a link with it (?t=) still opens the page.
 
   GET  /                 the page
   GET  /api/state        everything the page shows (the same state as `hq state`, plus colors and windows)
@@ -75,6 +76,43 @@ def _key() -> str:
     return key
 
 
+LOGIN_TTL = 60                      # seconds a one-time login link works
+
+
+def _login_file() -> Path:
+    return core.home() / "desk-login"
+
+
+def address(current: dict) -> str:
+    """A running desk's page address, without any key (desk.json from an older hq kept the key in its url)."""
+    return f"http://127.0.0.1:{current['port']}/"
+
+
+def login_link(current: dict) -> str:
+    """A link that signs the browser in once, within LOGIN_TTL seconds, so the long-lived key is never in a URL,
+    a browser's history, a log or a transcript. Only the code's hash is kept (owner-only file)."""
+    code = secrets.token_urlsafe(24)
+    record = json.dumps({"sha256": hashlib.sha256(code.encode()).hexdigest(), "expires": time.time() + LOGIN_TTL})
+    fd = os.open(_login_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(record)
+    return f"{address(current)}?c={code}"
+
+
+def _take_login(code: str) -> bool:
+    """True once for a live one-time code; the code is used up either way it matches."""
+    path = _login_file()
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict) or not secrets.compare_digest(
+            str(record.get("sha256", "")), hashlib.sha256(code.encode()).hexdigest()):
+        return False
+    path.unlink(missing_ok=True)
+    return time.time() <= float(record.get("expires", 0))
+
+
 def running() -> dict | None:
     """The desk already running on this Mac, if any. A desk.json left by a dead desk is removed."""
     try:
@@ -109,7 +147,8 @@ class Desk:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}/?t={self.token}"
+        """The page's address, without its key: safe to print and log."""
+        return f"http://127.0.0.1:{self.port}/"
 
     # ----- State ---------------------------------------------------------------
 
@@ -302,7 +341,8 @@ def _screen_lines(raw: bytes, count: int) -> list[str]:
 def make_app(desk: Desk) -> web.Application:
     @web.middleware
     async def guard(request: web.Request, handler):
-        if request.path == "/" and request.query.get("t") == desk.token:
+        if request.path == "/" and (request.query.get("t") == desk.token
+                                    or ("c" in request.query and _take_login(request.query["c"]))):
             resp = web.Response(status=302, headers={"Location": "/"})
             resp.set_cookie(COOKIE, desk.token, httponly=True, samesite="Strict", path="/")
             return resp
