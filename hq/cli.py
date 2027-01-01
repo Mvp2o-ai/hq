@@ -450,6 +450,7 @@ def cmd_ask(args):
     for a in others:
         print(f"  [{a['seq']}] → {a.get('to', addr.HUMAN)}"
               + (" · filed by hq from your last message" if a.get("auto") else "") + f": {a['question'][:140]}")
+    return rec
 
 
 def cmd_withdraw(args):

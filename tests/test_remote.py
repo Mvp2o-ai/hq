@@ -8,6 +8,7 @@ import base64
 import hashlib
 import http.client
 import json
+import os
 import secrets
 import sys
 import threading
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_hq import HQTest  # noqa: E402
 
-from hq import cli, remote  # noqa: E402
+from hq import address, cli, core, remote, state, tasks  # noqa: E402
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 REDIRECT = "https://kazi.example/callback"
@@ -178,6 +179,21 @@ class Remote(HQTest):
         self.assertEqual(refresh(tok["refresh_token"])[0], 400)
         self.assertEqual(self.mcp(new["access_token"])[0], 401)
         self.assertEqual(refresh(new["refresh_token"])[0], 400)
+
+    def test_the_owners_ask_is_a_task_over_http(self):
+        os.environ["HQ_ADDRESS"] = address.HUMAN               # as serve() runs every call
+        token = self.tokens(self.register())["access_token"]
+        tasks_meta = {**META, "io.modelcontextprotocol/clientCapabilities": {"extensions": {tasks.EXTENSION: {}}}}
+        post = lambda method, **params: json.loads(self.http("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": tasks_meta}},
+            {"Authorization": f"Bearer {token}"})[2])
+        self.assertIn(tasks.EXTENSION, post("server/discover")["result"]["capabilities"]["extensions"])
+        created = post("tools/call", name="ask", arguments={"question": "Ship it?"})["result"]
+        self.assertEqual((created["resultType"], created["status"]), ("task", "working"))
+        ask = state.open_asks(core.events())[-1]["seq"]
+        self.hq("answer", str(ask), "yes")
+        done = post("tasks/get", taskId=created["taskId"])["result"]
+        self.assertEqual((done["status"], done["result"]["structuredContent"]["body"]), ("completed", "yes"))
 
     def test_a_session_ends_at_its_cap_however_often_it_refreshes(self):
         client_id = self.register()

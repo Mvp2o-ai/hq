@@ -16,6 +16,9 @@ declares the view `ui://hq/message`, which renders the message from the result's
 attached files included (read as resources `hq://attachments/<seq>/<name>`). The cockpit is a host for
 the same view (hq/desk/static/apphost.js).
 
+Over HTTP only (`hq mcp --http`, the person's own caller), ask and msg_send with await_reply are MCP Tasks
+(extension io.modelcontextprotocol/tasks) for a client that declares them: hq/tasks.py.
+
 Left out (EXCLUDED): commands that block for long, run or install processes, or spend. Agents keep
 `hq wait` in their shell.
 """
@@ -32,6 +35,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from . import __version__
+from . import tasks as tasks_mod
 
 PROTOCOL = "2026-07-28"
 UI_EXTENSION = "io.modelcontextprotocol/ui"
@@ -41,6 +45,8 @@ VIEW_FILE = Path(__file__).parent / "apps" / "message.html"
 VIEW_CSP = {"resourceDomains": ["blob:", "https://cdnjs.cloudflare.com", "https://cdn.jsdelivr.net",
                                 "https://unpkg.com"]}
 VIEW_TOOLS = {("msg", "send"), ("msg", "reply")}
+AWAIT_REPLY = {"type": "boolean", "description": "wait for the first reply to this message: the call becomes an MCP "
+               "task that completes with that reply; needs a call that declares io.modelcontextprotocol/tasks"}
 ATTACHMENT = re.compile(r"^hq://attachments/(\d+)/([^/]+)$")
 SERVER_INFO = {"name": "hq", "version": __version__}
 INSTRUCTIONS = ("hq: messages between agents, orchestrations, questions to the person, status and progress. "
@@ -253,24 +259,62 @@ def _no_cursor(params: dict) -> None:
         raise RpcError(INVALID_PARAMS, "Invalid cursor")       # hq's lists are one page; it never hands out a cursor
 
 
-def result_for(parser: argparse.ArgumentParser, method: str, params: dict) -> dict:
+def _tools_call(parser: argparse.ArgumentParser, params: dict, tasks: bool) -> dict:
+    name, args = params.get("name", ""), dict(params.get("arguments") or {})
+    wait = False
+    if tasks and name == "msg_send" and "await_reply" in args:
+        wait = bool(args.pop("await_reply"))
+        if wait and not tasks_mod.declared(params):
+            raise RpcError(*tasks_mod.missing_capability())      # before anything is sent
+        if wait and args.get("to") == "all":
+            return {"content": [{"type": "text", "text": "await_reply waits for one reply; a message to all is "
+                                                         "for awareness and gets none."}], "isError": True}
+    text, error, value = call(parser, name, args)
+    if tasks and not error and isinstance(value, dict) and tasks_mod.declared(params) and (wait or name == "ask"):
+        return tasks_mod.start(value)
+    if not error and name in {tool_name(p) for p in VIEW_TOOLS} and isinstance(value, dict):
+        return message_call(value, text)
+    return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def _tasks_method(method: str, params: dict) -> dict:
+    from .core import HQError
+    if not tasks_mod.declared(params):
+        raise RpcError(*tasks_mod.missing_capability())
+    try:
+        if method == "tasks/get":
+            return tasks_mod.get(params.get("taskId"))
+        if method == "tasks/cancel":
+            tasks_mod.cancel(params.get("taskId"))
+        else:
+            tasks_mod.get(params.get("taskId"))   # tasks/update: hq never asks for input, so nothing is outstanding
+        return {}
+    except HQError as exc:
+        raise RpcError(INVALID_PARAMS, str(exc)) from exc
+
+
+def result_for(parser: argparse.ArgumentParser, method: str, params: dict, tasks: bool = False) -> dict:
     if method == "initialize":
         raise RpcError(UNSUPPORTED_VERSION, f"hq speaks MCP {PROTOCOL} only: use server/discover",
                        {"supported": [PROTOCOL], "requested": params.get("protocolVersion")})
     _check(params)
     fresh = {"ttlMs": 0, "cacheScope": "public"}      # cheap to fetch again, and right after an upgrade
     if method == "server/discover":
+        extensions = {UI_EXTENSION: {}, **({tasks_mod.EXTENSION: {}} if tasks else {})}
         return {"supportedVersions": [PROTOCOL], "instructions": INSTRUCTIONS, **fresh,
-                "capabilities": {"tools": {}, "resources": {}, "extensions": {UI_EXTENSION: {}}}}
+                "capabilities": {"tools": {}, "resources": {}, "extensions": extensions}}
     if method == "tools/list":
         _no_cursor(params)
-        return {"tools": tools(parser), **fresh}
+        listed = tools(parser)
+        if tasks:          # listed whatever the list request declares: a client may add Tasks per call
+            for tool in listed:
+                if tool["name"] == "msg_send":
+                    tool["inputSchema"]["properties"]["await_reply"] = AWAIT_REPLY
+        return {"tools": listed, **fresh}
     if method == "tools/call":
-        name, args = params.get("name", ""), params.get("arguments") or {}
-        text, error, value = call(parser, name, args)
-        if not error and name in {tool_name(p) for p in VIEW_TOOLS} and isinstance(value, dict):
-            return message_call(value, text)
-        return {"content": [{"type": "text", "text": text}], "isError": error}
+        return _tools_call(parser, params, tasks)
+    if tasks and method in ("tasks/get", "tasks/cancel", "tasks/update"):
+        return _tasks_method(method, params)
     if method == "resources/list":
         _no_cursor(params)
         return {"resources": [view_resource()], **fresh}
@@ -288,7 +332,7 @@ def result_for(parser: argparse.ArgumentParser, method: str, params: dict) -> di
     raise RpcError(METHOD_NOT_FOUND, f"no method {method}")
 
 
-def handle(parser: argparse.ArgumentParser, message) -> dict | None:
+def handle(parser: argparse.ArgumentParser, message, tasks: bool = False) -> dict | None:
     if not isinstance(message, dict) or not isinstance(message.get("method", ""), str):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     method, mid = message.get("method"), message.get("id")
@@ -297,7 +341,7 @@ def handle(parser: argparse.ArgumentParser, message) -> dict | None:
     if mid is None:
         return None              # a notification (cancelled): each call here finishes before the next is read
     try:
-        result = result_for(parser, method, message.get("params") or {})
+        result = result_for(parser, method, message.get("params") or {}, tasks)
     except RpcError as exc:
         error = {"code": exc.code, "message": str(exc)}
         if exc.data is not None:
