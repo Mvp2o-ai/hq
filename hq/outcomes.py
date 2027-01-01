@@ -148,7 +148,7 @@ def sample(member, status, result=None):
     observed, tokens = usage(member.harness, sessions)
     try:
         core.append(dict(kind="worker.sample", attempt=member.attempt, status=status, result=result,
-                         observed=observed, tokens=tokens, usage_scope="session_to_date",
+                         observed=observed, tokens=tokens, usage_scope="main_thread_to_date",
                          unpaused_seconds=int(seconds)), check=check_open)
     except _AlreadyClosed:
         pass

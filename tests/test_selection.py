@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from test_hq import HQTest
 from test_transfer import Provider
-from hq import actions, cli, core, harness, intake, mcp, models, orch, outcomes, seat, verbs
+from hq import actions, address, cli, core, harness, intake, mcp, models, orch, outcomes, seat, verbs
 from hq.core import HQError
 
 
@@ -129,7 +129,19 @@ class Selection(HQTest):
     def test_review_refusal_is_visible(self):
         with patch("hq.review.launch_review", side_effect=HQError("worker-only")):
             self.hq("review-launch", "orch", "web/orch", code=1)
-        self.assertIn("Automatic review", self.events("ask")[0]["question"])
+        [notice] = self.events("ask")
+        self.assertEqual((notice["from"], notice["orch"], notice["to"]), (address.HQ, "orch", address.HUMAN))
+        self.assertIn("hq review-launch orch web/orch", notice["question"])
+        self.assertFalse(notice["blocking"])
+
+    def test_adopt_after_worktree_sweep_keeps_provider_but_uses_project_folder(self):
+        core.append(dict(kind="orch.member", orch="old", address="web/old", session="stopped",
+                         harness="codex", cwd=str(Path(self.tmp.name, "gone"))))
+        with patch("hq.projects.where", return_value=Path(self.tmp.name)):
+            oid = self.as_json("orch", "adopt", "--title", "t", "--description", "d",
+                               "--member", "web=stopped:lead")["id"]
+        m = orch.get(oid).members["web/" + oid]
+        self.assertEqual((m.harness, m.cwd), ("codex", self.tmp.name))
 
     def test_managed_model_reaches_argv_after_session_move(self):
         oid = self.start_orch()
@@ -181,6 +193,7 @@ class Selection(HQTest):
         self.assertEqual([s["tokens"] for s in samples], [13, 13, 26])
         self.assertEqual([s["unpaused_seconds"] for s in samples], [10, 10, 25])
         self.assertEqual(samples[-1]["result"], "verified")
+        self.assertEqual(samples[-1]["usage_scope"], "main_thread_to_date")
         self.assertEqual(samples[-1]["observed"], "claude-sonnet-5")
         self.assertNotIn("secret", json.dumps(samples + self.events("worker.start")))
 

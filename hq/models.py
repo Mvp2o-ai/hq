@@ -11,6 +11,7 @@ with Path(__file__).with_suffix(".toml").open("rb") as policy:
 LEADS = {name: p["lead"] for name, p in POLICY.items() if "lead" in p}
 WORKERS = {name: tuple(p["workers"]) for name, p in POLICY.items()}
 ALL = tuple(model for options in WORKERS.values() for model in options)
+LEAD_CHOICES = ", ".join(f"{provider} ({model})" for provider, model in LEADS.items())
 
 
 def choices(provider, lead):
@@ -27,7 +28,7 @@ def stored(provider, session):
 
 def check_lead(provider, model=None):
     if provider in WORKERS and (provider not in LEADS or model and model != LEADS[provider]):
-        raise HQError("Only Astra (codex) or Opus (claude) can lead. Grok is worker-only.")
+        raise HQError(f"This choice is worker-only. Choose a lead from {LEAD_CHOICES}.")
 
 
 def select(provider, model, lead):
@@ -38,7 +39,7 @@ def select(provider, model, lead):
     if model is not None and model not in options:
         raise HQError(f"Unsupported model for {provider}. Choose from {', '.join(options) or 'no explicit models'}.")
     if lead and not options:
-        raise HQError("Choose a lead-capable provider (codex or claude).")
+        raise HQError(f"Choose a lead from {LEAD_CHOICES}.")
     adapter = harness.adapter(provider)
     if provider not in harness.enabled() or "launch" not in adapter.can:
         raise HQError(f"{provider} is not enabled for launch.")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -260,9 +261,10 @@ def cmd_orch_adopt(args):
             m["session"], m["cwd"], m["harness"] = live.session, live.cwd, live.harness
         else:
             m["harness"], m["cwd"] = seat.locate(m["session"])
-        if not m.get("cwd") and projects.where(m["project"]):
-            # A stopped session resumes from its project's folder, where its harness keeps it.
-            m["cwd"] = str(projects.where(m["project"]))
+            # The last seat may have been in a worktree swept after the orchestration ended.
+            if not m["cwd"] or not os.path.isdir(m["cwd"]):
+                folder = projects.where(m["project"])
+                m["cwd"] = str(folder) if folder else None
     o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
     out(args, {"id": o.id, "members": list(o.members)},
         f"adopted {o.id}: {o.title}\n" + "\n".join(f"  {m.address} ({m.role}) session {m.session}"
@@ -560,8 +562,12 @@ def cmd_review_launch(args):
     try:
         rid = review.launch_review(args.orch, args.address)
     except HQError:
-        verbs.ask(f"Automatic review of {args.address} could not start. Check the lead harness and "
-                  "logs/review.log. Retry the review?", False, [], None)
+        # The detached launcher has no agent identity. Keep the notice with the work it reviewed.
+        retry = shlex.join(["hq", "review-launch", args.orch, args.address])
+        question = (f"Automatic review of {args.address} could not start. Check the lead harness and "
+                    f"logs/review.log, then run `{retry}`. Dismiss this notice when resolved.")
+        core.append({"kind": "ask", "from": addr.HQ, "to": addr.HUMAN, "orch": args.orch,
+                     "question": question, "choices": [], "blocking": False})
         raise
     print(f"started {rid} to review {args.address}" if rid else f"{args.address} shipped no code: no review")
 

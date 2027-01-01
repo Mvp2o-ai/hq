@@ -83,7 +83,8 @@ available in MCP and on the command line.
 `harnesses.default`. An omitted model uses that provider's first listed choice. Same-provider transfers
 keep the selection when possible. Resume uses the session's stored model, including legacy sessions
 without a pin. Only Astra and Opus lead, including intake, automatic reviews and fixes, which can use
-more capacity than a lighter personal default. Cursor is worker-only. A rejected choice never triggers
+more capacity than a lighter personal default. Cursor is worker-only. Custom harnesses outside the
+shortlist can still launch workers, but cannot launch new leads. A rejected choice never triggers
 a retry on another provider. Availability also depends on the installed CLI and account.
 
 **Local work records.** In `~/.hq/events.jsonl`, join `worker.start.seq` to `worker.sample.attempt`
@@ -95,8 +96,8 @@ Launch failures are recorded separately. A start without a sample has no recorde
 
 `unpaused_seconds` estimates elapsed work from launch, excluding HQ pauses and ended intervals.
 It includes idle time that wasn't explicitly paused. Token snapshots at pause or exit use Codex's
-cumulative totals, Claude message IDs or available Cursor results. They can miss later tokens and
-separate subagent sessions. They exclude pre-existing sessions seated with no launch baseline.
+cumulative totals, Claude message IDs or available Cursor results. The scope is `main_thread_to_date`. Later tokens and
+separate subagent sessions are excluded. They exclude pre-existing sessions seated with no launch baseline.
 The new records omit brief, transcript and summary text. Normal HQ messages remain in the same local log.
 
 Each agent hq launches in a repo works in its own git worktree (`.claude/worktrees/hq-<task>`). After
