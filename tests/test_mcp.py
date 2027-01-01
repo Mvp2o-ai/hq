@@ -166,6 +166,18 @@ class Mcp(HQTest):
                                      "params": {"protocolVersion": "2025-11-25"}})       # HTTP: still refused
         self.assertEqual(r["error"]["code"], -32022)
 
+    def test_params_that_are_not_an_object_are_refused_not_fatal(self):
+        def send(method, params, session):
+            return mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 3, "method": method, "params": params},
+                              session=session)
+        session = {}
+        self.assertEqual(send("initialize", [1], session)["error"]["code"], -32602)
+        self.assertEqual(session, {})
+        send("initialize", {"protocolVersion": "2025-11-25"}, session)
+        self.assertEqual(send("tools/list", [1], session)["error"]["code"], -32602)
+        self.assertEqual(send("tools/list", [1], None)["error"]["code"], -32602)          # HTTP, as before
+        self.assertIn("tools", send("tools/list", {}, session)["result"])
+
     def test_a_current_client_on_stdio_is_unchanged(self):
         session = {}
         r = mcp.handle(self.parser, request("server/discover"), session=session)["result"]

@@ -30,8 +30,8 @@ from unittest import mock  # noqa: E402
 from hq.core import HQError  # noqa: E402
 from hq.harness import Session  # noqa: E402
 
-IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "HQ_SESSION_ID", "HQ_NO_RING",
-                "HQ_BATTERY", "HQ_NOW")
+IDENTITY_ENV = ("HQ_ADDRESS", "HQ_PROJECT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "HQ_CURSOR_SESSION_ID",
+                "HQ_SESSION_ID", "HQ_NO_RING", "HQ_BATTERY", "HQ_NOW")   # the suite also runs inside any harness's session
 
 
 class FakeHarness:

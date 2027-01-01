@@ -373,11 +373,13 @@ def handle(parser: argparse.ArgumentParser, message, tasks: bool = False,
     if mid is None:
         return None              # a notification (cancelled, initialized): each call finishes before the next is read
     legacy = session is not None and (session.get("legacy") or method == "initialize")
+    params = message.get("params") or {}
     try:
+        if not isinstance(params, dict):
+            raise RpcError(INVALID_PARAMS, "params is an object")
         if legacy:
-            return {"jsonrpc": "2.0", "id": mid,
-                    "result": legacy_result(parser, method, message.get("params") or {}, session)}
-        result = result_for(parser, method, message.get("params") or {}, tasks)
+            return {"jsonrpc": "2.0", "id": mid, "result": legacy_result(parser, method, params, session)}
+        result = result_for(parser, method, params, tasks)
     except RpcError as exc:
         error = {"code": exc.code, "message": str(exc)}
         if exc.data is not None:
