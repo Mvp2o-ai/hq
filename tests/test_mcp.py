@@ -155,12 +155,16 @@ class Mcp(HQTest):
             self.assertEqual(rpc("tasks/get", tasks=asked, taskId="x")["error"]["code"], -32601)
         called = rpc("tools/call", name="whoami", arguments={})["result"]
         self.assertFalse(called["isError"])
-        self.assertEqual(rpc("initialize", protocolVersion="2025-06-18")["error"]["code"], -32022)   # once only
-        unknown = {}
+        again = rpc("initialize", protocolVersion="2025-06-18")["error"]                       # once only
+        self.assertEqual((again["code"], again["message"]), (-32600, "already initialized"))
+        for asked in ("2025-09-01", "2099-01-01"):   # a version hq lacks: it offers its newest, the client decides
+            other = {}
+            r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                         "params": {"protocolVersion": asked}}, session=other)
+            self.assertEqual(r["result"]["protocolVersion"], "2025-11-25")
         r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                                     "params": {"protocolVersion": "2099-01-01"}}, session=unknown)
-        self.assertEqual(r["error"]["data"], {"supported": ["2026-07-28"], "requested": "2099-01-01"})
-        self.assertEqual(unknown, {})
+                                     "params": {"protocolVersion": "2025-11-25"}})       # HTTP: still refused
+        self.assertEqual(r["error"]["code"], -32022)
 
     def test_a_current_client_on_stdio_is_unchanged(self):
         session = {}

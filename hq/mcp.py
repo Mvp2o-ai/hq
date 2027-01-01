@@ -10,8 +10,8 @@ the CLI and the MCP cannot drift apart: `msg send` is the tool `msg_send`, its f
 Protocol 2026-07-28 only (modelcontextprotocol.io/specification/2026-07-28): no initialize handshake;
 `server/discover` says what hq offers, and every request carries its protocol version and the client's
 capabilities in `_meta`. Over HTTP, an `initialize` gets an error naming the version hq speaks. Over stdio, a
-client that opens with `initialize` at an older version it names (LEGACY_PROTOCOLS: Cursor's CLI) gets that
-handshake, and the same tools and resources for the rest of the connection.
+client that opens with `initialize` (Cursor's CLI does) gets that handshake at its version when hq has it
+(LEGACY_PROTOCOLS), else hq's newest of those, and the same tools and resources for the rest of the connection.
 
 msg_send and msg_reply are an MCP App (extension io.modelcontextprotocol/ui, 2026-01-26): the tool
 declares the view `ui://hq/message`, which renders the message from the result's structuredContent,
@@ -346,9 +346,11 @@ def legacy_result(parser: argparse.ArgumentParser, method: str, params: dict, se
     """A stdio connection that opened with `initialize` (an agent CLI on an older protocol, as Cursor's is):
     the same tools and resources, without 2026-07-28's per-request _meta or caching hints."""
     if method == "initialize":
+        if session.get("legacy"):
+            raise RpcError(-32600, "already initialized")
+        # Negotiation: the version asked for when hq has it, else the newest it has; the client decides.
         version = params.get("protocolVersion")
-        if version not in LEGACY_PROTOCOLS or session.get("legacy"):
-            return result_for(parser, method, params)          # the error naming the version hq speaks
+        version = version if version in LEGACY_PROTOCOLS else LEGACY_PROTOCOLS[-1]
         session["legacy"] = version
         return {"protocolVersion": version, "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS}
