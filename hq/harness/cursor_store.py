@@ -10,15 +10,18 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 
 from ..core import HQError
 
 
-def verify(cwd: str, sid: str) -> None:
-    xdg = os.getenv("XDG_CONFIG_HOME")
-    config = os.getenv("CURSOR_CONFIG_DIR") or (Path(xdg) / "cursor" if xdg else Path.home() / ".cursor")
+def verify(cwd: str, sid: str, env: Mapping[str, str] = os.environ) -> None:
+    """`env` says where the CLI keeps its config: the chat's pinned environment, not the asker's."""
+    xdg = env.get("XDG_CONFIG_HOME")
+    home = Path(env["HOME"]) if env.get("HOME") else Path.home()
+    config = env.get("CURSOR_CONFIG_DIR") or (Path(xdg) / "cursor" if xdg else home / ".cursor")
     folder = Path(cwd) / config
     workspace = hashlib.md5(cwd.encode(), usedforsecurity=False).hexdigest()
     path = folder / "chats" / workspace / sid / "store.db"
