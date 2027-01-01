@@ -9,7 +9,7 @@ import secrets
 from dataclasses import dataclass, field
 
 from . import address as addr
-from . import core, models
+from . import core
 from . import harness as harness_mod
 from .core import HQError
 
@@ -242,7 +242,6 @@ def start(title: str, description: str, max_wait: float = DEFAULT_MAX_WAIT) -> O
     me = addr.whoami()
     if me.source == "env":
         raise HQError(f"you are {me.address} (fixed at launch); only an agent you can rebind may lead.")
-    models.check_lead(me.harness, models.stored(me.harness, me.session))
     check_free([], [me.session])
     oid = _open(title, description, max_wait, "", me.project)
     lead = member_address(me.project, oid)
@@ -301,8 +300,6 @@ def adopt(title: str, description: str, members: list[dict], max_wait: float = D
     sender = by or addr.whoami().address
     lead_index = next((i for i, m in enumerate(members) if m.get("role") == "lead"), 0)
     leader = members[lead_index]
-    provider = leader.get("harness") or harness_mod.default()
-    models.check_lead(provider, models.stored(provider, leader["session"]))
     lead_project = leader["project"]
     # Validate before anything is written. hq makes every address; a member gives at most a short name.
     names = [m.get("name") for m in members]

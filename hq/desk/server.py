@@ -274,7 +274,7 @@ def _harnesses() -> list[dict]:
         except HQError:
             continue
         out.append({"name": name, "title": harness.title(name), "default": name == harness.default(),
-                    "leads": models.choices(name, True), "workers": models.choices(name, False),
+                    "lead_model": models.LEAD_DEFAULTS.get(name), "suggested_models": models.SUGGESTIONS.get(name, ()),
                     "modes": list(getattr(a, "p", {}).get("permission_modes", {})),
                     "launch": "launch" in a.can and bool(shutil.which(getattr(a, "binary", [name])[0]))})
     return out

@@ -1,11 +1,11 @@
-# Explicit choices for new HQ sessions. Omitted worker models use the harness setting.
+# Lead defaults and model suggestions. Omitted worker models use the harness setting.
 [codex]
 lead = "gpt-6.3-astra"
-workers = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
+suggestions = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
 
 [claude]
 lead = "opus"
-workers = ["opus", "sonnet"]
+suggestions = ["opus", "sonnet"]
 
 [cursor]
-workers = ["grok-4.7-medium"]
+suggestions = ["grok-4.7-medium"]

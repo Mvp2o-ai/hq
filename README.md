@@ -73,25 +73,22 @@ By hand, the same: `hq orch start --title … --description … --lead <project>
 **Leading and choosing a model.** Every lead starts from the [orchestrate skill](plugins/hq/skills/orchestrate/SKILL.md)'s
 "Create an orchestration" (its kickoff says so, however it was launched) and reads the
 [worker-selection skill](plugins/hq/skills/worker-selection/SKILL.md) at setup and at every staffing change.
-The `orch start` and `orch add` descriptions carry the same points where the choice is made. Use **New** for a lead, **+ Worker** in an orchestration
-for a new worker, or **Continue in new session** to transfer an address. The same choices are
-available in MCP and on the command line.
+The `orch start` and `orch add` descriptions carry the same points where the choice is made. Use **New** for a lead,
+**+ Worker** in an orchestration for a new worker, or **Continue in new session** to transfer an address. Choose any
+model supported by the harness with `--model`, the MCP `model` argument, or **Other model…** in the cockpit. Record
+the reason for your choice in the brief or ledger.
 
     hq orch start --title "Export" --description "Add CSV export" --lead web --harness codex --model gpt-6.3-astra
     hq orch add api --launch --brief-file api.md --harness claude --model sonnet --task-type testing --rationale bounded
     hq done "Export fixtures passed" --result passed
     hq orch verify api/export-1234 --verdict verified
 
-[The shortlist](hq/models.toml) sets the new-session options. An omitted harness uses
-`harnesses.default`. An omitted worker model leaves the provider setting intact. There is no universal
-worker preference. An omitted lead model pins the provider's approved lead. Same-provider transfers
-keep the selection when possible. Resume uses the session's stored model, including legacy sessions
-without a pin. Only Astra and Opus lead, including intake, automatic reviews and fixes, which can use
-more capacity than a lighter personal default. Cursor is worker-only. Custom harnesses outside the
-shortlist can still launch workers, but cannot launch new leads. A rejected choice never triggers
-a retry on another provider. Availability also depends on the installed CLI and account.
-For a Cursor worker, check that Cursor trusts the new worktree and choose Grok explicitly.
-Omitting the model leaves the CLI's personal model selection in effect.
+[The shortlist](hq/models.toml) offers suggestions for leads and workers. An omitted harness uses
+`harnesses.default`. New leads default to GPT-6.3 Astra in Codex and Opus in Claude, including intake,
+automatic reviews and fixes. Cursor and other harnesses without a lead default require an explicit
+model when launching a lead. An omitted worker model uses the harness setting. Resume and same-provider
+transfers reuse a stored model by default. A cross-provider transfer uses the destination's lead default
+or worker setting unless you provide a model. Availability depends on the installed CLI and account.
 
 **Local work records.** In `~/.hq/events.jsonl`, join `worker.start.seq` to `worker.sample.attempt`
 and keep the latest sample per launch. A start records harness, requested and selected model and optional

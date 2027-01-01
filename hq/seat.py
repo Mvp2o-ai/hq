@@ -11,7 +11,7 @@ import hashlib
 import os
 
 from . import address as addr
-from . import core, harness, launch, models, outcomes, projects, review
+from . import core, harness, launch, outcomes, projects, review
 from . import orch as orch_mod
 from .core import HQError
 
@@ -168,8 +168,6 @@ def seat(session: str, oid: str | None = None, project: str | None = None, name:
             raise HQError(f"{replace} is not in {o.id}; its members: {', '.join(o.members)}.")
         m = o.members[replace]
         address, role, old = replace, m.role, m.session
-        if address == o.lead:
-            models.check_lead(harness_name, models.stored(harness_name, sid))
         if old == sid:
             raise HQError(f"{sid[:8]} already holds {address}.")
     else:
@@ -274,9 +272,7 @@ def _transfer(oid: str, address: str, by: str, target: str | None, expected: str
     provider = m.harness or (was.harness if was else locate(old)[0])
     _check_source(provider, errors)
     target = target or provider
-    if target not in harness.enabled() or "launch" not in harness.adapter(target).can:
-        raise HQError(f"{target} is not enabled for launch.")
-    models.select(target, model, address == o.lead)
+    launch.select_member_model(o, m, target, model)
     previous = history(old, provider, cwd)
     source = harness.adapter(provider)
     mode = m.permission_mode

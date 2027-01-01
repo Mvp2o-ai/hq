@@ -103,14 +103,20 @@ def received_lead_kickoff(o: orch_mod.Orch, members: list[str]) -> str:
             f"you pause. {TOOLS}")
 
 
+def select_member_model(o: orch_mod.Orch, m: orch_mod.Member, provider: str, model: str | None) -> str | None:
+    inherited = None
+    if model is None and m.session and m.harness == provider:
+        inherited = m.model or models.stored(provider, m.session)
+    return models.select(provider, model, m.address == o.lead, inherited=inherited)
+
+
 def launch_member(o: orch_mod.Orch, m: orch_mod.Member, cwd: str, harness_name: str | None = None,
                   permission_mode: str | None = None, worktree: bool = True,
                   prompt: str | None = None, model: str | None = None, task_type: str | None = None,
                   rationale: str | None = None) -> harness.Session:
     """Start a member's session with its address, in its own worktree when cwd is a git repo."""
     harness_name = harness_name or harness.default()
-    inherited = m.model if m.session and m.harness == harness_name and model is None else None
-    selected = models.select(harness_name, inherited or model, m.address == o.lead)
+    selected = select_member_model(o, m, harness_name, model)
     cwd = os.path.realpath(cwd)
     if not os.path.isdir(cwd):
         raise HQError(f"no folder {cwd}.")

@@ -9,11 +9,22 @@ const STATE_LABEL={working:"Working",blocked:"Needs you",idle:"Idle",paused:"Pau
 const harnesses=()=>(S.data&&S.data.harnesses)||[];
 const harnessTitle=n=>(harnesses().find(h=>h.name===n)||{}).title||n||"";
 function modelPicker(id,lead,provider,model){
-  const options=harnesses().flatMap(h=>(lead?h.leads:[null,...h.workers]).map(m=>{
-    const selected=h.launch&&(provider?h.name===provider:h.default)&&(model?m===model:lead||!m);
-    return `<option data-provider="${esc(h.name)}" value="${esc(m||"default-"+h.name)}" data-model="${esc(m)}"${selected?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)} · ${esc(m||"Provider setting")}${h.launch?"":" (not installed)"}</option>`;
-  }));
-  return `<label>${lead?"Lead":"Worker"} model<select required id="${id}"><option value="">Choose provider and model</option>${options.join("")}</select></label>`;
+  let custom=false;
+  const options=harnesses().flatMap(h=>{
+    const current=h.launch&&(provider?h.name===provider:h.default);
+    const preferred=lead?h.lead_model:null;
+    const suggestions=h.suggested_models;
+    const option=(value,label,m,selected,other=false)=>`<option value="${esc(value)}" data-provider="${esc(h.name)}" data-model="${esc(m)}"${other?" data-other":""}${selected?" selected":""}${h.launch?"":" disabled"}>${esc(h.title)} · ${esc(label)}${h.launch?"":" (not installed)"}</option>`;
+    const list=[];
+    if(!lead||preferred)list.push(option(`${h.name}/default`,preferred?`${preferred} (default)`:"Provider setting",preferred,current&&(!model||model===preferred)));
+    for(const m of suggestions)if(m!==preferred)list.push(option(`${h.name}/model/${m}`,m,m,current&&model===m));
+    const useOther=current&&!!model&&model!==preferred&&!suggestions.includes(model);
+    custom=custom||useOther;
+    list.push(option(`${h.name}/other`,"Other model…",null,useOther,true));
+    return list;
+  });
+  return `<label>${lead?"Lead":"Worker"} model<select required id="${id}" data-model-picker><option value="">Choose provider and model</option>${options.join("")}</select></label>
+    <label ${custom?"":"hidden"}>Model ID<input class="field" id="${id}-custom" value="${esc(custom?model:"")}" ${custom?"required":""}></label>`;
 }
 function workerTag(name,label){
   const choices=ACTIONS["member.launch"].args.find(a=>a.name===name).enum;
@@ -22,7 +33,7 @@ function workerTag(name,label){
 function selection(id){
   const select=$(id);
   const choice=select.selectedOptions[0]?.dataset;
-  return {harness:choice?.provider,model:choice?.model||undefined};
+  return {harness:choice?.provider,model:choice?.other!==undefined?$(id+"-custom").value:choice?.model||undefined};
 }
 const HEALTH={"active":["active","Active"],"needs you":["needs","Needs you"],"paused":["paused","Paused"],"stalled":["stalled","Stalled"],"finished":["done","Finished"],"received":["received","Received"]};
 const NEUTRAL={bg:"#1b2331",fg:"#e8edf4",cursor:"#e8edf4"};
@@ -582,7 +593,14 @@ function updateModeChoices(){
   for(const option of select.options)option.disabled=!!(option.value&&modes?.length&&!modes.includes(option.value));
   if(select.selectedOptions[0]?.disabled)select.value="";
 }
-document.addEventListener("change",e=>{if(e.target.id==="new-harness")updateModeChoices()});
+document.addEventListener("change",e=>{
+  const select=e.target;
+  if(!select.hasAttribute("data-model-picker"))return;
+  const input=$(`#${select.id}-custom`);
+  input.required=select.selectedOptions[0]?.hasAttribute("data-other")||false;
+  input.parentElement.hidden=!input.required;
+  if(select.id==="new-harness")updateModeChoices();
+});
 function overlay(){
   const o=$("#overlay"),want=S.pal?"pal":S.dlg?.session?S.dlg.session+":"+!!S.dlg.busy:S.dlg?.add|| (S.dlg?"dlg":"");
   if(o._want!==want){o.innerHTML=S.pal?palette():S.dlg?dialog():"";o._want=want;if($("#new-harness"))updateModeChoices()}
