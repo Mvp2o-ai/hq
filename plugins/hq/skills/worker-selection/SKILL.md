@@ -6,7 +6,8 @@ description: Use at HQ orchestration setup and before choosing each worker, acro
 # Choose a worker
 
 Astra or Opus leads. Decide whether another worker would help and how you will verify the output.
-Choose deliberately across available providers for each assignment, even when the lead uses a
+Honor the user's and project's provider and model requirements. If a provider is required, name
+it explicitly at launch. Otherwise consider all available providers, even when the lead uses a
 different one. Consider ambiguity, risk, reasoning needs, capability and how easily you can detect
 mistakes. Reliable checks can make a lighter worker a good fit even for difficult work. Use stronger
 reasoning when warranted. Reconsider the choice if the scope changes.
