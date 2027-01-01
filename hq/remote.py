@@ -1,6 +1,7 @@
 """`hq mcp --http`: hq's MCP over Streamable HTTP, behind OAuth, for one person. Standard library only.
 
-The same tools as stdio (hq/mcp.py `handle`), at POST /mcp, on protocol 2026-07-28. ngrok (or any tunnel) puts
+The same tools as stdio (hq/mcp.py `handle`), at POST /mcp, on protocol 2026-07-28, plus MCP Tasks for ask and
+msg_send's await_reply (hq/tasks.py). ngrok (or any tunnel) puts
 it on the internet at `mcp.url`; it listens on 127.0.0.1 only. As a part (hq/parts.py) it brings the job
 `mcp`: `hq service start mcp` keeps it running. Callers act as the person: their address is
 the person's handle, as in the cockpit.
@@ -447,7 +448,7 @@ Only {html.escape(", ".join(sorted(ALLOWED)))} can sign in.</p>
 
     def rpc(self, message) -> dict | None:
         with self.calls:
-            return mcp.handle(self.parser, message)
+            return mcp.handle(self.parser, message, tasks=True)
 
 
 def handler(remote: Remote):

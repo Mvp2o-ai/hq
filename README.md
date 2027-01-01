@@ -185,6 +185,11 @@ sign in. Put it on the internet with a tunnel (`ngrok http 4710 --url <your doma
 with, which takes client registration). Only the addresses in `ALLOWED` in `hq/remote.py` can sign in; a
 connection lasts 12 hours, then asks again. `hq service start mcp` keeps it running.
 
+Over HTTP, a client that supports MCP Tasks (`io.modelcontextprotocol/tasks`) gets a task back from `ask`,
+and from `msg_send` with `await_reply`. The task completes with the answer, or with the first reply to
+that message, so the app can bring the answer into the chat that asked without polling hq's tools.
+Cancelling the task withdraws the question. Other clients, and agents over stdio, get the usual receipt.
+
 ## Project colors
 
 Each repo you work in takes the next of 20 high-contrast colors and keeps it. Ask your agent to change
