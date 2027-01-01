@@ -280,4 +280,5 @@ def fix_kickoff(f: orch_mod.Orch, o: orch_mod.Orch) -> str:
             f"reach you as messages meanwhile: check them the same way, and if they change the fix, file a new ask "
             f"with `supersedes` for the old one. On Go: ship it the normal way for "
             f"this repo (develop, then main, verify the deploy, clean up), then `done`. On Not needed: `done` with "
-            f"that as the summary. {TOOLS}")
+            f"that as the summary. If the fix needs another agent, choose it with the worker-selection skill and verify "
+            f"its work yourself. {TOOLS}")

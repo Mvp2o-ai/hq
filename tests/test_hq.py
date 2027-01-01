@@ -623,6 +623,11 @@ class Orchestrations(HQTest):
         self.assertEqual(o["lead"], f"hub/{oid}")
         with self.agent("studio", "s-cf"):
             self.assertEqual(self.as_json("whoami")["address"], f"studio/{oid}")
+        # the adopted lead never had a lead's kickoff: the entry point reaches it by mail, not the caller
+        [brief] = [e for e in core.events() if e.get("kind") == "message" and e.get("seq") == data["lead_brief"]]
+        self.assertEqual(brief["to"], f"hub/{oid}")
+        for words in ("Create an orchestration", "worker-selection skill", "orch_verify"):
+            self.assertIn(words, brief["body"])
 
     def test_a_stopped_session_is_adopted_with_its_project_folder_so_a_wake_resumes_it(self):
         dev = Path(self.tmp.name, "dev")
@@ -2394,7 +2399,8 @@ class Reviews(HQTest):
         self.assertFalse(orch_mod.get(r.id).active, "the review ended")
         kickoff = self.fake.launched[launched]["prompt"]
         self.assertEqual(self.fake.launched[launched]["cwd"], str(repo))
-        for rule in ("Go?", "Not needed", "No commits to shared branches, pushes, deploys or releases yet", "worktree"):
+        for rule in ("Go?", "Not needed", "No commits to shared branches, pushes, deploys or releases yet", "worktree",
+                     "worker-selection skill"):
             self.assertIn(rule, kickoff)
         with self.agent("studio", self.fake_session(fix)):
             self.assertIn("never checks the file size", self.hq("msg", "read"))

@@ -272,9 +272,13 @@ def cmd_orch_adopt(args):
                 folder = projects.where(m["project"])
                 m["cwd"] = str(folder) if folder else None
     o = orch_mod.adopt(args.title, args.description, members, parse_duration(args.max_wait))
-    out(args, {"id": o.id, "members": list(o.members)},
+    # The adopted lead never got a lead's kickoff: it gets the same entry point by mail.
+    rec, _ = bus.send(o.lead, f"You lead: {o.title}", f"Your session now leads \"{o.title}\" ({o.id}) as {o.lead}, "
+                      f"with {len(o.members) - 1} other member(s): see `orch_show`. {launch.LEAD_START}", orch=o.id)
+    out(args, {"id": o.id, "members": list(o.members), "lead_brief": rec["seq"]},
         f"adopted {o.id}: {o.title}\n" + "\n".join(f"  {m.address} ({m.role}) session {m.session}"
-                                                    for m in o.members.values()))
+                                                    for m in o.members.values())
+        + f"\n  the lead was sent the orchestrate entry point as {rec['seq']}")
 
 
 def cmd_orch_receive(args):
