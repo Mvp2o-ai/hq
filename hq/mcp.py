@@ -260,10 +260,16 @@ def _no_cursor(params: dict) -> None:
 
 
 def _tools_call(parser: argparse.ArgumentParser, params: dict, tasks: bool) -> dict:
-    name, args = params.get("name", ""), dict(params.get("arguments") or {})
-    wait = False
+    name, args = params.get("name", ""), params.get("arguments")
+    if args is None:
+        args = {}
+    if not isinstance(args, dict):
+        raise RpcError(INVALID_PARAMS, "arguments is an object")
+    args, wait = dict(args), False
     if tasks and name == "msg_send" and "await_reply" in args:
-        wait = bool(args.pop("await_reply"))
+        wait = args.pop("await_reply")
+        if not isinstance(wait, bool):
+            raise RpcError(INVALID_PARAMS, "await_reply is a boolean")
         if wait and not tasks_mod.declared(params):
             raise RpcError(*tasks_mod.missing_capability())      # before anything is sent
         if wait and args.get("to") == "all":

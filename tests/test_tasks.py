@@ -187,6 +187,50 @@ class Tasks(HQTest):
         self.assertEqual(self.rpc("tasks/get", PLAIN, taskId=task_id)["error"]["code"], -32021)
         self.assertEqual(self.rpc("tasks/update", taskId=task_id, inputResponses={})["result"]["resultType"], "complete")
 
+    def test_a_finished_tasks_result_is_a_complete_tool_result(self):
+        asked = self.call("ask", question="Which colour?", to=self.studio)["result"]
+        sent = self.call("msg_send", to=self.hub, title="Q", body="q", await_reply=True)["result"]
+        self.assertEqual(self.get(asked["taskId"])["statusMessage"],
+                         f"Waiting for {self.studio} to answer question {self.ref(asked['taskId'])}.")
+        self.assertEqual(self.get(sent["taskId"])["statusMessage"],
+                         f"Waiting for {self.hub} to reply to message {self.ref(sent['taskId'])}.")
+        with self.agent("studio", "cf-s"):
+            self.hq("answer", str(self.ref(asked["taskId"])), "blue")
+        self.reply("hub", "lead-s", self.ref(sent["taskId"]), "done")
+        for task_id in (asked["taskId"], sent["taskId"]):
+            got = self.get(task_id)
+            self.assertEqual(got["resultType"], "complete")                  # tasks/get's own
+            self.assertEqual(got["result"]["resultType"], "complete")        # and the tool result inside it
+            self.assertFalse(got["result"]["isError"])
+
+    def test_bad_arguments_are_refused_before_anything_is_sent(self):
+        before = len(core.events())
+        for wait in ("false", "true", 1, None):
+            error = self.call("msg_send", to=self.hub, title="Hi", body="x", await_reply=wait)["error"]
+            self.assertEqual(error["code"], -32602, wait)
+        for http in (True, False):
+            with self.person():
+                error = self.rpc("tools/call", http=http, name="msg_send", arguments=["to", self.hub])["error"]
+            self.assertEqual(error["code"], -32602)
+        self.assertEqual(len(core.events()), before)
+        # Tasks is declared only by an extensions map holding a Tasks object
+        for caps in ({"extensions": [tasks.EXTENSION]}, {"extensions": {tasks.EXTENSION: True}}, {"tasks": {}}, []):
+            meta = {**PLAIN, "io.modelcontextprotocol/clientCapabilities": caps}
+            self.assertFalse(tasks.declared({"_meta": meta}), caps)
+            self.assertEqual(self.call("ask", meta, question="Go?")["result"]["resultType"], "complete")
+
+    def test_an_answer_written_before_a_cancel_is_the_end(self):
+        task_id = self.call("ask", question="Go?", to=self.studio)["result"]["taskId"]
+        seq = self.ref(task_id)
+        # verbs._close writes the answer, then the ask.closed: a cancel landing between them
+        core.append({"kind": "message", "from": self.studio, "to": address.HUMAN, "title": "Answer", "body": "go",
+                     "answers": seq, "orch": self.oid})
+        self.rpc("tasks/cancel", taskId=task_id)
+        core.append({"kind": "ask.closed", "from": self.studio, "ref": seq, "answers": seq})
+        got = self.get(task_id)
+        self.assertEqual((got["status"], got["result"]["structuredContent"]["body"]), ("completed", "go"))
+        self.assertFalse([e for e in core.events() if e.get("withdraws") == seq])     # no withdrawal was written
+
     def test_polling_slows_as_the_wait_grows(self):
         start = core.now()
         task_id = self.call("ask", question="Go?")["result"]["taskId"]
