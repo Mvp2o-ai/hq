@@ -133,6 +133,56 @@ class Mcp(HQTest):
         other["params"]["_meta"] = {**META, "io.modelcontextprotocol/protocolVersion": "2025-11-25"}
         self.assertEqual(mcp.handle(self.parser, other)["error"]["code"], -32022)
 
+    def test_a_stdio_client_may_open_with_an_older_initialize(self):
+        session = {}
+        def rpc(method, mid=1, tasks=False, **params):
+            return mcp.handle(self.parser, {"jsonrpc": "2.0", "id": mid, "method": method, "params": params},
+                              tasks=tasks, session=session)
+        r = rpc("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo={"name": "cursor"})["result"]
+        self.assertEqual(r["protocolVersion"], "2025-06-18")
+        self.assertEqual(r["capabilities"], {"tools": {}, "resources": {}})   # no Tasks, no extensions
+        self.assertNotIn("tasks", json.dumps(r))
+        self.assertEqual(r["serverInfo"]["name"], "hq")
+        self.assertIsNone(mcp.handle(self.parser, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session=session))
+        self.assertEqual(rpc("ping")["result"], {})
+        listed = rpc("tools/list")["result"]
+        self.assertIn("whoami", {t["name"] for t in listed["tools"]})
+        self.assertNotIn("resultType", listed)
+        self.assertNotIn("ttlMs", listed)
+        for asked in (False, True):           # a legacy connection never gets Tasks, even if a caller asked
+            sent = next(t for t in rpc("tools/list", tasks=asked)["result"]["tools"] if t["name"] == "msg_send")
+            self.assertNotIn("await_reply", sent["inputSchema"]["properties"])
+            self.assertEqual(rpc("tasks/get", tasks=asked, taskId="x")["error"]["code"], -32601)
+        called = rpc("tools/call", name="whoami", arguments={})["result"]
+        self.assertFalse(called["isError"])
+        self.assertEqual(rpc("initialize", protocolVersion="2025-06-18")["error"]["code"], -32022)   # once only
+        unknown = {}
+        r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                     "params": {"protocolVersion": "2099-01-01"}}, session=unknown)
+        self.assertEqual(r["error"]["data"], {"supported": ["2026-07-28"], "requested": "2099-01-01"})
+        self.assertEqual(unknown, {})
+
+    def test_a_current_client_on_stdio_is_unchanged(self):
+        session = {}
+        r = mcp.handle(self.parser, request("server/discover"), session=session)["result"]
+        self.assertEqual(r["supportedVersions"], ["2026-07-28"])
+        self.assertEqual(r["resultType"], "complete")
+        bare = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+        self.assertEqual(mcp.handle(self.parser, bare, session=session)["error"]["code"], -32602)
+        self.assertEqual(session, {})
+
+    def test_the_real_server_answers_an_initialize_then_serves_tools(self):
+        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2025-06-18", "capabilities": {}}},
+                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}]
+        out = subprocess.run([sys.executable, "-m", "hq", "mcp"], cwd=ROOT, capture_output=True, text=True,
+                             input="".join(json.dumps(l) + "\n" for l in lines), timeout=60,
+                             env=dict(os.environ)).stdout.splitlines()
+        first, second = (json.loads(l) for l in out)
+        self.assertEqual(first["result"]["protocolVersion"], "2025-06-18")
+        self.assertTrue(second["result"]["tools"])
+
     def test_a_request_without_its_meta_is_malformed(self):
         r = mcp.handle(self.parser, {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
         self.assertEqual(r["error"]["code"], -32602)

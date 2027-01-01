@@ -9,7 +9,9 @@ the CLI and the MCP cannot drift apart: `msg send` is the tool `msg_send`, its f
 
 Protocol 2026-07-28 only (modelcontextprotocol.io/specification/2026-07-28): no initialize handshake;
 `server/discover` says what hq offers, and every request carries its protocol version and the client's
-capabilities in `_meta`. An `initialize` gets an error naming the version hq speaks.
+capabilities in `_meta`. Over HTTP, an `initialize` gets an error naming the version hq speaks. Over stdio, a
+client that opens with `initialize` at an older version it names (LEGACY_PROTOCOLS: Cursor's CLI) gets that
+handshake, and the same tools and resources for the rest of the connection.
 
 msg_send and msg_reply are an MCP App (extension io.modelcontextprotocol/ui, 2026-01-26): the tool
 declares the view `ui://hq/message`, which renders the message from the result's structuredContent,
@@ -38,6 +40,8 @@ from . import __version__
 from . import tasks as tasks_mod
 
 PROTOCOL = "2026-07-28"
+# Older versions a stdio client may open with `initialize` (Cursor's CLI does); HTTP speaks PROTOCOL only.
+LEGACY_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 UI_MIME = "text/html;profile=mcp-app"
 VIEW_URI = "ui://hq/message"
@@ -338,15 +342,39 @@ def result_for(parser: argparse.ArgumentParser, method: str, params: dict, tasks
     raise RpcError(METHOD_NOT_FOUND, f"no method {method}")
 
 
-def handle(parser: argparse.ArgumentParser, message, tasks: bool = False) -> dict | None:
+def legacy_result(parser: argparse.ArgumentParser, method: str, params: dict, session: dict) -> dict:
+    """A stdio connection that opened with `initialize` (an agent CLI on an older protocol, as Cursor's is):
+    the same tools and resources, without 2026-07-28's per-request _meta or caching hints."""
+    if method == "initialize":
+        version = params.get("protocolVersion")
+        if version not in LEGACY_PROTOCOLS or session.get("legacy"):
+            return result_for(parser, method, params)          # the error naming the version hq speaks
+        session["legacy"] = version
+        return {"protocolVersion": version, "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS}
+    if method == "ping":
+        return {}
+    result = result_for(parser, method, {**params, "_meta": {"io.modelcontextprotocol/protocolVersion": PROTOCOL,
+                                                             "io.modelcontextprotocol/clientCapabilities": {}}})
+    return {k: v for k, v in result.items() if k not in ("ttlMs", "cacheScope")}
+
+
+def handle(parser: argparse.ArgumentParser, message, tasks: bool = False,
+           session: dict | None = None) -> dict | None:
+    """`session`: the state of one stdio connection (None over HTTP, where every request stands alone). A
+    connection that opened with an older `initialize` never gets Tasks: only HTTP passes `tasks`."""
     if not isinstance(message, dict) or not isinstance(message.get("method", ""), str):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
     method, mid = message.get("method"), message.get("id")
     if method is None:
         return None              # a response: hq sends no requests, so there is nothing it answers
     if mid is None:
-        return None              # a notification (cancelled): each call here finishes before the next is read
+        return None              # a notification (cancelled, initialized): each call finishes before the next is read
+    legacy = session is not None and (session.get("legacy") or method == "initialize")
     try:
+        if legacy:
+            return {"jsonrpc": "2.0", "id": mid,
+                    "result": legacy_result(parser, method, message.get("params") or {}, session)}
         result = result_for(parser, method, message.get("params") or {}, tasks)
     except RpcError as exc:
         error = {"code": exc.code, "message": str(exc)}
@@ -365,11 +393,12 @@ def serve() -> None:
     # child processes print can land in the protocol stream.
     stdout = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
+    session: dict = {}
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
-            reply = handle(parser, json.loads(line))
+            reply = handle(parser, json.loads(line), session=session)
         except json.JSONDecodeError:
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
         if reply is not None:
