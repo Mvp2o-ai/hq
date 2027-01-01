@@ -233,14 +233,17 @@ class CursorTest(unittest.TestCase):
         self.assertIn("Never run `hq wait`", launch.for_harness(launch.TOOLS, "cursor"))
 
     def test_a_chat_keeps_its_model_on_every_turn(self):
-        session = self.start("hold", model="grok-test", permission_mode="plan")
+        model = "grok-4.7-medium"
+        session = self.start("hold", model=model, permission_mode="plan")
         self.assertEqual(self.agent.ring(session, "queued"), "queued")
         (self.home / "release").touch()
         self.idle()
         self.agent.ring(self.idle(), "rung")
         self.idle()
-        self.assertEqual({tuple(c["options"]) for c in self.calls()}, {("--mode", "plan", "--model", "grok-test")})
-        self.assertEqual(len([c for c in self.calls() if c["event"] == "start"]), 3)
+        self.agent.resume(session.session, "resume", session.cwd)
+        self.idle()
+        self.assertEqual({tuple(c["options"]) for c in self.calls()}, {("--mode", "plan", "--model", model)})
+        self.assertEqual(len([c for c in self.calls() if c["event"] == "start"]), 4)
         self.agent.p = {**self.agent.p, "options": {}}
         with self.assertRaisesRegex(HQError, "cannot choose a model"):
             self.start("hello", model="grok-test")

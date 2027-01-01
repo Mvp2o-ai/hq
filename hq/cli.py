@@ -160,7 +160,8 @@ def cmd_orch_start(args):
         _start_with_lead(args)
         return
     for flag in ("member", "cwd", "brief", "brief_file", "harness", "model", "permission_mode"):
-        if getattr(args, flag):
+        value = getattr(args, flag)
+        if value or (flag == "model" and value is not None):
             raise HQError(f"--{flag.replace('_', '-')} goes with --lead (a new lead session). Leading it yourself, "
                           "add members with `hq orch add`.")
     o = orch_mod.start(args.title, args.description, parse_duration(args.max_wait))
@@ -185,7 +186,7 @@ def _start_with_lead(args):
 
 
 def cmd_orch_add(args):
-    if not args.launch and any((args.model, args.task_type, args.rationale)):
+    if not args.launch and (args.model is not None or args.task_type or args.rationale):
         raise HQError("--model, --task-type and --rationale require --launch.")
     if args.launch:
         if args.role == "lead":
@@ -796,7 +797,8 @@ def build_parser() -> argparse.ArgumentParser:
     orch = sub.add_parser("orch", help="start, add to, adopt, show and end orchestrations").add_subparsers(
         dest="orch_cmd", metavar="<orch command>")
     sp = cmd(orch, "start", cmd_orch_start, "start an orchestration for a request from the person or an agent: "
-             "you lead it (one agent is fine), or --lead <project> launches a new Astra or Opus lead there and "
+             "you lead it (one agent is fine), or --lead <project> launches a new lead there "
+             "(Astra or Opus by default; --model overrides) and "
              "you need not be in it. Set the outcome and why it matters, the scope, who decides what across "
              "projects, and the evidence of success; the lead staffs the smallest capable team and verifies the "
              "work itself (orchestrate skill)", True)
@@ -810,8 +812,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--cwd", help="with --lead: the lead project's folder, when hq can't find it")
     sp.add_argument("--brief", help="with --lead: the lead's first message (the request, and what you know)")
     sp.add_argument("--brief-file")
-    sp.add_argument("--model", choices=list(models.LEADS.values()), help="with --lead, matching the harness")
-    sp.add_argument("--harness", choices=list(models.LEADS), help="with --lead; default: harnesses.default in config.toml")
+    sp.add_argument("--model", help=f"with --lead. Defaults: {models.DEFAULTS_HELP}. Other harnesses require a model. "
+                    + models.MODEL_HELP)
+    sp.add_argument("--harness", choices=harness.names(), help="with --lead; default: harnesses.default in config.toml")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
                     help="with --lead; default: the harness's own setting")
     sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff. At setup or "
@@ -830,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--brief", help="sent to the member as its first message")
     sp.add_argument("--brief-file")
     sp.add_argument("--launch", action="store_true")
-    sp.add_argument("--model", choices=models.ALL, help="with --launch, matching the harness. Omit for the harness setting")
+    sp.add_argument("--model", help="with --launch. Omit for the harness setting. " + models.MODEL_HELP)
     sp.add_argument("--task-type", choices=outcomes.TASKS, help="worker task category")
     sp.add_argument("--rationale", choices=outcomes.REASONS, help="why this worker fits")
     sp.add_argument("--no-worktree", action="store_true",
@@ -856,7 +859,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("address", help="the member's full address")
     sp.add_argument("--orch", help="default: your orchestration")
     sp.add_argument("--harness", choices=harness.names(), help="destination provider, default: current provider")
-    sp.add_argument("--model", choices=models.ALL, help="destination model")
+    sp.add_argument("--model", help=f"destination model. Omit to keep the model within the same harness. "
+                    f"Lead defaults: {models.DEFAULTS_HELP}. " + models.MODEL_HELP)
     sp.add_argument("--session", help="only transfer if this is still the previous session id")
     sp = cmd(orch, "adopt", cmd_orch_adopt, "record sessions that already exist as one orchestration", True)
     sp.add_argument("--title", required=True)

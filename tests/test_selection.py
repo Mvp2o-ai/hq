@@ -13,7 +13,7 @@ from hq.core import HQError
 class Selection(HQTest):
     def setUp(self):
         super().setUp()
-        self.hosts = {name: Provider(name) for name in models.WORKERS}
+        self.hosts = {name: Provider(name) for name in models.SUGGESTIONS}
         harness.ADAPTERS.update(self.hosts)
         self.fake = self.hosts["claude"]
         self.parser = cli.build_parser()
@@ -26,25 +26,33 @@ class Selection(HQTest):
         self.assertFalse(failed, text)
         return text
 
-    def test_mcp_choices_and_launch(self):
+    def test_mcp_accepts_explicit_models_for_leads_and_workers(self):
         props = {t["name"]: t["inputSchema"]["properties"] for t in mcp.tools(self.parser)}
-        self.assertEqual(set(props["orch_start"]["model"]["enum"]), {"opus", "gpt-6.3-astra"})
-        self.assertEqual(set(props["orch_add"]["model"]["enum"]), set(models.ALL))
-        self.call("orch_start", lead="web", title="title", description="brief", cwd=self.tmp.name,
-                  harness="codex", model="gpt-6.3-astra")
-        provider = self.hosts["codex"]
-        self.assertEqual(provider.launched[0]["model"], "gpt-6.3-astra")
-        self.assertIn("worker-selection", provider.launched[0]["prompt"])
-        oid = self.events("orch.start")[0]["orch"]
-        for name, choices in models.WORKERS.items():
-            for i, model in enumerate(choices):
-                self.call("orch_add", project=name, name=f"test{i}", orch=oid, launch=True,
-                          harness=name, model=model, cwd=self.tmp.name, task_type="review", rationale="high-risk")
-                self.assertEqual(self.hosts[name].launched[-1]["model"], model)
+        for tool in ("orch_start", "orch_add", "orch_transfer"):
+            self.assertEqual(props[tool]["model"]["type"], "string")
+            self.assertNotIn("enum", props[tool]["model"])
+            self.assertIn("grok-4.7-medium", props[tool]["model"]["description"])
+        for name, model in (("codex", "gpt-6-sol"), ("codex", "gpt-6-luna"), ("claude", "sonnet"),
+                            ("claude", "claude-sonnet-5-5"), ("cursor", "grok-4.7-medium")):
+            with self.subTest(harness=name, model=model):
+                self.call("orch_start", lead="web", title="title", description="brief", cwd=self.tmp.name,
+                          harness=name, model=model)
+                self.assertIn("worker-selection", self.hosts[name].launched[-1]["prompt"])
+                oid = self.events("orch.start")[-1]["orch"]
+                self.assert_pin(oid, name, model)
+                self.call("orch_add", project="api", orch=oid, launch=True, harness=name, model=model,
+                          cwd=self.tmp.name, task_type="review", rationale="high-risk")
+                self.assert_pin(oid, name, model)
                 start = self.events("worker.start")[-1]
-                self.assertEqual((start["requested"], start["model"], start["task"], start["rationale"]),
-                                 (model, model, "review", "high-risk"))
-                self.assertEqual(orch.get(oid).members[start["address"]].attempt, start["seq"])
+                self.assertEqual((start["task"], start["rationale"]), ("review", "high-risk"))
+
+    def assert_pin(self, oid, name, model):
+        start = self.events("worker.start")[-1]
+        self.assertEqual((start["harness"], start["requested"], start["model"]), (name, model, model))
+        member = orch.get(oid).members[start["address"]]
+        self.assertEqual((member.attempt, member.model), (start["seq"], model))
+        self.assertEqual(models.stored(name, member.session), model)
+        self.assertEqual(self.hosts[name].launched[-1]["model"], model)
 
     def test_every_lead_start_names_the_entry_point_and_staffing(self):
         """A lead gets the one entry point however it starts: launched, received, taken over or transferred."""
@@ -93,41 +101,22 @@ class Selection(HQTest):
         self.assertIn("reassess", cli.build_parser()._subparsers._group_actions[0].choices["orch"]
                       ._subparsers._group_actions[0].choices["add"].format_help())
 
-    def test_sol_is_a_codex_worker_only_and_is_pinned_on_launch_and_resume(self):
-        self.assertIn("gpt-6.2-sol", models.choices("codex", False))
-        self.assertNotIn("gpt-6.2-sol", models.choices("codex", True))
-        oid = self.start_orch()
-        self.call("orch_add", project="web", orch=oid, launch=True, cwd=self.tmp.name, harness="codex",
-                  model="gpt-6.2-sol", task_type="review", rationale="independent-check")
-        m = orch.get(oid).members["web/" + oid]
-        self.assertEqual((m.harness, m.model, self.hosts["codex"].launched[-1]["model"]),
-                         ("codex", "gpt-6.2-sol", "gpt-6.2-sol"))
-        self.assertEqual(models.stored("codex", m.session), "gpt-6.2-sol")
-        self.transcript("codex", m.session, dict(type="user"))
-        seat.continue_member(oid, m.address)                       # same provider: keeps Sol
-        self.assertEqual(self.hosts["codex"].launched[-1]["model"], "gpt-6.2-sol")
-        for wrong in (dict(harness="claude", model="gpt-6.2-sol"), dict(harness="cursor", model="gpt-6.2-sol")):
-            args = dict(project="api", orch=oid, launch=True, cwd=self.tmp.name, **wrong)
-            self.assertTrue(mcp.call(self.parser, "orch_add", args)[1])   # refused, never moved to another provider
-        with self.assertRaisesRegex(HQError, "worker-only|Unsupported"):
-            models.select("codex", "gpt-6.2-sol", True)
-
     def test_invalid_choices_do_not_create_work_or_briefs(self):
-        for h, m in (("cursor", None), ("claude", "sonnet"), ("codex", "gpt-6-luna"),
-                     ("codex", "opus"), ("claude", "gpt-6.3-astra")):
-            args = dict(lead="web", title="t", description="d", cwd=self.tmp.name, harness=h)
-            if m:
-                args["model"] = m
-            self.assertTrue(mcp.call(self.parser, "orch_start", args)[1])
+        for model in ("", "has spaces", "sonnet\n", "model;echo", "model$(echo)", "model|echo"):
+            args = dict(lead="web", title="t", description="d", cwd=self.tmp.name, harness="claude", model=model)
+            error, failed, _ = mcp.call(self.parser, "orch_start", args)
+            self.assertTrue(failed)
+            self.assertIn("Invalid model ID", error)
         self.assertFalse(core.events())
+        self.assertFalse(self.fake.launched)
         oid = self.start_orch()
         before = core.events()
-        for change in (dict(model="gpt-6-luna"), dict(model="unknown"), dict(launch=False, model="opus"),
-                       dict(rationale="secret"), dict(role="lead"), dict(harness="cursor", model="sonnet")):
+        for change in (dict(model="m & m"), dict(model=""), dict(launch=False, model="opus"),
+                       dict(rationale="secret"), dict(role="lead")):
             args = dict(project="api", orch=oid, launch=True, cwd=self.tmp.name, brief="secret", harness="claude")
             self.assertTrue(mcp.call(self.parser, "orch_add", {**args, **change})[1])
         self.assertEqual(core.events(), before)
-        with patch.object(harness, "enabled", return_value=["codex"]), self.assertRaises(HQError):
+        with patch.object(harness, "enabled", return_value=["codex"]), self.assertRaisesRegex(HQError, "not enabled"):
             models.select("claude", "opus", True)
 
     def test_worker_omission_keeps_harness_and_model_settings(self):
@@ -163,32 +152,38 @@ class Selection(HQTest):
         self.assertEqual(self.events("worker.verification")[-1]["attempt"], sample["attempt"])
         self.assertIn("lead check: verified", self.hq("orch", "show", oid))
 
-    def test_top_tier_default_and_cockpit(self):
+    def test_lead_defaults_and_cockpit_overrides(self):
         with patch("hq.projects.known", return_value=[dict(repo="web", path=self.tmp.name)]):
-            data = actions.run("orch.start", dict(title="t", description="d", lead="web"))
-            self.assertIsNone(self.events("worker.start")[0]["requested"])
-            self.assertEqual(self.fake.launched[0]["model"], "opus")
+            for provider, model in (("codex", "gpt-6.3-astra"), ("claude", "opus")):
+                with patch.object(harness, "default", return_value=provider):
+                    data = actions.run("orch.start", dict(title="t", description="d", lead="web"))
+                self.assertIsNone(self.events("worker.start")[-1]["requested"])
+                self.assertEqual(self.hosts[provider].launched[-1]["model"], model)
             args = dict(orch=data["orch"], name="qa", project="web", brief="check", harness="codex")
-            with self.assertRaises(HQError):
-                actions.run("member.launch", dict(args, model="sonnet"))
-            result = actions.run("member.launch", dict(args, model="gpt-6-luna"))
+            result = actions.run("member.launch", dict(args, model="vendor/model:latest"))
             m = orch.get(data["orch"]).members[result["member"]]
-            self.assertEqual(m.model, "gpt-6-luna")
+            self.assertEqual(m.model, "vendor/model:latest")
             self.assertEqual(self.hosts["codex"].launched[-1]["model"], m.model)
-            with self.assertRaises(HQError):
-                actions.run("orch.start", dict(title="t", description="d", lead="web", harness="cursor"))
+            cursor = dict(title="t", description="d", lead="web", harness="cursor")
+            before = core.events()
+            with self.assertRaisesRegex(HQError, "cursor has no default lead model.*--model"):
+                actions.run("orch.start", cursor)
+            self.assertEqual(core.events(), before)
+            data = actions.run("orch.start", dict(cursor, model="grok-4.7-medium"))
+            self.assert_pin(data["orch"], "cursor", "grok-4.7-medium")
 
-    def test_cursor_cannot_take_a_lead_seat(self):
+    def test_existing_cursor_sessions_can_lead(self):
         oid = self.start_orch()
-        self.hosts["cursor"].live["existing"] = "idle"
-        before = core.events()
-        with self.assertRaisesRegex(HQError, "worker-only"):
-            seat.seat("existing", oid, replace=orch.get(oid).lead)
-        with self.assertRaisesRegex(HQError, "worker-only"):
-            orch.adopt("t", "d", [dict(project="web", harness="cursor", session="existing")])
-        with patch.dict(os.environ, HQ_CURSOR_SESSION_ID="existing"), self.assertRaisesRegex(HQError, "worker-only"):
-            orch.start("t", "d")
-        self.assertEqual(core.events(), before)
+        self.hosts["cursor"].live["seated"] = "idle"
+        self.transcript("claude", "lead-s", dict(type="user"))
+        seat.seat("seated", oid, replace=orch.get(oid).lead)
+        self.assertEqual(orch.get(oid).members[orch.get(oid).lead].session, "seated")
+        adopted = orch.adopt("t", "d", [dict(project="web", harness="cursor", session="adopted")])
+        self.assertEqual(adopted.members[adopted.lead].harness, "cursor")
+        with patch.dict(os.environ, HQ_CURSOR_SESSION_ID="self-led"):
+            started = orch.start("t", "d")
+        self.assertEqual(started.members[started.lead].session, "self-led")
+        self.assertFalse(self.hosts["cursor"].launched)
 
     def test_transfer_inherits_only_within_provider_and_ends_old_attempt(self):
         oid = self.start_orch()
@@ -205,28 +200,48 @@ class Selection(HQTest):
         samples = self.events("worker.sample")
         self.assertEqual([s["status"] for s in samples], ["transferred", "transferred"])
         self.assertNotEqual(samples[0]["attempt"], samples[1]["attempt"])
-        with self.assertRaisesRegex(HQError, "worker-only"):
-            seat.continue_member(oid, orch.get(oid).lead, target="cursor")
 
-    def test_override_cannot_widen_or_drop_a_model(self):
+    def test_lead_transfer_inherits_uses_destination_default_or_requires_override(self):
+        data = self.as_json("orch", "start", "--lead", "web", "--title", "t", "--description", "d",
+                            "--cwd", self.tmp.name, "--harness", "cursor", "--model", "grok-4.7-medium")
+        oid, lead = data["id"], data["lead"]
+        self.transcript("cursor", data["session"], dict(type="user"))
+        live, _ = seat.continue_member(oid, lead)
+        self.assertEqual(self.hosts["cursor"].launched[-1]["model"], "grok-4.7-medium")
+        self.assertIsNone(self.events("worker.start")[-1]["requested"])
+        self.transcript("cursor", live.session, dict(type="user"))
+        live, _ = seat.continue_member(oid, lead, target="codex")
+        self.assertEqual(self.hosts["codex"].launched[-1]["model"], "gpt-6.3-astra")
+        self.transcript("codex", live.session, dict(type="user"))
+        before = core.events()
+        with self.assertRaisesRegex(HQError, "cursor has no default lead model"):
+            seat.continue_member(oid, lead, target="cursor")
+        with self.assertRaisesRegex(HQError, "Invalid model ID"):
+            seat.continue_member(oid, lead, target="cursor", model="bad model")
+        self.assertEqual(core.events(), before)
+        with patch.dict(os.environ, HQ_ADDRESS=lead):
+            self.call("orch_transfer", address=lead, orch=oid, harness="claude", model="claude-sonnet-5-5")
+        self.assert_pin(oid, "claude", "claude-sonnet-5-5")
+
+    def test_adapter_must_support_pinning_and_cursor_still_needs_a_default(self):
         folder = core.home() / "harnesses"
         folder.mkdir()
         (folder / "cursor.toml").write_text('can=["launch"]\n[models]\nlead="grok-test"\n')
         (folder / "claude.toml").write_text('can=["launch"]\n[options]\nmodel = []\n')   # overlays: drop it outright
         with patch.dict(harness.ADAPTERS, {}, clear=True):
-            with self.assertRaisesRegex(HQError, "worker-only"):
+            with self.assertRaisesRegex(HQError, "no default lead model"):
                 models.select("cursor", None, True)
             with self.assertRaisesRegex(HQError, "cannot pin"):
-                models.select("claude", "opus", True)
+                models.select("claude", "claude-sonnet-5-5", True)
 
-    def test_intake_refuses_a_worker_only_default_before_creating_an_orchestration(self):
+    def test_intake_requires_a_lead_default_before_creating_an_orchestration(self):
         with patch.object(intake, "load"), patch("hq.projects.where", return_value=self.tmp.name), \
-                patch.object(harness, "default", return_value="cursor"), self.assertRaisesRegex(HQError, "worker-only"):
+                patch.object(harness, "default", return_value="cursor"), self.assertRaisesRegex(HQError, "no default lead model"):
             intake.setup("source:id", "t", "d", "app", [])
         self.assertFalse(core.events())
 
     def test_review_refusal_is_visible(self):
-        with patch("hq.review.launch_review", side_effect=HQError("worker-only")):
+        with patch("hq.review.launch_review", side_effect=HQError("cursor has no default lead model")):
             self.hq("review-launch", "orch", "web/orch", code=1)
         [notice] = self.events("ask")
         self.assertEqual((notice["from"], notice["orch"], notice["to"]), (address.HQ, "orch", address.HUMAN))
@@ -244,24 +259,26 @@ class Selection(HQTest):
 
     def test_managed_model_reaches_argv_after_session_move(self):
         oid = self.start_orch()
-        self.hq("orch", "add", "web", "--orch", oid, "--cwd", self.tmp.name, "--launch", "--model", "sonnet")
+        model = "claude-sonnet-5-5"
+        self.hq("orch", "add", "web", "--orch", oid, "--cwd", self.tmp.name, "--launch", "--model", model)
         m = orch.get(oid).members["web/" + oid]
         host = harness.Managed(harness.profiles()["claude"])
         seat._moved(m.session, "newid", "claude", self.tmp.name)
         moved = orch.get(oid).members[m.address]
-        self.assertEqual((moved.model, moved.attempt), ("sonnet", m.attempt))
+        self.assertEqual((moved.model, moved.attempt), (model, m.attempt))
         with patch.object(host, "_run_argv", return_value="") as run:
             host.resume("newid", "hello", self.tmp.name)
-            self.assertIn("--model sonnet", " ".join(run.call_args.args[1]))
+            argv = run.call_args.args[1]
+            self.assertEqual(argv[argv.index("--model")+1], model)
             with self.assertRaisesRegex(HQError, "could not find"):
                 host.launch(self.tmp.name, "legacy", {}, "hello")
             self.assertNotIn("--model", run.call_args.args[1])
             host.resume("legacy", "hello", self.tmp.name)
             self.assertNotIn("--model", run.call_args.args[1])
             with self.assertRaisesRegex(HQError, "could not find"):
-                host.launch(self.tmp.name, "test", {}, "hello", worktree="tree", model="opus")
+                host.launch(self.tmp.name, "test", {}, "hello", worktree="tree", model=model)
             argv = run.call_args.args[1]
-            self.assertEqual((argv[argv.index("--model")+1], argv[argv.index("-w")+1]), ("opus", "tree"))
+            self.assertEqual((argv[argv.index("--model")+1], argv[argv.index("-w")+1]), (model, "tree"))
             host.p["options"].pop("model")
             with self.assertRaisesRegex(HQError, "cannot pin"):
                 host.resume("newid", "hello", self.tmp.name)

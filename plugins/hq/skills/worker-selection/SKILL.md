@@ -5,7 +5,8 @@ description: Choose who does each part of an HQ orchestration, across providers,
 
 # Choose a worker
 
-Astra or Opus leads. This is for everyone else, at setup and again at every staffing change.
+New Codex leads default to GPT-6.3 Astra and Claude leads default to Opus. Any model supported by its
+harness can lead or work when deliberately chosen. Use this skill at setup and at every staffing change.
 
 **First, whether.** Staff the smallest team that gets a verified outcome. Do small work yourself
 when you hold the context. Add a member for a repo whose owner's judgment matters, for independent
@@ -24,18 +25,16 @@ stronger reasoning for the exceptions and your own QA.
   model or provider and say why; do not rerun the same worker on the same failure.
 - Honor explicit user and project requirements (a provider, a model, a project rule). If a provider is
   required, name it at launch. Otherwise consider all providers, even one the lead does not use.
-- Say why in the brief or ledger, and tag `task_type` and `rationale`.
+- Say why in the brief or ledger, and tag workers with `task_type` and `rationale`.
 
-Current choices:
+Suggested models:
 - Codex (OpenAI): GPT-6.3 Astra, the strongest; GPT-6.2 Sol, between Astra and Luna; GPT-6 Luna.
 - Claude: Opus, the stronger; Sonnet.
-- Cursor: Grok, workers only and never a lead. Choose it explicitly, only when the CLI is signed in and
-  trusts the worker's worktree. Launch it through hq as usual; if a launch is refused or times out,
-  report it and don't work around it.
+- Cursor: Grok. Choose a model explicitly when launching a lead in Cursor.
 
-Use the IDs in `orch_add`'s `model` list (or `hq orch add --help`). Set `launch`, `harness` and
-`model`. Check availability and permissions. Surface an unavailable choice or an observed mismatch;
-never silently substitute.
+See `hq orch start --help` and `hq orch add --help` for suggested IDs. Choose `harness` and `model`
+when launching a worker with `orch_add` and `launch`. Check availability and permissions, and surface
+an unavailable choice or an observed mismatch.
 
 As lead, personally inspect every worker's actual artifacts, run or reproduce the agreed checks,
 and confirm the outcome. Resolve findings and check corrections. A worker's report alone cannot

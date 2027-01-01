@@ -1,23 +1,20 @@
 """New HQ sessions only. Never reinterpret an existing session's stored model on resume."""
+import re
 import tomllib
 from pathlib import Path
 
 from . import core, harness
 from .core import HQError
 
-# Separate from user-replaceable CLI profiles. Overrides cannot widen lead eligibility.
-with Path(__file__).with_suffix(".toml").open("rb") as policy:
-    POLICY = tomllib.load(policy)
-LEADS = {name: p["lead"] for name, p in POLICY.items() if "lead" in p}
-WORKERS = {name: tuple(p["workers"]) for name, p in POLICY.items()}
-ALL = tuple(model for options in WORKERS.values() for model in options)
-LEAD_CHOICES = ", ".join(f"{provider} ({model})" for provider, model in LEADS.items())
-
-
-def choices(provider, lead):
-    if lead:
-        return (LEADS[provider],) if provider in LEADS else ()
-    return WORKERS.get(provider, ())
+# Shipped defaults and suggestions are separate from user-replaceable CLI profiles.
+with Path(__file__).with_suffix(".toml").open("rb") as settings:
+    MODELS = tomllib.load(settings)
+LEAD_DEFAULTS = {name: p["lead"] for name, p in MODELS.items() if "lead" in p}
+SUGGESTIONS = {name: tuple(p["suggestions"]) for name, p in MODELS.items()}
+DEFAULTS_HELP = ", ".join(f"{provider} ({model})" for provider, model in LEAD_DEFAULTS.items())
+MODEL_HELP = "Any model ID supported by the harness. Suggestions: " + "; ".join(
+    f"{provider}: {', '.join(options)}" for provider, options in SUGGESTIONS.items()) + "."
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
 
 
 def stored(provider, session):
@@ -26,24 +23,18 @@ def stored(provider, session):
                      and e.get("session") == session and e.get("harness") == provider and e.get("model")), None)
 
 
-def check_lead(provider, model=None):
-    if provider in WORKERS and (provider not in LEADS or model and model != LEADS[provider]):
-        raise HQError(f"This choice is worker-only. Choose a lead from {LEAD_CHOICES}.")
-
-
-def select(provider, model, lead):
+def select(provider, model, lead, *, inherited=None):
     """Resolve before writing seats, briefs or worktrees. Never change providers implicitly."""
-    if lead:
-        check_lead(provider, model)
-    options = choices(provider, lead)
-    if model is not None and model not in options:
-        raise HQError(f"Unsupported model for {provider}. Choose from {', '.join(options) or 'no explicit models'}.")
-    if lead and not options:
-        raise HQError(f"Choose a lead from {LEAD_CHOICES}.")
+    if model is not None and (not isinstance(model, str) or not MODEL_ID.fullmatch(model)):
+        raise HQError("Invalid model ID. Use a model name without whitespace or shell metacharacters.")
     adapter = harness.adapter(provider)
     if provider not in harness.enabled() or "launch" not in adapter.can:
         raise HQError(f"{provider} is not enabled for launch.")
-    selected = LEADS[provider] if lead else model
+    selected = model or inherited
+    if selected is None and lead:
+        selected = LEAD_DEFAULTS.get(provider)
+        if selected is None:
+            raise HQError(f"{provider} has no default lead model. Specify a model with --model.")
     if selected and isinstance(adapter, (harness.Managed, harness.OneTurn)):
         adapter.model_options(selected)
     return selected

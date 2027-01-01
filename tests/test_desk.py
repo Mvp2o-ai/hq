@@ -120,6 +120,17 @@ class DeskTest(HQTest):
     def test_the_key_survives_a_restart(self):
         self.assertEqual(server.Desk(self.PORT + 1).token, self.desk.token)
 
+    def test_state_has_lead_defaults_and_model_suggestions(self):
+        self.keyed()
+        harnesses = {h["name"]: h for h in self.get_json("/api/state")["harnesses"]}
+        for provider, default, suggestions in (
+            ("codex", "gpt-6.3-astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]),
+            ("claude", "opus", ["opus", "sonnet"]),
+            ("cursor", None, ["grok-4.7-medium"]),
+        ):
+            self.assertEqual(harnesses[provider]["lead_model"], default)
+            self.assertEqual(harnesses[provider]["suggested_models"], suggestions)
+
     def test_state_has_members_live_sessions_and_one_join_per_member(self):
         oid = self.start_orch()
         with self.agent("hub", "lead-s"):

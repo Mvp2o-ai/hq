@@ -183,7 +183,7 @@ class AppServerHost(unittest.TestCase):
         self.assertEqual((s.session, s.kind, s.process), ("thread-1", "background", "busy"))
 
     def test_model_on_thread_first_turn_idle_mail_and_resume(self):
-        model = "gpt-6-luna"
+        model = "gpt-6-sol"
         s = self.a.launch("/work", "studio", {}, "go", model=model)
         self.assertEqual(self.calls("thread/start")[0]["model"], model)
         self.daemon.threads[s.session]["status"] = {"type": "idle"}
