@@ -232,6 +232,21 @@ class CursorTest(unittest.TestCase):
                 self.start(permission_mode=mode)
         self.assertIn("Never run `hq wait`", launch.for_harness(launch.TOOLS, "cursor"))
 
+    def test_a_chat_keeps_its_model_on_every_turn(self):
+        session = self.start("hold", model="grok-test", permission_mode="plan")
+        self.assertEqual(self.agent.ring(session, "queued"), "queued")
+        (self.home / "release").touch()
+        self.idle()
+        self.agent.ring(self.idle(), "rung")
+        self.idle()
+        self.assertEqual({tuple(c["options"]) for c in self.calls()}, {("--mode", "plan", "--model", "grok-test")})
+        self.assertEqual(len([c for c in self.calls() if c["event"] == "start"]), 3)
+        self.agent.p = {**self.agent.p, "options": {}}
+        with self.assertRaisesRegex(HQError, "cannot choose a model"):
+            self.start("hello", model="grok-test")
+        self.assertEqual(sorted(p.name for p in (self.home / "harness-state" / "cursor").iterdir()
+                                if not p.name.startswith(session.session)), [])
+
     def test_resume_requires_original_chat_and_checkpoint(self):
         sid = self.start("no echo").session
         self.idle()
@@ -328,7 +343,7 @@ class CursorTest(unittest.TestCase):
             with self.assertRaisesRegex(HQError, problem):
                 self.start(prompt)
             self.assertEqual(self.agent.sessions(), [])
-        self.assertEqual(list((self.home / "harness-state").rglob("*.jsonl")), [])
+        self.assertEqual(list((self.home / "harness-state" / "cursor").iterdir()), [])   # no locks left either
         a = self.start("late error")
         failed = self.idle()
         self.assertEqual(failed.state, "blocked")

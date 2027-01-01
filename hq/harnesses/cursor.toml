@@ -32,3 +32,6 @@ resume = ["--print", "--output-format", "stream-json", "--resume", "{session}", 
 [permission_modes]
 plan = ["--mode", "plan"]
 bypassPermissions = ["--force", "--sandbox", "disabled"]
+
+[options]
+model = ["--model", "{model}"]         # a chat's model, chosen at launch and sent with every turn

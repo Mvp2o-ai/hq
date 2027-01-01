@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import core
 from ..core import HQError
 from .appserver import make_worktree
-from .base import Base, Session
+from .base import Base, Session, fill
 
 
 @contextlib.contextmanager
@@ -121,25 +121,36 @@ class OneTurn(Base):
         return modes[mode]
 
     def launch(self, cwd: str, name: str, env: dict[str, str], prompt: str,
-               worktree: str | None = None, permission_mode: str | None = None) -> Session:
-        self._options(permission_mode)
+               worktree: str | None = None, permission_mode: str | None = None, model: str | None = None) -> Session:
+        record = dict(name=name, env=env, permission_mode=permission_mode, model=model, started=time.time(),
+                      pinned=self._pin())
+        self._turn_options(record)
         if worktree:
             if "worktree" not in self.can:
                 raise HQError(f"{self.name} cannot take a worktree.")
             cwd = make_worktree(cwd, worktree)
-        cwd = os.path.realpath(cwd)
+        record["cwd"] = cwd = os.path.realpath(cwd)
         path = self._path(str(uuid.uuid4()))
-        record = dict(cwd=cwd, name=name, env=env, permission_mode=permission_mode, started=time.time(),
-                      pinned=self._pin())
         with locked(path):
             if path.exists() or path.with_suffix(".jsonl").exists():
                 raise HQError(f"{self.name} returned an existing chat id.")
             try:
                 self._start(path, record, prompt, fresh=True)
             except (HQError, OSError):
-                path.with_suffix(".jsonl").unlink(missing_ok=True)
+                for suffix in (".jsonl", ".running", ".lock"):      # a chat never published leaves nothing
+                    path.with_suffix(suffix).unlink(missing_ok=True)
                 raise
             return self._session(path, record)
+
+    def _turn_options(self, record: dict) -> list[str]:
+        """Every turn's options: the chat's permission mode, then its model (kept for the whole chat)."""
+        options = self._options(record["permission_mode"])
+        if record.get("model"):
+            template = self.p.get("options", {}).get("model")
+            if template is None:
+                raise HQError(f"{self.name} cannot choose a model.")
+            options = [*options, *fill(template, {"model": record["model"]})]
+        return options
 
     def _pin(self) -> dict[str, str | None]:
         """What decides the binary and the account, as it is now: the profile's [env] pin and key files' paths."""
@@ -187,7 +198,7 @@ class OneTurn(Base):
             raise HQError(f"the original workspace for {path.stem} is missing or has moved.")
         if cwd and os.path.realpath(cwd) != where:
             raise HQError(f"{self.name} keeps this chat in {where}; resume it there.")
-        self._options(record["permission_mode"])
+        self._turn_options(record)
         return record
 
     def verify_resume(self, session: str, cwd: str | None) -> None:
@@ -201,7 +212,7 @@ class OneTurn(Base):
 
     def _start(self, path: Path, record: dict, prompt: str, fresh: bool = False) -> None:
         """Under the record lock. Publish only after model activity in this exact chat."""
-        options = self._options(record["permission_mode"])
+        options = self._turn_options(record)
         try:
             env = self._env(record, path.stem)
         except HQError as exc:
