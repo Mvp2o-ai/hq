@@ -30,11 +30,12 @@ stronger reasoning for the exceptions and your own QA.
 Suggested models:
 - Codex (OpenAI): GPT-6.3 Astra, the strongest; GPT-6.2 Sol, between Astra and Luna; GPT-6 Luna.
 - Claude: Opus, the stronger; Sonnet.
-- Cursor: Grok. Choose a model explicitly when launching a lead in Cursor.
+- Cursor: Grok. It has no default lead, so name the model. Use it only when the CLI is signed in and
+  trusts the worktree; if a launch is refused or times out, report it and don't work around it.
 
 See `hq orch start --help` and `hq orch add --help` for suggested IDs. Choose `harness` and `model`
 when launching a worker with `orch_add` and `launch`. Check availability and permissions, and surface
-an unavailable choice or an observed mismatch.
+an unavailable choice or an observed mismatch; never silently substitute.
 
 As lead, personally inspect every worker's actual artifacts, run or reproduce the agreed checks,
 and confirm the outcome. Resolve findings and check corrections. A worker's report alone cannot

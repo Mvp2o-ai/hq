@@ -14,7 +14,7 @@ SUGGESTIONS = {name: tuple(p["suggestions"]) for name, p in MODELS.items()}
 DEFAULTS_HELP = ", ".join(f"{provider} ({model})" for provider, model in LEAD_DEFAULTS.items())
 MODEL_HELP = "Any model ID supported by the harness. Suggestions: " + "; ".join(
     f"{provider}: {', '.join(options)}" for provider, options in SUGGESTIONS.items()) + "."
-MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*")   # an argv item, never shell text: opus[1m] is fine
 
 
 def stored(provider, session):

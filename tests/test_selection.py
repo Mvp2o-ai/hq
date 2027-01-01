@@ -33,7 +33,7 @@ class Selection(HQTest):
             self.assertNotIn("enum", props[tool]["model"])
             self.assertIn("grok-4.7-medium", props[tool]["model"]["description"])
         for name, model in (("codex", "gpt-6-sol"), ("codex", "gpt-6-luna"), ("claude", "sonnet"),
-                            ("claude", "claude-sonnet-5-5"), ("cursor", "grok-4.7-medium")):
+                            ("claude", "claude-sonnet-5-5"), ("claude", "opus[1m]"), ("cursor", "grok-4.7-medium")):
             with self.subTest(harness=name, model=model):
                 self.call("orch_start", lead="web", title="title", description="brief", cwd=self.tmp.name,
                           harness=name, model=model)
@@ -102,7 +102,7 @@ class Selection(HQTest):
                       ._subparsers._group_actions[0].choices["add"].format_help())
 
     def test_invalid_choices_do_not_create_work_or_briefs(self):
-        for model in ("", "has spaces", "sonnet\n", "model;echo", "model$(echo)", "model|echo"):
+        for model in ("", "has spaces", "sonnet\n", "model;echo", "model$(echo)", "model|echo", "[1m]"):
             args = dict(lead="web", title="t", description="d", cwd=self.tmp.name, harness="claude", model=model)
             error, failed, _ = mcp.call(self.parser, "orch_start", args)
             self.assertTrue(failed)
