@@ -70,6 +70,19 @@ You talk to your agents; they run hq. Things to say to any agent session:
 By hand, the same: `hq orch start --title … --description … --lead <project> [--member <project>]`
 (`hq --help` lists every command).
 
+**Find an orchestration.** Search by name or topic, then open just the result you need.
+
+    hq orch search "csv export" --project web --health finished --since 2026-12-01 --until 2026-12-31 --limit 5
+    hq orch show <id>
+
+The MCP tool is `orch_search`, for example `{"query":"csv export","project":"web","limit":5}`.
+Pass the returned ID to `orch_show`. Search includes finished and closed work. Any keyword can
+match. Exact titles come first, then BM25 favors titles over descriptions and timeline text,
+including historical status and progress notes, message subjects and bodies. Project matches a
+lead or member. Health uses the cockpit labels. Dates include both endpoints and refer to the UTC
+start day. The default is 10 results (maximum 50). Use `--json` or `"json":true` for the total
+and a ranked results list with short excerpts.
+
 **Leading and choosing a model.** Every lead starts from the [orchestrate skill](plugins/hq/skills/orchestrate/SKILL.md)'s
 "Create an orchestration" (its kickoff says so, however it was launched) and reads the
 [worker-selection skill](plugins/hq/skills/worker-selection/SKILL.md) at setup and at every staffing change.

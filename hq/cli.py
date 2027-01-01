@@ -17,7 +17,7 @@ from pathlib import Path
 from . import __version__
 from . import address as addr
 from . import awake, bus, config, core, harness, intake, launch, mac, parts, projects, review, seat, service, state, sweep, verbs
-from . import models, outcomes
+from . import models, outcomes, search
 from . import orch as orch_mod
 from .core import HQError, fmt_duration, parse_duration
 
@@ -352,6 +352,19 @@ def cmd_orch_remove(args):
 def cmd_orch_end(args):
     o, notes = verbs.end(args.summary, args.orch)
     print(f"ended {o.id}: {o.title}{notes_text(notes)}")
+
+
+def cmd_orch_search(args):
+    data = search.search(args.query, project=args.project, health=args.health,
+                         since=args.since, until=args.until, limit=args.limit)
+    lines = []
+    for hit in data["results"]:
+        lines.append(f"{hit['title']}  [{hit['id']}]  {hit['health'].upper()}  {hit['started'][:10]}  {hit['lead']}")
+        if hit["snippet"] != hit["title"]:
+            lines.append(f"  {hit['snippet']}")
+    if len(data["results"]) < data["total"]:
+        lines.append(f"Showing {len(data['results'])} of {data['total']} matches.")
+    out(args, data, "\n".join(lines) or "No matching orchestrations.")
 
 
 def cmd_orch_show(args):
@@ -865,6 +878,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("address", help="the member's address (`hq orch show`)")
     sp.add_argument("--orch", help="default: the active orchestration it is in")
     sp.add_argument("--summary", help="why, for the timeline (default: removed by <you>)")
+    sp = cmd(orch, "search", cmd_orch_search, "find orchestrations, including finished ones, by BM25 keyword "
+             "search of titles, descriptions, notes and timeline messages", True)
+    sp.add_argument("query", help="one or more keywords, matching any word. Quote multiple words in the shell")
+    sp.add_argument("--project", help="lead or member project")
+    sp.add_argument("--health", choices=["active", "needs you", "paused", "stalled", "received", "finished"],
+                    help="current cockpit health")
+    sp.add_argument("--since", help="started on or after this UTC date (YYYY-MM-DD)")
+    sp.add_argument("--until", help="started on or before this UTC date (YYYY-MM-DD)")
+    sp.add_argument("--limit", type=int, default=10, help="maximum results, 1 to 50 (default 10)")
     sp = cmd(orch, "show", cmd_orch_show, "one orchestration with its timeline", True)
     sp.add_argument("orch", nargs="?")
     sp = cmd(orch, "receive", cmd_orch_receive, "intake items only (tickets, PRs, posts): set up a received "

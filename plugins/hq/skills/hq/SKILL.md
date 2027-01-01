@@ -44,6 +44,7 @@ reply to you is new work for that project.
 | "wake up <orchestration>" | `wake` (the orch id) |
 | "stop <agent>" / "halt that member" | `orch_stop` (its address, summary): its session is stopped and it is stood down, so no message or wake brings it back. The lead's call, or the person's |
 | "remove <agent> from the orchestration" | `orch_remove` (its address, summary): stopped as `orch_stop` does, and taken off the orchestration: off the gauge, the cards and @orch mail; the timeline keeps its work, and it can be added again. The lead's call, or the person's |
+| find an orchestration by name or topic | `orch_search` (query, optional project, health, since and until as UTC start dates, limit). Searches finished work too. Use the ID with `orch_show` |
 | one orchestration in detail | `orch_show` (the id): members, questions, timeline |
 | "tell me when something needs me" | Keep `hq asks --wait` running in the background. It exits 0 with each new question to the person, or with an agent paused on them, and 2 after an hour with nothing. Bring each result to them, then run the `Next:` line it prints so nothing is missed in between |
 | "open the cockpit" | `hq desk` (a background job; `hq service stop desk` stops it) |
