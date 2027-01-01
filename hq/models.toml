@@ -8,4 +8,4 @@ lead = "opus"
 workers = ["opus", "sonnet"]
 
 [cursor]
-workers = ["grok-4.6"]
+workers = ["grok-4.7-medium"]

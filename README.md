@@ -88,6 +88,8 @@ without a pin. Only Astra and Opus lead, including intake, automatic reviews and
 more capacity than a lighter personal default. Cursor is worker-only. Custom harnesses outside the
 shortlist can still launch workers, but cannot launch new leads. A rejected choice never triggers
 a retry on another provider. Availability also depends on the installed CLI and account.
+For a Cursor worker, check that Cursor trusts the new worktree and choose Grok explicitly.
+Omitting the model leaves the CLI's personal model selection in effect.
 
 **Local work records.** In `~/.hq/events.jsonl`, join `worker.start.seq` to `worker.sample.attempt`
 and keep the latest sample per launch. A start records harness, requested and selected model and optional

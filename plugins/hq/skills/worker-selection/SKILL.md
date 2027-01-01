@@ -14,7 +14,8 @@ reasoning when warranted. Reconsider the choice if the scope changes.
 
 - Codex (OpenAI) — GPT-6.3 Astra and Luna.
 - Claude — Opus and Sonnet.
-- Cursor — latest supported Grok when available, workers only. Grok must never lead.
+- Cursor — Grok for workers only. Choose it explicitly only when the CLI is signed in and
+  the worker's worktree is trusted. Grok must never lead.
 
 Use the current IDs in `orch_add` or `hq orch add --help`. Check availability and permissions.
 Set `launch`, `harness` and `model`, plus the closest `task_type` and `rationale` tags. Keep details
