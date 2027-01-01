@@ -1,7 +1,7 @@
 # Explicit choices for new HQ sessions. Omitted worker models use the harness setting.
 [codex]
 lead = "gpt-6.3-astra"
-workers = ["gpt-6.3-astra", "gpt-6-luna"]
+workers = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]
 
 [claude]
 lead = "opus"

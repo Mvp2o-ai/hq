@@ -165,8 +165,9 @@ def cmd_orch_start(args):
                           "add members with `hq orch add`.")
     o = orch_mod.start(args.title, args.description, parse_duration(args.max_wait))
     out(args, {"id": o.id, "lead": o.lead},
-        f"started {o.id}: {o.title}\nyou are {o.lead} (lead). Add members with `hq orch add <project> "
-        f"--cwd DIR --brief-file F --launch`.")
+        f"started {o.id}: {o.title}\nyou are {o.lead} (lead). Lead it with the orchestrate skill (\"Create an "
+        f"orchestration\"); staff with worker-selection. Add members with `hq orch add <project> --cwd DIR "
+        f"--brief-file F --launch`.")
 
 
 def _start_with_lead(args):
@@ -778,8 +779,10 @@ def build_parser() -> argparse.ArgumentParser:
     orch = sub.add_parser("orch", help="start, add to, adopt, show and end orchestrations").add_subparsers(
         dest="orch_cmd", metavar="<orch command>")
     sp = cmd(orch, "start", cmd_orch_start, "start an orchestration for a request from the person or an agent: "
-             "you lead it (one agent is fine), or --lead <project> launches a new lead session there and you "
-             "need not be in it", True)
+             "you lead it (one agent is fine), or --lead <project> launches a new Astra or Opus lead there and "
+             "you need not be in it. Set the outcome and why it matters, the scope, who decides what across "
+             "projects, and the evidence of success; the lead staffs the smallest capable team and verifies the "
+             "work itself (orchestrate skill)", True)
     sp.add_argument("--title", required=True)
     sp.add_argument("--description", required=True)
     sp.add_argument("--max-wait", default="1h", help="how long a member waits on another before pausing (default 1h)")
@@ -794,7 +797,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--harness", choices=list(models.LEADS), help="with --lead; default: harnesses.default in config.toml")
     sp.add_argument("--permission-mode", choices=["manual", "acceptEdits", "auto", "bypassPermissions", "plan"],
                     help="with --lead; default: the harness's own setting")
-    sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff")
+    sp = cmd(orch, "add", cmd_orch_add, "add a member; --launch starts its session with the kickoff. At setup or "
+             "later, first reassess what remains and whether a member already covers it. Right-size the worker "
+             "to the task's risk, cost and how you will verify it (worker-selection skill). Brief the outcome, its "
+             "part, boundaries, the evidence you will check and the facts it needs, and invite its pushback: it "
+             "knows its repo best")
     sp.add_argument("project")
     sp.add_argument("--role", default="member")
     sp.add_argument("--orch", help="default: the orchestration you are in")
@@ -818,7 +825,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verdict", required=True, choices=outcomes.VERDICTS)
     sp = cmd(orch, "seat", cmd_orch_seat, "put an existing session into an orchestration, yourself included, as a "
              "new member or in place of one (--replace; the old session is stopped). A Terminal session moves to "
-             "the cockpit once the person types /exit there", True)
+             "the cockpit once the person types /exit there. Replacing one is a reassignment: reassess with "
+             "worker-selection and brief it with the current state", True)
     sp.add_argument("session", help="its id, handle or id prefix (`hq sessions`)")
     sp.add_argument("--orch", help="default: the orchestration you are in")
     sp.add_argument("--project", help="default: the project of the session's folder")
@@ -826,7 +834,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--replace", metavar="ADDRESS", help="the member it takes over from")
     sp.add_argument("--role", default="member")
     sp = cmd(orch, "transfer", cmd_orch_transfer, "continue a member in a fresh session with the previous "
-             "transcript, keeping its address and worktree. Stops the old background session", True)
+             "transcript, keeping its address and worktree. Stops the old background session. A reassignment: "
+             "re-pick harness and model with worker-selection", True)
     sp.add_argument("address", help="the member's full address")
     sp.add_argument("--orch", help="default: your orchestration")
     sp.add_argument("--harness", choices=harness.names(), help="destination provider, default: current provider")

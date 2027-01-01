@@ -1,11 +1,11 @@
 ---
 name: join-orchestration
-description: Be the sister project in a multi-repo feature that another agent is orchestrating. Review the plan against this repo's own principles, push back and recommend better approaches, build this repo's side, and coordinate tests and deploys over hq. Use when your kickoff says you are a member of an hq orchestration led by another project, the lead's brief asks for your review, or the user says "join the orchestration", "you're the sister project", or "help <project> with this feature".
+description: Be a member of an hq orchestration another agent leads: the sister project in a multi-repo feature, or a second agent (builder, reviewer) in a single-repo one. Review the plan against this repo's own principles, push back and recommend better approaches, build this repo's side, and coordinate tests and deploys over hq. Use when your kickoff says you are a member of an hq orchestration led by another project, the lead's brief asks for your review, or the user says "join the orchestration", "you're the sister project", or "help <project> with this feature".
 ---
 
 # Join an orchestration (sister project role)
 
-Another agent is leading a feature that needs changes in this repo. Your job is not to implement what they wrote. Your job is to make sure the feature, as planned, fits this project's principles, and to say so plainly. You know this repo's code, its deploy flow and its history. They do not. The plan should bend to fit this project, so push back whenever it does not.
+Another agent is leading a feature that needs changes in this repo (it may be working in this repo too). Your job is not to implement what they wrote. Your job is to make sure the feature, as planned, fits this project's principles, and to say so plainly. You know this repo's code, its deploy flow and its history. They do not. The plan should bend to fit this project, so push back whenever it does not.
 
 The mechanics are hq's MCP tools, named after its commands (`msg_read` is `hq msg read`); the `hq` CLI has the same commands if they are not connected. Load the `hq` skill if it is not in context. `whoami` shows your address, `<project>/<orch id>`; the lead's is in `orch_show`.
 

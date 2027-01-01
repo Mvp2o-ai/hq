@@ -14,10 +14,11 @@ If hq's tools aren't connected, the `hq` CLI has the same commands (`hq <command
 "The person" below is the human hq works for. Their address on the bus is `human` (hq also knows
 their own handle and name, from ~/.hq/config.toml).
 
-At setup and before choosing each worker, leads read `worker-selection`. For a new lead use
-`orch_start` with `lead`, `harness` and `model`. Workers use `orch_add` with `launch`, `harness`,
-`model`, `task_type` and `rationale`. At `done`, report your own `result` separately from the summary.
-The lead personally checks all work and records a separate verdict with `orch_verify` after stand-down.
+Leading an orchestration starts with the `orchestrate` skill ("Create an orchestration"), and
+`worker-selection` at every staffing change: a new lead is `orch_start` with `lead`, `harness` and
+`model`; a worker is `orch_add` with `launch`, `harness`, `model`, `task_type` and `rationale`. At
+`done`, report your own `result` separately from the summary; the lead records its own check with
+`orch_verify`.
 
 ## Your address
 
